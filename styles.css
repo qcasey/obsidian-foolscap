@@ -1,0 +1,524 @@
+/* Foolscap — handwritten notebooks. Everything is prefixed `foolscap-`. */
+
+.workspace-leaf-content[data-type='foolscap-notebook'] .view-content {
+	padding: 0;
+	overflow: hidden;
+}
+
+.foolscap-root {
+	--foolscap-paper: #fdfae9;
+	position: relative;
+	width: 100%;
+	height: 100%;
+	overflow: hidden;
+	background: var(--foolscap-paper);
+	user-select: none;
+	-webkit-user-select: none;
+	-webkit-touch-callout: none;
+	-webkit-tap-highlight-color: transparent;
+}
+
+.foolscap-root.is-paged {
+	background: var(--background-secondary);
+}
+
+/* The page. Fingers scroll it natively; the pen is kept from scrolling in script. */
+.foolscap-scroller {
+	position: absolute;
+	inset: 0;
+	overflow-x: hidden;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	touch-action: pan-y;
+	cursor: crosshair;
+}
+
+/* Where the browser cannot tell pen from finger, touch scrolling is done by hand. */
+.foolscap-scroller.is-manual-pan {
+	touch-action: none;
+}
+
+.foolscap-column {
+	position: relative;
+	margin: 0 auto;
+	background: var(--foolscap-paper);
+}
+
+.foolscap-root.is-paged .foolscap-column {
+	background: transparent;
+}
+
+.foolscap-page {
+	position: absolute;
+	left: 0;
+	right: 0;
+	background: var(--foolscap-paper);
+	box-shadow:
+		0 0 0 1px rgba(0, 0, 0, 0.06),
+		0 2px 10px rgba(0, 0, 0, 0.12);
+}
+
+.foolscap-tile {
+	position: absolute;
+	left: 0;
+	width: 100%;
+	display: block;
+}
+
+
+.foolscap-eraser-cursor {
+	position: absolute;
+	top: 0;
+	left: 0;
+	display: none;
+	box-sizing: border-box;
+	border: 1.5px solid rgba(90, 90, 90, 0.85);
+	border-radius: 50%;
+	background: rgba(255, 255, 255, 0.35);
+	pointer-events: none;
+}
+
+.foolscap-root.is-dark-paper .foolscap-eraser-cursor {
+	border-color: rgba(220, 220, 220, 0.85);
+	background: rgba(255, 255, 255, 0.12);
+}
+
+.foolscap-eraser-cursor.is-visible {
+	display: block;
+}
+
+/* ---- toolbar ---- */
+
+.foolscap-toolbar {
+	position: absolute;
+	left: 10px;
+	top: 50%;
+	transform: translateY(-50%);
+	z-index: 5;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 4px;
+	padding: 6px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 16px;
+	background: var(--background-primary);
+	box-shadow: 0 4px 18px rgba(0, 0, 0, 0.16);
+	touch-action: manipulation;
+}
+
+.foolscap-toolbar .foolscap-tool {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 40px;
+	height: 40px;
+	padding: 0;
+	border: 0;
+	border-radius: 11px;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-muted);
+	cursor: pointer;
+}
+
+.foolscap-toolbar .foolscap-tool:hover {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.foolscap-toolbar .foolscap-tool.is-active {
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+}
+
+.foolscap-toolbar .foolscap-tool.is-open {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.foolscap-toolbar .foolscap-tool:disabled {
+	opacity: 0.35;
+	cursor: default;
+}
+
+.foolscap-toolbar .foolscap-tool svg {
+	width: 20px;
+	height: 20px;
+}
+
+.foolscap-toolbar-sep {
+	width: 22px;
+	height: 1px;
+	margin: 2px 0;
+	background: var(--background-modifier-border);
+}
+
+.foolscap-pen-icon {
+	width: 22px;
+	height: 22px;
+	fill: currentColor;
+	stroke: none;
+}
+
+.foolscap-toolbar .foolscap-tool svg.foolscap-pen-icon {
+	width: 24px;
+	height: 24px;
+}
+
+.foolscap-pen-icon .is-cut {
+	fill: none;
+	stroke: var(--background-primary);
+	stroke-width: 1.1;
+	stroke-linecap: round;
+}
+
+.foolscap-tool.is-active .foolscap-pen-icon .is-cut,
+.foolscap-pen.is-active .foolscap-pen-icon .is-cut {
+	stroke: var(--interactive-accent);
+}
+
+.foolscap-ink-dot {
+	width: 22px;
+	height: 22px;
+	border-radius: 50%;
+	box-shadow:
+		0 0 0 2px var(--background-primary),
+		0 0 0 3.5px var(--background-modifier-border-hover, var(--background-modifier-border));
+}
+
+/* ---- popovers ---- */
+
+.foolscap-popover {
+	position: absolute;
+	z-index: 6;
+	box-sizing: border-box;
+	width: 300px;
+	max-width: calc(100% - 84px);
+	padding: 14px 16px 16px;
+	overflow-y: auto;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 18px;
+	background: var(--background-primary);
+	box-shadow: 0 10px 40px rgba(0, 0, 0, 0.22);
+	color: var(--text-normal);
+	font-size: var(--font-ui-small, 13px);
+	touch-action: manipulation;
+}
+
+.foolscap-popover-title {
+	margin-bottom: 12px;
+	font-size: var(--font-ui-medium, 15px);
+	font-weight: 600;
+	text-align: center;
+}
+
+.foolscap-heading {
+	margin: 14px 0 6px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small, 13px);
+	font-weight: 500;
+}
+
+.foolscap-preview {
+	display: block;
+	width: 100%;
+	height: 68px;
+	border-radius: 10px;
+	background: var(--foolscap-paper);
+	box-shadow: inset 0 0 0 1px var(--background-modifier-border);
+}
+
+.foolscap-pens {
+	display: flex;
+	gap: 12px;
+}
+
+.foolscap-popover .foolscap-pen {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 52px;
+	height: 52px;
+	padding: 0;
+	border: 0;
+	border-radius: 50%;
+	background: var(--background-modifier-hover);
+	box-shadow: none;
+	color: var(--text-normal);
+	cursor: pointer;
+}
+
+.foolscap-popover .foolscap-pen .foolscap-pen-icon {
+	width: 36px;
+	height: 36px;
+}
+
+.foolscap-popover .foolscap-pen .foolscap-pen-icon .is-cut {
+	stroke: var(--background-modifier-hover);
+}
+
+.foolscap-popover .foolscap-pen.is-active {
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+	box-shadow:
+		0 0 0 2px var(--background-primary),
+		0 0 0 4px var(--interactive-accent);
+}
+
+.foolscap-popover .foolscap-pen.is-active .foolscap-pen-icon .is-cut {
+	stroke: var(--interactive-accent);
+}
+
+.foolscap-sizes {
+	display: flex;
+	justify-content: space-between;
+	gap: 2px;
+}
+
+.foolscap-popover .foolscap-size {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	align-items: center;
+	gap: 2px;
+	height: auto;
+	padding: 6px 0 5px;
+	border: 1.5px solid transparent;
+	border-radius: 9px;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-normal);
+	cursor: pointer;
+}
+
+.foolscap-popover .foolscap-size.is-active {
+	border-color: var(--interactive-accent);
+	background: var(--background-modifier-hover);
+}
+
+.foolscap-size-dot-box {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	height: 22px;
+}
+
+.foolscap-size-dot {
+	border-radius: 50%;
+	background: currentColor;
+}
+
+.foolscap-size-label {
+	font-size: 11px;
+}
+
+.foolscap-slider {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	margin-top: 8px;
+}
+
+.foolscap-slider input[type='range'] {
+	flex: 1;
+	min-width: 0;
+	margin: 0;
+}
+
+.foolscap-slider-value {
+	width: 58px;
+	color: var(--text-muted);
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+	white-space: nowrap;
+}
+
+.foolscap-inks {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px;
+}
+
+.foolscap-popover .foolscap-ink {
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	border: 0;
+	border-radius: 50%;
+	box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.35);
+	cursor: pointer;
+}
+
+.foolscap-popover .foolscap-ink.is-active {
+	box-shadow:
+		0 0 0 2px var(--background-primary),
+		0 0 0 4px var(--interactive-accent);
+}
+
+.foolscap-tabs,
+.foolscap-segmented {
+	display: flex;
+	gap: 2px;
+	padding: 2px;
+	border-radius: 10px;
+	background: var(--background-modifier-hover);
+}
+
+.foolscap-tabs {
+	margin-top: 18px;
+}
+
+.foolscap-popover .foolscap-tab,
+.foolscap-popover .foolscap-segment {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	justify-content: center;
+	height: 30px;
+	padding: 0 6px;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-muted);
+	font-size: inherit;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.foolscap-popover .foolscap-tab.is-active,
+.foolscap-popover .foolscap-segment.is-active {
+	background: var(--background-primary);
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+	color: var(--text-normal);
+}
+
+.foolscap-tab svg {
+	width: 16px;
+	height: 16px;
+}
+
+.foolscap-papers {
+	display: flex;
+	justify-content: space-between;
+	gap: 4px;
+}
+
+.foolscap-popover .foolscap-paper {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	align-items: center;
+	gap: 5px;
+	height: auto;
+	padding: 6px 0 5px;
+	border: 1.5px solid transparent;
+	border-radius: 9px;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-normal);
+	cursor: pointer;
+}
+
+.foolscap-popover .foolscap-paper.is-active {
+	border-color: var(--interactive-accent);
+	background: var(--background-modifier-hover);
+}
+
+.foolscap-paper-swatch {
+	width: 30px;
+	height: 38px;
+	border-radius: 4px;
+	box-shadow: 0 0 0 1px rgba(128, 128, 128, 0.4);
+}
+
+.foolscap-paper-label {
+	font-size: 11px;
+}
+
+.foolscap-auto {
+	margin-top: 10px;
+	padding: 10px;
+	border-radius: 10px;
+	background: var(--background-secondary);
+}
+
+.foolscap-auto-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+
+.foolscap-auto-row + .foolscap-auto-row {
+	margin-top: 6px;
+}
+
+.foolscap-auto-label {
+	width: 56px;
+	color: var(--text-muted);
+}
+
+.foolscap-auto-row .foolscap-segmented {
+	flex: 1;
+}
+
+.foolscap-note {
+	margin-top: 8px;
+	color: var(--text-faint);
+	font-size: 12px;
+	line-height: 1.35;
+}
+
+.foolscap-check {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-top: 14px;
+}
+
+.foolscap-popover .foolscap-link {
+	display: block;
+	height: auto;
+	margin-top: 16px;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-accent);
+	font-size: inherit;
+	cursor: pointer;
+}
+
+.foolscap-popover .foolscap-link:disabled {
+	color: var(--text-muted);
+	cursor: default;
+}
+
+/* ---- diagnostics and messages ---- */
+
+.foolscap-hud {
+	position: absolute;
+	top: 8px;
+	right: 8px;
+	z-index: 4;
+	padding: 6px 9px;
+	border-radius: 8px;
+	background: rgba(20, 20, 24, 0.82);
+	color: #e8e8e8;
+	font-family: var(--font-monospace, ui-monospace, monospace);
+	font-size: 11px;
+	line-height: 1.45;
+	white-space: pre;
+	pointer-events: none;
+}
+
+.foolscap-error {
+	padding: 24px;
+	color: var(--text-muted);
+}
+
+.foolscap-squeeze-url {
+	user-select: all;
+	-webkit-user-select: all;
+}

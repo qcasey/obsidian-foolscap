@@ -69,6 +69,7 @@ const opened: string[] = [];
 let clip: Clip | null = null;
 let nextInsert: string | null = null;
 let alerting = false;
+const lab = { tapUndo: true, scribble: true, straighten: true, headings: true, replay: true };
 const alerts: string[] = [];
 const extracted: Notebook[] = [];
 const rests: number[] = [];
@@ -158,6 +159,7 @@ const host: SurfaceHost = {
 		return Promise.resolve(`![[Drawing ${extracted.length}]]`);
 	},
 	scrolled: () => void rests.push(surface.scrollY),
+	lab: () => lab,
 };
 
 const app = document.getElementById('app');
@@ -181,6 +183,7 @@ Object.assign(window, {
 		loadMarkdown: (text: string) => surface.load(readMarkdown(text, DEFAULT_PAGE).notebook),
 		opened,
 		alerts,
+		lab,
 		extracted,
 		rests,
 		alerting: (on: boolean) => {

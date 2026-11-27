@@ -60,6 +60,16 @@ With [BRAT](https://github.com/TfTHacker/obsidian42-brat): **Add beta plugin** �
 - **Embedding**: `![[My notebook]]` in any note shows the notebook's ink there, cropped to what is written.
 - **Export**: *Export as PDF* and *Export as PNG* in the notebook's ⋯ menu (and as commands) write a file beside the notebook. The PDF is A4 pages; each page is a 200 dpi picture, with the handwriting text (below) laid invisibly over it so the PDF can be searched.
 
+## Experimental
+
+This branch tries out five things borrowed from other writing tools. Each has a switch under Settings → Experimental and starts switched on.
+
+- **Tap with two fingers to undo, three to redo** (Procreate, GoodNotes, Apple Notes). Fingertips only, tapped together and lifted without moving. Ignored while the pen is on or near the page, so a resting hand does nothing.
+- **Scribble to erase** (Apple Notes, Nebo, GoodNotes). Scribble back and forth over some writing and it is rubbed out, scribble and all, with no change of tool. Only strokes lying mostly under the scribble go; a long line that merely passes through stays. A scribble over bare paper is kept as ink. One undo brings the writing back.
+- **Hold to straighten** (Notability, GoodNotes, Apple Notes). Draw a line and keep the pen still at its end for half a second: it is pulled straight, and its far end follows the pen until you lift. Within a few degrees of level or upright it is made exactly so. Works with the highlighter, for an even band across a line of writing. This is the one place a stroke changes after it is drawn, and only because holding still asked for it.
+- **Headings and contents** (Supernote). Lasso a line of writing and press *Heading*. The *Contents* button in the toolbar lists every heading as the handwriting it is; press one to go there. Nothing is converted to type. The mark travels with the strokes, so it survives moving them or adding space above.
+- **Replay** (Notability). *Replay what is in view*, in the notebook's ⋯ menu and the command list: the page clears and the writing comes back stroke by stroke in the order it was made. Touch the page to stop. Nothing in the notebook changes.
+
 ## How big a notebook gets
 
 Handwriting is a lot of points. A page of writing is around 100 KB, and a notebook you write in every day for a couple of months reaches a few megabytes. That matters if a sync service limits how big one file can be: Obsidian Sync takes files up to 5 MB on its Standard plan.

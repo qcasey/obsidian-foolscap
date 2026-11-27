@@ -56,6 +56,22 @@ export type ToolbarPlace = 'left' | 'right' | 'header';
 /** The kinds of card the Insert button offers. */
 export type InsertKind = 'link' | 'embed' | 'image' | 'photo' | 'text';
 
+/** Experiments. On this branch they start switched on. */
+export interface Lab {
+	/** Two fingers tapped together undo; three redo */
+	tapUndo: boolean;
+	/** Scribbling back and forth over writing rubs it out */
+	scribble: boolean;
+	/** A line drawn and then held still is pulled straight */
+	straighten: boolean;
+	/** Writing can be marked as a heading and found again in a list of contents */
+	headings: boolean;
+	/** What is in view can be watched being written again, stroke by stroke */
+	replay: boolean;
+}
+
+export const LAB_DEFAULT: Lab = { tapUndo: true, scribble: true, straighten: true, headings: true, replay: true };
+
 /** One card of several inserted together: its Markdown, and its width and height on the page in mm. */
 export interface Inserted {
 	md: string;
@@ -199,6 +215,8 @@ export interface SurfaceHost {
 	clip: Clip | null;
 	/** Where the toolbar goes. `slot` is the place in the app's title bar, where there is one. */
 	toolbar(): { place: ToolbarPlace; slot: HTMLElement | null };
+	/** Things being tried out, each of which can be switched off. */
+	lab?(): Lab;
 	/** Something about this notebook the writer should know: shown as a warning sign in the toolbar, opened by pressing it. */
 	alert?(): { label: string; open(): void } | null;
 	/**

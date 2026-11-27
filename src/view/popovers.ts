@@ -31,6 +31,7 @@ import { button, el, sizeCanvas, svgIcon } from './dom';
 import { DOT_OPACITY, DOT_SIZE, MAX_CUSTOM_INKS, MAX_FAVORITES, sameFavorite, type InsertKind } from './host';
 import { PEN_ICONS } from './icons';
 import type { InfoKey } from './info';
+import { paintInk } from './static';
 import type { Surface } from './surface';
 
 const mm = (v: number) => `${Number(v.toFixed(2))} mm`;
@@ -426,6 +427,38 @@ export function buildSpacePopover(node: HTMLElement): () => void {
 	el(node, 'div', 'foolscap-note', 'Put the pen down in a gap and drag down: everything below moves down to make room. Drag up to close a gap instead.');
 	el(node, 'div', 'foolscap-note', 'On ruled paper space moves a whole line at a time, so writing stays on its lines. Closing stops where the writing below would meet the writing above; nothing is ever covered.');
 	return () => undefined;
+}
+
+/** The notebook's headings, each shown as the handwriting it is. Press one to go to it. */
+export function buildContentsPopover(node: HTMLElement, surface: Surface): () => void {
+	el(node, 'div', 'foolscap-popover-title', 'Contents');
+	const list = el(node, 'div', 'foolscap-contents');
+	const refresh = (): void => {
+		list.replaceChildren();
+		const headings = surface.headings();
+		if (!headings.length) {
+			el(list, 'div', 'foolscap-note', 'Nothing here yet. Draw a loop round a line of writing with the lasso and press Heading: it is listed here, as you wrote it, and a press takes you back to it.');
+			return;
+		}
+		const dark = surface.root.classList.contains('is-dark-paper');
+		const dpr = Math.min((node.ownerDocument.defaultView ?? window).devicePixelRatio || 1, 3);
+		for (const h of headings) {
+			const b = button(list, 'foolscap-heading', 'Go to this heading', () => surface.showHeading(h));
+			const w = h.box.maxX - h.box.minX + 2;
+			const tall = h.box.maxY - h.box.minY + 2;
+			// As big as fits the row, but never bigger than it was written.
+			const k = Math.min(232 / w, 46 / tall, 5.5);
+			const canvas = el(b, 'canvas');
+			canvas.width = Math.ceil(w * k * dpr);
+			canvas.height = Math.ceil(tall * k * dpr);
+			canvas.style.width = `${Math.ceil(w * k)}px`;
+			canvas.style.height = `${Math.ceil(tall * k)}px`;
+			const ctx = canvas.getContext('2d');
+			if (ctx) paintInk(ctx, h.strokes, { x: h.box.minX - 1, y: h.box.minY - 1, w, h: tall }, k * dpr, dark, false);
+		}
+	};
+	refresh();
+	return refresh;
 }
 
 const INSERTS: readonly { kind: InsertKind; icon: string; label: string }[] = [

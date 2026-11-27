@@ -12,7 +12,7 @@ import {
 	type PageSettings,
 } from './model/notebook';
 import { DEFAULT_CLAUDE_MODEL, DEFAULT_OLLAMA_MODEL, type ReaderSettings } from './ai/reader';
-import { defaultTools, normalizeTools, type ToolbarPlace, type ToolState } from './view/host';
+import { defaultTools, LAB_DEFAULT, normalizeTools, type Lab, type ToolbarPlace, type ToolState } from './view/host';
 import type FoolscapPlugin from './main';
 
 export interface FoolscapSettings extends ReaderSettings {
@@ -32,6 +32,8 @@ export interface FoolscapSettings extends ReaderSettings {
 	sizeWarning: boolean;
 	/** Notebooks whose size warning has been put off, by path, and until when (ms since 1970) */
 	snoozed: Record<string, number>;
+	/** Experiments, each of which can be switched off */
+	lab: Lab;
 }
 
 /** A notebook this big, in bytes, gets the warning. Obsidian Sync's Standard plan takes files up to 5 MB. */
@@ -56,6 +58,7 @@ export function normalizeSettings(raw: unknown): FoolscapSettings {
 		autoRead: r.autoRead !== false,
 		sizeWarning: r.sizeWarning === true,
 		snoozed: normalizeSnoozed(r.snoozed),
+		lab: { ...LAB_DEFAULT, ...(r.lab && typeof r.lab === 'object' ? Object.fromEntries(Object.entries(r.lab).filter(([k, v]) => k in LAB_DEFAULT && typeof v === 'boolean')) : {}) },
 		aiProvider: r.aiProvider === 'claude' ? 'claude' : 'ollama',
 		ollamaUrl: typeof r.ollamaUrl === 'string' ? r.ollamaUrl : '',
 		ollamaVisionModel: typeof r.ollamaVisionModel === 'string' && r.ollamaVisionModel ? r.ollamaVisionModel : DEFAULT_OLLAMA_MODEL,
@@ -282,6 +285,25 @@ export class FoolscapSettingTab extends PluginSettingTab {
 					save();
 				}),
 			);
+
+		new Setting(containerEl).setName('Experimental').setHeading();
+		const lab = (key: keyof Lab, name: string, desc: string): void => {
+			new Setting(containerEl)
+				.setName(name)
+				.setDesc(desc)
+				.addToggle((t) =>
+					t.setValue(s.lab[key]).onChange((v) => {
+						s.lab[key] = v;
+						save();
+						this.plugin.refreshViews();
+					}),
+				);
+		};
+		lab('tapUndo', 'Tap with two fingers to undo', 'Two fingers tapped on the page together undo the last thing; three fingers redo it. Ignored while the pen is on or near the page.');
+		lab('scribble', 'Scribble to erase', 'Scribble back and forth over some writing with the pen and the writing is rubbed out, scribble and all. A scribble over bare paper is just a scribble.');
+		lab('straighten', 'Hold to straighten', 'Draw a line and keep the pen still at its end for half a second: it is pulled straight, and its end follows the pen until you lift. Nearly level or upright lines are made exactly so. Works with the highlighter.');
+		lab('replay', 'Replay', 'Adds "Replay what is in view" to the notebook menu and the command list: the page clears and the writing comes back stroke by stroke, in the order you wrote it. Touch the page to stop.');
+		lab('headings', 'Headings and contents', 'Mark handwriting as a heading from the lasso. The contents button in the toolbar lists every heading as you wrote it; press one to go there.');
 
 		new Setting(containerEl).setName('Size').setHeading();
 		new Setting(containerEl)

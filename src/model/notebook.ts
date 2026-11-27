@@ -65,6 +65,8 @@ export interface Stroke {
 	/** Cached geometry for the current zoom, and the zoom it was built for */
 	path?: Path2D;
 	pathStep?: number;
+	/** Part of a heading: listed, as handwriting, in the notebook's contents */
+	head?: boolean;
 	/** Cached file forms (JSON and packed): a stroke rarely changes once written */
 	json?: string;
 	packed?: string;

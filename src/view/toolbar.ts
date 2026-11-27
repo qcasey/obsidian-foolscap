@@ -6,6 +6,7 @@ import { button, el, setDisabled, svgIcon } from './dom';
 import type { Tool, ToolbarPlace } from './host';
 import { PEN_ICONS } from './icons';
 import {
+	buildContentsPopover,
 	buildEraserPopover,
 	buildHighlighterPopover,
 	buildInsertPopover,
@@ -16,7 +17,7 @@ import {
 } from './popovers';
 import type { Surface } from './surface';
 
-type PopoverKind = Tool | 'page' | 'insert';
+type PopoverKind = Tool | 'page' | 'insert' | 'contents';
 
 const BUILD: Record<PopoverKind, (node: HTMLElement, surface: Surface) => () => void> = {
 	pen: buildPenPopover,
@@ -26,6 +27,7 @@ const BUILD: Record<PopoverKind, (node: HTMLElement, surface: Surface) => () => 
 	space: buildSpacePopover,
 	page: buildPagePopover,
 	insert: buildInsertPopover,
+	contents: buildContentsPopover,
 };
 
 export class Toolbar {
@@ -36,6 +38,7 @@ export class Toolbar {
 	private readonly insertBtn: HTMLElement;
 	private readonly pageBtn: HTMLElement;
 	private readonly overviewBtn: HTMLElement;
+	private readonly contentsBtn: HTMLElement;
 	private readonly zoomBtn: HTMLElement;
 	private readonly inkDot: HTMLElement;
 	private readonly alertBtn: HTMLElement;
@@ -82,6 +85,8 @@ export class Toolbar {
 			host.toolsChanged();
 		});
 		host.icon(this.overviewBtn, 'map');
+		this.contentsBtn = this.button('Contents', () => this.toggle('contents', this.contentsBtn));
+		host.icon(this.contentsBtn, 'list');
 		this.zoomBtn = this.button('Pinch to zoom', () => surface.setPinch(!surface.pinch));
 		host.icon(this.zoomBtn, 'zoom-in');
 
@@ -146,13 +151,14 @@ export class Toolbar {
 		setDisabled(this.redoBtn, !this.surface.canRedo);
 		this.inkDot.style.background =
 			t.marker === 'highlighter' ? inkColor(t.highlighter.color, false) : inkColor(t.color, this.root.classList.contains('is-dark-paper'));
+		this.contentsBtn.hidden = !(this.surface.host.lab?.().headings ?? true);
 		const alert = this.surface.host.alert?.() ?? null;
 		this.alertBtn.hidden = !alert;
 		if (alert) this.alertBtn.setAttribute('aria-label', alert.label);
 		if (this.popover) {
 			// A tool's popover belongs to that tool; if the tool changed elsewhere, it no longer applies.
 			const kind = this.popover.kind;
-			if (kind !== 'page' && kind !== 'insert' && kind !== t.tool) this.closePopover();
+			if (kind !== 'page' && kind !== 'insert' && kind !== 'contents' && kind !== t.tool) this.closePopover();
 			else this.popover.refresh();
 		}
 	}

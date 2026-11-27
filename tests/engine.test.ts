@@ -850,3 +850,65 @@ test('a dark ink of your own turns light on night paper, and stays itself by day
 	assert.equal(inkColor('#ffe680', true), '#ffe680', 'already light: left alone');
 	assert.equal(inkColor('navy', true), '#aeb8ff');
 });
+
+import { isScribble, lineBetween, rubbedOut, straightened } from '../src/ink/gesture';
+
+/** A stroke through the given places (mm), with points every tenth of a millimetre or so. */
+function through(places: [number, number][], w = 30): Stroke {
+	const pts: number[] = [];
+	for (let i = 0; i + 1 < places.length; i++) {
+		const [ax, ay] = places[i] as [number, number];
+		const [bx, by] = places[i + 1] as [number, number];
+		const n = Math.max(2, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.15));
+		for (let k = i ? 1 : 0; k <= n; k++) pts.push(Math.round((ax + ((bx - ax) * k) / n) * Q), Math.round((ay + ((by - ay) * k) / n) * Q), w);
+	}
+	return { color: 'ink', aspect: 1, angle: 0, pts, box: boxOf(pts) };
+}
+
+test('a scribble is told from handwriting, and rubs out only what it covers', () => {
+	const back = (x0: number, x1: number, y: number, passes: number): [number, number][] =>
+		Array.from({ length: passes + 1 }, (_, i) => [i % 2 ? x1 : x0, y + i * 0.6] as [number, number]);
+	const scribble = through(back(40, 62, 20, 7));
+	assert.ok(isScribble(scribble.pts));
+	// A line, a tick, a single loop back, and a row of arches like "mmm" are not scribbles.
+	assert.ok(!isScribble(through([[10, 10], [80, 12]]).pts));
+	assert.ok(!isScribble(through([[10, 10], [14, 16], [24, 4]]).pts));
+	assert.ok(!isScribble(through([[10, 10], [30, 10], [12, 11]]).pts));
+	const arches: [number, number][] = [];
+	for (let i = 0; i <= 8; i++) arches.push([10 + i * 2.5, i % 2 ? 6 : 10]);
+	assert.ok(!isScribble(through(arches).pts), 'a word is longer than it is busy');
+
+	const word = through([[42, 21], [48, 23], [54, 21], [60, 23]]);
+	const under = through([[20, 22], [120, 22]]);
+	const elsewhere = through([[42, 60], [60, 62]]);
+	const gone = rubbedOut(scribble, [word, under, elsewhere, scribble]);
+	assert.deepEqual(gone, [word], 'the word under the scribble, not the long line through it, nor ink elsewhere');
+	assert.deepEqual(rubbedOut(scribble, [elsewhere]), []);
+});
+
+test('a line held still is pulled straight; a curve or a short mark is left alone', () => {
+	const wobbly: [number, number][] = Array.from({ length: 30 }, (_, i) => [20 + i * 3, 50 + Math.sin(i) * 0.5 + i * 0.05] as [number, number]);
+	const line = straightened(through(wobbly).pts);
+	assert.ok(line);
+	const n = line.length / 3;
+	// Nearly level, so made level: every point at the height of the first.
+	for (let i = 0; i < n; i++) assert.equal(line[i * 3 + 1], line[1]);
+	assert.equal(line[0], 2000);
+	assert.equal(line[(n - 1) * 3], 10700);
+	assert.ok(n > 20, 'points along it, so an eraser can take a piece out');
+	// A slope stays a slope, with every point on it.
+	const slope = lineBetween(0, 0, 4000, 3000, 30);
+	for (let i = 0; i + 2 < slope.length; i += 3) assert.ok(Math.abs((slope[i] as number) * 3 - (slope[i + 1] as number) * 4) <= 4);
+	const arc: [number, number][] = Array.from({ length: 30 }, (_, i) => [50 + Math.cos(i / 10) * 20, 50 + Math.sin(i / 10) * 20] as [number, number]);
+	assert.equal(straightened(through(arc).pts), null);
+	assert.equal(straightened(through([[10, 10], [13, 10.2]]).pts), null, 'too short to be meant as a line');
+});
+
+test('a heading mark is kept with its stroke in the file', () => {
+	const nb = sampleNotebook();
+	(nb.strokes[0] as Stroke).head = true;
+	(nb.strokes[1] as Stroke).head = true;
+	const back = readMarkdown(writeMarkdown(nb, NEW_HEAD), DEFAULT_PAGE).notebook;
+	assert.deepEqual(back.strokes.map((s) => !!s.head), [true, true, false, false]);
+	assert.deepEqual(back.strokes.map((s) => !!s.hl), nb.strokes.map((s) => !!s.hl));
+});

@@ -14,6 +14,7 @@
 
 import { inkColor } from '../ink/colors';
 import { cut, touches } from '../ink/erase';
+import { isScribble, lineBetween, rubbedOut, straightened } from '../ink/gesture';
 import { copyCard, copyStroke, inside, lassoed, polyBox, scaleStroke, shiftStroke } from '../ink/select';
 import { boxIsEmpty, emptyBox, joinBox, nibsBox, StrokePainter, strokePath, Sweep, type Box, type Nib } from '../ink/painter';
 import { HIGHLIGHTER, PENS } from '../ink/pens';
@@ -34,7 +35,7 @@ import {
 import { paintPaper, paperLook, type PaperLook } from '../paper/paper';
 import { CardLayer } from './cards';
 import { button, clamp, el, sizeCanvas } from './dom';
-import { DOT_OPACITY, selectTool, type Inserted, type InsertKind, type SurfaceHost, type Tool } from './host';
+import { DOT_OPACITY, LAB_DEFAULT, selectTool, type Inserted, type InsertKind, type Lab, type SurfaceHost, type Tool } from './host';
 import { Hud } from './hud';
 import { openInfo, type InfoKey } from './info';
 import { BAND_H, BANDS_PER_PAGE, PAGE_H, PAGE_W, PageLayout, ZOOM_MAX } from './layout';
@@ -127,7 +128,21 @@ interface Gesture {
 	/** A tile came or went under the stroke, so it needs one honest repaint at the end */
 	shifted: boolean;
 	aux?: Aux;
+	/** Where the pen last was when it moved: holding still there asks for a straight line */
+	rest?: { x: number; y: number };
+	/** The stroke as a straight line, once it has been pulled straight. The pen is ignored from then on. */
+	line?: number[];
 }
+
+/** A group of strokes marked as a heading, and the box they fill, mm */
+export interface Heading {
+	strokes: Stroke[];
+	box: Box;
+}
+
+/** The pen held this still (mm) for this long (ms) at the end of a line asks for it to be straightened. */
+const HOLD_MM = 0.7;
+const HOLD_MS = 550;
 
 /** A zoom in progress: the page is scaled as a picture until the fingers lift, then redrawn sharp. */
 interface LiveZoom {
@@ -206,6 +221,12 @@ export class Surface {
 	private lastPen = -1e9;
 	private syncQueued = false;
 	private restTimer = 0;
+	private holdTimer = 0;
+	/** During a replay: the strokes not yet written back, which the page leaves out */
+	private unwritten: Set<Stroke> | null = null;
+	private replayFrame = 0;
+	/** Fingers that came down together and have not moved: a tap with two undoes, with three redoes */
+	private fingers: { count: number; t: number; moved: boolean; at: Map<number, [number, number]> } | null = null;
 	private inkQueued = false;
 	private paneWidth = 0;
 	/** The browser tags a pencil's touches, so native finger scrolling can stay on */
@@ -282,6 +303,8 @@ export class Surface {
 	load(notebook: Notebook): void {
 		this.endGesture('discard');
 		this.dropSelection();
+		this.win.cancelAnimationFrame(this.replayFrame);
+		this.unwritten = null;
 		this.dirty = emptyBox();
 		this.notebook = notebook;
 		this.undoStack = [];
@@ -617,7 +640,7 @@ export class Surface {
 		for (const s of this.notebook.strokes) {
 			const b = s.box;
 			if (b.maxY < box.minY || b.minY > box.maxY || b.maxX < box.minX || b.minX > box.maxX) continue;
-			if (lifted && this.floating.has(s)) continue;
+			if ((lifted && this.floating.has(s)) || this.unwritten?.has(s)) continue;
 			ctx.globalCompositeOperation = this.blend(s.hl);
 			ctx.fillStyle = inkColor(s.color, dark);
 			ctx.fill(this.pathOf(s));
@@ -893,6 +916,11 @@ export class Surface {
 
 	private readonly onDown = (e: PointerEvent): void => {
 		if (e.pointerType === 'pen') this.lastPen = performance.now();
+		if (this.unwritten) {
+			// Any touch of the page ends a replay: everything is back at once.
+			this.stopReplay();
+			return;
+		}
 		if (this.gesture || this.live) return;
 		if (e.pointerType === 'touch') {
 			if (!this.tagsStylus && e.isPrimary) this.pan = { id: e.pointerId, x: e.clientX, y: e.clientY };
@@ -1003,7 +1031,8 @@ export class Surface {
 		if (tap && e.pointerId === tap.id) {
 			this.tap = null;
 			const quick = performance.now() - tap.t < 400 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 10;
-			if (e.type === 'pointerup' && quick && !this.gesture) this.follow(e.clientX, e.clientY, false);
+			// One finger of a two-finger tap is not a tap on a link.
+			if (e.type === 'pointerup' && quick && !this.gesture && !(this.fingers && this.fingers.count > 1)) this.follow(e.clientX, e.clientY, false);
 		}
 		const g = this.gesture;
 		if (!g || e.pointerId !== g.pointerId) return;
@@ -1052,7 +1081,59 @@ export class Surface {
 	 * Pencil from scrolling the page (its touches are tagged `stylus`), stop a resting
 	 * hand from scrolling it while the pen is at work, and read a two-finger pinch.
 	 */
+	/**
+	 * Two fingers tapped on the page together undo; three redo. Only fingertips count, only
+	 * if none of them moved, and not while a pen is on or near the page, so a resting hand
+	 * never undoes anything.
+	 */
+	private fingerTap(e: TouchEvent): void {
+		const now = performance.now();
+		if (e.type === 'touchstart') {
+			let ok = !this.gesture && now - this.lastPen > 700;
+			for (let i = 0; i < e.touches.length; i++) {
+				const t: (Touch & { touchType?: string }) | undefined = e.touches[i];
+				if (!t || t.touchType === 'stylus' || Math.max(t.radiusX || 0, t.radiusY || 0) >= PALM_RADIUS) ok = false;
+			}
+			if (!ok) {
+				this.fingers = null;
+				return;
+			}
+			this.fingers ??= { count: 0, t: now, moved: false, at: new Map() };
+			for (let i = 0; i < e.changedTouches.length; i++) {
+				const t = e.changedTouches[i];
+				if (t) this.fingers.at.set(t.identifier, [t.clientX, t.clientY]);
+			}
+			this.fingers.count = Math.max(this.fingers.count, e.touches.length);
+			return;
+		}
+		const f = this.fingers;
+		if (!f) return;
+		if (e.type === 'touchmove') {
+			for (let i = 0; i < e.changedTouches.length; i++) {
+				const t = e.changedTouches[i];
+				const from = t ? f.at.get(t.identifier) : undefined;
+				if (t && from && Math.hypot(t.clientX - from[0], t.clientY - from[1]) > 12) f.moved = true;
+			}
+			return;
+		}
+		if (e.type === 'touchcancel') {
+			this.fingers = null;
+			return;
+		}
+		if (e.touches.length > 0) return;
+		this.fingers = null;
+		if (f.moved || now - f.t > 350 || this.gesture) return;
+		if (f.count === 2 && this.canUndo) {
+			this.undo();
+			this.toast('Undo');
+		} else if (f.count === 3 && this.canRedo) {
+			this.redo();
+			this.toast('Redo');
+		}
+	}
+
 	private readonly onTouch = (e: TouchEvent): void => {
+		if (this.lab.tapUndo && e.target instanceof Node && this.scroller.contains(e.target)) this.fingerTap(e);
 		if (this.live?.spread) {
 			this.pinchMove(e);
 			return;
@@ -1117,9 +1198,25 @@ export class Surface {
 				if (y !== null) this.eraseTo(g, (s.clientX - g.left) / L.sx, y);
 			}
 			this.showCursor(parent.clientX, parent.clientY);
+		} else if (g.line) {
+			// Pulled straight: from here the line's far end follows the pen until it lifts.
+			const last = samples[samples.length - 1] ?? parent;
+			const y = L.toDoc(last.clientY - g.top, g.page);
+			const l = g.line;
+			if (y !== null) this.layLine(g, lineBetween(l[0] as number, l[1] as number, Math.round(clamp((last.clientX - g.left) / L.sx, 0, PAGE_W) * Q), Math.round(y * Q), l[2] as number));
 		} else if (g.shaper && g.painter) {
 			const before = g.painter.count;
 			const out = g.shaper.out;
+			if (this.lab.straighten) {
+				const last = samples[samples.length - 1] ?? parent;
+				const nx = (last.clientX - g.left) / L.sx;
+				const ny = L.toDoc(last.clientY - g.top, g.page) ?? g.shaper.rawY;
+				if (!g.rest || Math.hypot(nx - g.rest.x, ny - g.rest.y) > HOLD_MM) {
+					g.rest = { x: nx, y: ny };
+					this.win.clearTimeout(this.holdTimer);
+					this.holdTimer = this.win.setTimeout(() => this.straighten(g), HOLD_MS);
+				}
+			}
 			for (const s of samples) {
 				const x = clamp((s.clientX - g.left) / L.sx, 0, PAGE_W);
 				const y = L.toDoc(s.clientY - g.top, g.page) ?? 0;
@@ -1163,6 +1260,102 @@ export class Surface {
 			joinBox(box, g.tip);
 		}
 		if (!boxIsEmpty(box)) this.lay(g, box, tip);
+	}
+
+	/**
+	 * Watch what is in view being written again: the page clears and the strokes come back in
+	 * the order they were made, at a steady pace. Nothing in the notebook changes. Called
+	 * again, or on any touch of the page, it stops and everything is back.
+	 */
+	replay(): void {
+		if (this.unwritten) {
+			this.stopReplay();
+			return;
+		}
+		this.endGesture('finish');
+		this.deselect();
+		const L = this.layout;
+		const sc = this.scroller;
+		const top = L.toDocNear(sc.scrollTop);
+		const bottom = L.toDocNear(sc.scrollTop + sc.clientHeight);
+		const strokes = this.notebook.strokes.filter((s) => s.box.maxY >= top && s.box.minY <= bottom);
+		if (!strokes.length) {
+			this.toast('Nothing written here');
+			return;
+		}
+		this.unwritten = new Set(strokes);
+		const all = emptyBox();
+		let points = 0;
+		for (const s of strokes) {
+			joinBox(all, s.box);
+			points += s.pts.length / 3;
+		}
+		this.repaint(all);
+		// Between three and fourteen seconds, however much there is: quick enough to watch, slow enough to follow.
+		const seconds = clamp(strokes.length * 0.045, 3, 14);
+		const perMs = points / (seconds * 1000);
+		let at = 0;
+		let owed = 0;
+		let last = performance.now();
+		const tick = (): void => {
+			if (!this.unwritten || this.destroyed) return;
+			const now = performance.now();
+			owed += Math.min(100, now - last) * perMs;
+			last = now;
+			while (at < strokes.length && owed >= 0) {
+				const s = strokes[at++] as Stroke;
+				owed -= s.pts.length / 3 + 6;
+				this.unwritten.delete(s);
+				this.repaint(s.box);
+			}
+			if (at >= strokes.length) this.unwritten = null;
+			else this.replayFrame = this.win.requestAnimationFrame(tick);
+		};
+		this.replayFrame = this.win.requestAnimationFrame(tick);
+	}
+
+	private stopReplay(): void {
+		const left = this.unwritten;
+		if (!left) return;
+		this.win.cancelAnimationFrame(this.replayFrame);
+		this.unwritten = null;
+		const box = emptyBox();
+		for (const s of left) joinBox(box, s.box);
+		this.repaint(box);
+	}
+
+	/** What is being tried out, as the host has it set. */
+	private get lab(): Lab {
+		return this.host.lab?.() ?? LAB_DEFAULT;
+	}
+
+	/**
+	 * The pen has stopped at the end of a stroke and stayed down. If what it drew is close
+	 * to a straight line, make it one: the wandering stroke comes off the page and the
+	 * line goes on in its place. The pen is still down, so this is a change to a stroke
+	 * that has not been finished, made because it was asked for by holding still.
+	 */
+	private straighten(g: Gesture): void {
+		if (this.gesture !== g || g.line || !g.shaper || !g.painter || g.aux || g.erase) return;
+		const line = straightened(g.shaper.out);
+		if (line) this.layLine(g, line);
+	}
+
+	/** Take the stroke in progress off the page and put a straight one in its place. */
+	private layLine(g: Gesture, line: number[]): void {
+		const old = g.box;
+		if (g.tip) joinBox(old, g.tip);
+		g.line = line;
+		g.tip = null;
+		g.box = emptyBox();
+		g.painter = new StrokePainter(this.step);
+		for (let i = 0; i + 2 < line.length; i += 3) g.painter.add((line[i] as number) / Q, (line[i + 1] as number) / Q, (line[i + 2] as number) / Q);
+		g.painter.end();
+		// Back to the page as it was, then the line, laid the way any ink is.
+		this.repaint(old);
+		for (const cell of g.cells.values()) if (this.spare.length < 48) this.spare.push(cell);
+		g.cells.clear();
+		this.advance(g, 0, true);
 	}
 
 	/**
@@ -1213,8 +1406,9 @@ export class Surface {
 			return;
 		}
 		if (!g.shaper || !g.painter) return;
-		const out = g.shaper.out;
-		if (how === 'finish') {
+		this.win.clearTimeout(this.holdTimer);
+		const out = g.line ?? g.shaper.out;
+		if (how === 'finish' && !g.line) {
 			const before = g.painter.count;
 			if (g.shaper.finish()) {
 				const k = out.length - 3;
@@ -1229,6 +1423,20 @@ export class Surface {
 
 		const stroke: Stroke = { color: g.color, aspect: g.nib.aspect, angle: g.nib.angle, pts: out, box: boxOf(out) };
 		if (g.highlight) stroke.hl = true;
+		if (how === 'finish' && this.lab.scribble && !g.highlight && !g.line && isScribble(out)) {
+			const rubbed = rubbedOut(stroke, this.notebook.strokes, this.floating);
+			if (rubbed.length) {
+				// Scribbled over writing: the writing goes, and so does the scribble. One undo brings the writing back.
+				const steps: Step[] = [];
+				for (const s of rubbed) {
+					const at = this.notebook.strokes.indexOf(s);
+					if (at >= 0) this.perform(steps, { kind: 'stroke', add: false, stroke: s, index: at });
+				}
+				joinBox(this.dirty, stroke.box);
+				this.record(steps);
+				return;
+			}
+		}
 		const index = this.notebook.strokes.length;
 		this.notebook.strokes.push(stroke);
 		this.undoStack.push([{ kind: 'stroke', add: true, stroke, index }]);
@@ -1718,6 +1926,46 @@ export class Surface {
 		this.toast('Moved to its own notebook');
 	}
 
+	/**
+	 * Mark the writing the lasso holds as a heading, or unmark it if it already is one.
+	 * A heading is still just handwriting; it is also listed, as written, in the contents.
+	 */
+	toggleHeading(): void {
+		const sel = this.sel;
+		if (!sel?.strokes.length) return;
+		const on = !sel.strokes.every((s) => s.head);
+		for (const s of sel.strokes) {
+			if (on) s.head = true;
+			else delete s.head;
+		}
+		this.toast(on ? 'Added to contents' : 'Removed from contents');
+		this.showActions();
+		this.toolbar.refresh();
+		this.host.changed();
+	}
+
+	/** The headings in the notebook, top to bottom. Strokes marked together on a line make one heading. */
+	headings(): Heading[] {
+		const marked = this.notebook.strokes.filter((s) => s.head).sort((a, b) => a.box.minY - b.box.minY);
+		const out: Heading[] = [];
+		for (const s of marked) {
+			const last = out[out.length - 1];
+			if (last && s.box.minY <= last.box.maxY + 1.5 && s.box.minX <= last.box.maxX + 25 && s.box.maxX >= last.box.minX - 25) {
+				last.strokes.push(s);
+				joinBox(last.box, s.box);
+			} else {
+				out.push({ strokes: [s], box: { ...s.box } });
+			}
+		}
+		return out;
+	}
+
+	/** Bring a heading to the top of the view. */
+	showHeading(h: Heading): void {
+		this.toolbar.closePopover();
+		this.scrollY = Math.max(0, h.box.minY - 12);
+	}
+
 	/** Copy what the lasso holds, to paste here or in any other notebook. */
 	copySelection(): void {
 		const sel = this.sel;
@@ -1883,6 +2131,12 @@ export class Surface {
 			if (sel.cards.length === 1 && !sel.strokes.length) add('pencil', 'Edit', () => void this.editSelection());
 			add('copy', 'Copy', () => this.copySelection());
 			add('files', 'Duplicate', () => this.duplicateSelection());
+			if (this.lab.headings && sel.strokes.length && !sel.cards.length) {
+				add('heading', 'Heading', () => this.toggleHeading()).classList.toggle(
+					'is-on',
+					sel.strokes.every((s) => s.head),
+				);
+			}
 			if (this.host.extract && sel.strokes.length && !sel.cards.length) add('file-output', 'Move to a notebook of its own', () => void this.extractSelection());
 			add('trash-2', 'Delete', () => this.removeSelection());
 		} else if (this.host.tools.tool === 'select' && this.canPaste) {

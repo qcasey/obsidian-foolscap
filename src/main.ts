@@ -132,6 +132,7 @@ export default class FoolscapPlugin extends Plugin {
 		onNotebook('paste', 'Paste copied ink', (v) => v.surface?.paste(), (v) => !!v.surface?.canPaste);
 		onNotebook('export-pdf', 'Export as PDF', (v) => void this.export(v, 'pdf'));
 		onNotebook('export-png', 'Export as PNG', (v) => void this.export(v, 'png'));
+		onNotebook('replay', 'Replay what is in view', (v) => v.surface?.replay(), () => this.settings.lab.replay);
 		onNotebook('read-handwriting', 'Read handwriting now', (v) => void this.reading.run(v, true));
 		onNotebook('show-text', 'Show handwriting text', (v) => this.showText(v));
 		onNotebook('open-as-markdown', 'Open as Markdown', (v) => this.openAsMarkdown(v), (v) => v.isMarkdown);
@@ -262,6 +263,7 @@ export default class FoolscapPlugin extends Plugin {
 	notebookMenu(menu: Menu, view: NotebookView): void {
 		menu.addItem((i) => i.setTitle('Export as PDF').setIcon('file-down').setSection('action').onClick(() => void this.export(view, 'pdf')));
 		menu.addItem((i) => i.setTitle('Export as PNG').setIcon('image-down').setSection('action').onClick(() => void this.export(view, 'png')));
+		if (this.settings.lab.replay) menu.addItem((i) => i.setTitle('Replay what is in view').setIcon('play').setSection('action').onClick(() => view.surface?.replay()));
 		menu.addItem((i) => i.setTitle('Show handwriting text').setIcon('text').setSection('action').onClick(() => this.showText(view)));
 		if (this.reading.reader.enabled) {
 			menu.addItem((i) => i.setTitle('Read handwriting now').setIcon('scan-text').setSection('action').onClick(() => void this.reading.run(view, true)));
@@ -357,6 +359,7 @@ export default class FoolscapPlugin extends Plugin {
 				};
 			},
 			extract: (notebook) => this.extract(notebook, view),
+			lab: () => this.settings.lab,
 			scrolled: () => this.app.workspace.requestSaveLayout(),
 		};
 	}

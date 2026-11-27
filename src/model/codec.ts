@@ -357,7 +357,7 @@ function unpackPoints(line: string, from: number): number[] | null {
 
 /** The look of a stroke, which a run of strokes usually shares. */
 function sameStyle(a: Stroke, b: Stroke): boolean {
-	return a.color === b.color && a.aspect === b.aspect && a.angle === b.angle && !a.hl === !b.hl;
+	return a.color === b.color && a.aspect === b.aspect && a.angle === b.angle && !a.hl === !b.hl && !a.head === !b.head;
 }
 
 /**
@@ -378,7 +378,7 @@ export function packLine(s: Stroke, prev: Stroke | undefined): string {
 	}
 	w.put(Math.round(s.aspect * 1000));
 	w.signed(Math.round(s.angle * 10));
-	w.put(s.hl ? 1 : 0);
+	w.put((s.hl ? 1 : 0) + (s.head ? 2 : 0));
 	return `=${w.toString()}${points}`;
 }
 
@@ -392,19 +392,23 @@ export function unpackLine(line: string, prev: Stroke | undefined): Stroke | nul
 	let aspect: number;
 	let angle: number;
 	let hl: boolean;
+	let head: boolean;
 	if (code === 0) {
 		if (!prev) return null;
 		color = prev.color;
 		aspect = prev.aspect;
 		angle = prev.angle;
 		hl = !!prev.hl;
+		head = !!prev.head;
 	} else {
 		if (code === 1) color = `#${c.next().toString(16).padStart(6, '0').slice(-6)}`;
 		else color = INK_NAMES.get(code - 1) ?? DEFAULT_INK;
 		if (!isInk(color)) color = DEFAULT_INK;
 		aspect = c.next() / 1000;
 		angle = unsign(c.next()) / 10;
-		hl = (c.next() & 1) === 1;
+		const flags = c.next();
+		hl = (flags & 1) === 1;
+		head = (flags & 2) === 2;
 		if (!(aspect > 0 && aspect <= 1)) aspect = 1;
 	}
 	if (c.bad) return null;
@@ -412,6 +416,7 @@ export function unpackLine(line: string, prev: Stroke | undefined): Stroke | nul
 	if (!pts) return null;
 	const stroke: Stroke = { color, aspect, angle, pts, box: boxOf(pts), packed: line.slice(c.at) };
 	if (hl) stroke.hl = true;
+	if (head) stroke.head = true;
 	return stroke;
 }
 

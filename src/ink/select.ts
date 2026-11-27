@@ -73,6 +73,7 @@ export function copyStroke(s: Stroke, dx = 0, dy = 0): Stroke {
 	}
 	const out: Stroke = { color: s.color, aspect: s.aspect, angle: s.angle, pts, box: boxOf(pts) };
 	if (s.hl) out.hl = true;
+	if (s.head) out.head = true;
 	return out;
 }
 
@@ -88,6 +89,7 @@ export function scaleStroke(s: Stroke, ox: number, oy: number, k: number): Strok
 	}
 	const out: Stroke = { color: s.color, aspect: s.aspect, angle: s.angle, pts, box: boxOf(pts) };
 	if (s.hl) out.hl = true;
+	if (s.head) out.head = true;
 	return out;
 }
 

@@ -1,16 +1,89 @@
 // Plugin entry point: lifecycle wiring only. The pen lives in src/ink, the page in src/view.
 
-import { debounce, moment, normalizePath, Notice, Plugin, setIcon, TFolder, type WorkspaceLeaf } from 'obsidian';
+import { around } from 'monkey-around';
+import {
+	Component,
+	debounce,
+	MarkdownRenderChild,
+	MarkdownRenderer,
+	MarkdownView,
+	type Menu,
+	moment,
+	normalizePath,
+	Notice,
+	Plugin,
+	setIcon,
+	TFile,
+	TFolder,
+	type ViewState,
+	WorkspaceLeaf,
+} from 'obsidian';
 import { FILE_EXT, PROTOCOL_ACTION, VIEW_TYPE } from './constants';
-import { emptyNotebook, serialize } from './model/notebook';
+import { exportPdf, exportPng, type ExportHost } from './export/export';
+import { NEW_HEAD, PROPERTY, readBlock, writeMarkdown } from './model/markdown';
+import { emptyNotebook, parse, type Notebook } from './model/notebook';
+import { editMarkdown, pickFile, pickPhoto, TextModal } from './obsidian/modals';
 import { NotebookView } from './obsidian/notebook-view';
+import { Reading } from './obsidian/reading';
+import { paperLook } from './paper/paper';
 import { FoolscapSettingTab, normalizeSettings, type FoolscapSettings } from './settings';
-import { selectTool, type SurfaceHost, type Tool } from './view/host';
+import { selectTool, TOOLS, type Clip, type InsertKind, type SurfaceHost, type Tool } from './view/host';
+import { renderStatic } from './view/static';
+
+/** A notebook drawn inside another note, from its ink block. */
+class Embed extends MarkdownRenderChild {
+	private dispose: (() => void) | null = null;
+
+	constructor(
+		el: HTMLElement,
+		private readonly plugin: FoolscapPlugin,
+		private readonly source: string,
+		private readonly sourcePath: string,
+	) {
+		super(el);
+	}
+
+	onload(): void {
+		this.plugin.embeds.add(this);
+		this.draw();
+	}
+
+	onunload(): void {
+		this.plugin.embeds.delete(this);
+		this.dispose?.();
+		this.dispose = null;
+	}
+
+	draw(): void {
+		this.dispose?.();
+		this.dispose = null;
+		const el = this.containerEl;
+		el.empty();
+		let notebook: Notebook;
+		try {
+			notebook = readBlock(this.source.split('\n'), this.plugin.settings.page).notebook;
+		} catch (e) {
+			el.createDiv({ cls: 'foolscap-error', text: `This ink could not be read (${e instanceof Error ? e.message : String(e)}).` });
+			return;
+		}
+		this.dispose = renderStatic(el, notebook, {
+			look: paperLook(notebook.page, el.doc.body.classList.contains('theme-dark')),
+			// Notes embedded in a card are shown as links here: an embed inside an embed could go round for ever.
+			renderCard: (node, md) => this.plugin.renderMarkdown(node, md.replace(/!(\[\[[^\]]+\]\])/g, (all: string, link: string) => (/\.(png|jpe?g|gif|webp|bmp|avif|svg)(\||\]\])/i.test(all) ? all : link)), this.sourcePath, this),
+		});
+	}
+}
 
 export default class FoolscapPlugin extends Plugin {
 	settings: FoolscapSettings = normalizeSettings(null);
+	reading: Reading = new Reading(this);
+	readonly embeds = new Set<Embed>();
+	/** What was last copied in any notebook */
+	private clip: Clip | null = null;
 	/** The notebook the pen was last used in: the target for commands and the squeeze link. */
 	private lastView: NotebookView | null = null;
+	/** Leaves where a notebook was deliberately opened as plain Markdown, and which file that was */
+	private readonly asMarkdown = new WeakMap<WorkspaceLeaf, string>();
 
 	private readonly persistSoon = debounce(() => void this.saveSettings(), 800, true);
 
@@ -19,12 +92,19 @@ export default class FoolscapPlugin extends Plugin {
 
 		this.registerView(VIEW_TYPE, (leaf: WorkspaceLeaf) => new NotebookView(leaf, this));
 		this.registerExtensions([FILE_EXT], VIEW_TYPE);
+		this.openNotesAsNotebooks();
+		this.registerMarkdownCodeBlockProcessor(PROPERTY, (source, el, ctx) => {
+			ctx.addChild(new Embed(el, this, source, ctx.sourcePath));
+		});
 
 		this.addRibbonIcon('notebook-pen', 'New notebook', () => void this.createNotebook());
 		this.addCommand({ id: 'new-notebook', name: 'New notebook', callback: () => void this.createNotebook() });
 		this.addCommand({ id: 'toggle-tool', name: 'Switch between eraser and last tool', callback: () => this.setTool('toggle') });
 		this.addCommand({ id: 'use-pen', name: 'Use pen', callback: () => this.setTool('pen') });
 		this.addCommand({ id: 'use-highlighter', name: 'Use highlighter', callback: () => this.setTool('highlighter') });
+		this.addCommand({ id: 'use-eraser', name: 'Use eraser', callback: () => this.setTool('eraser') });
+		this.addCommand({ id: 'use-lasso', name: 'Use lasso', callback: () => this.setTool('select') });
+		this.addCommand({ id: 'use-space', name: 'Use add or remove space', callback: () => this.setTool('space') });
 		this.addCommand({
 			id: 'toggle-overview',
 			name: 'Toggle overview strip',
@@ -34,27 +114,37 @@ export default class FoolscapPlugin extends Plugin {
 				this.persistSoon();
 			},
 		});
-		this.addCommand({ id: 'use-eraser', name: 'Use eraser', callback: () => this.setTool('eraser') });
+		const onNotebook = (id: string, name: string, run: (view: NotebookView) => void, when: (view: NotebookView) => boolean = () => true) =>
+			this.addCommand({
+				id,
+				name,
+				checkCallback: (checking) => {
+					const view = this.currentView();
+					if (!view?.surface || !when(view)) return false;
+					if (!checking) run(view);
+					return true;
+				},
+			});
+		onNotebook('undo', 'Undo', (v) => v.surface?.undo(), (v) => !!v.surface?.canUndo);
+		onNotebook('redo', 'Redo', (v) => v.surface?.redo(), (v) => !!v.surface?.canRedo);
+		onNotebook('paste', 'Paste copied ink', (v) => v.surface?.paste(), (v) => !!v.surface?.canPaste);
+		onNotebook('export-pdf', 'Export as PDF', (v) => void this.export(v, 'pdf'));
+		onNotebook('export-png', 'Export as PNG', (v) => void this.export(v, 'png'));
+		onNotebook('read-handwriting', 'Read handwriting now', (v) => void this.reading.run(v, true));
+		onNotebook('show-text', 'Show handwriting text', (v) => this.showText(v));
+		onNotebook('open-as-markdown', 'Open as Markdown', (v) => this.openAsMarkdown(v), (v) => v.isMarkdown);
+		onNotebook('convert', 'Convert to a Markdown notebook', (v) => void this.convert(v.file), (v) => !v.isMarkdown);
 		this.addCommand({
-			id: 'undo',
-			name: 'Undo stroke',
+			id: 'open-as-notebook',
+			name: 'Open as notebook',
 			checkCallback: (checking) => {
-				const s = this.currentView()?.surface;
-				if (!s?.canUndo) return false;
-				if (!checking) s.undo();
+				const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+				if (!view?.file || !this.isNotebook(view.file.path)) return false;
+				if (!checking) this.openAsNotebook(view.leaf, view.file);
 				return true;
 			},
 		});
-		this.addCommand({
-			id: 'redo',
-			name: 'Redo stroke',
-			checkCallback: (checking) => {
-				const s = this.currentView()?.surface;
-				if (!s?.canRedo) return false;
-				if (!checking) s.redo();
-				return true;
-			},
-		});
+		this.addCommand({ id: 'convert-all', name: 'Convert all old-format notebooks to Markdown notebooks', callback: () => void this.convertAll() });
 		this.addCommand({
 			id: 'toggle-diagnostics',
 			name: 'Toggle pen diagnostics',
@@ -67,23 +157,36 @@ export default class FoolscapPlugin extends Plugin {
 
 		// obsidian://foolscap?tool=toggle — what an Apple Pencil squeeze can reach, by way of a shortcut.
 		this.registerObsidianProtocolHandler(PROTOCOL_ACTION, (params) => {
-			const tool = params.tool;
-			this.setTool(tool === 'pen' || tool === 'eraser' || tool === 'highlighter' ? tool : 'toggle');
+			const tool = params.tool === 'lasso' ? 'select' : params.tool;
+			this.setTool(TOOLS.includes(tool as Tool) ? (tool as Tool) : 'toggle');
 		});
 
 		this.registerEvent(
-			this.app.workspace.on('file-menu', (menu, file) => {
-				if (!(file instanceof TFolder)) return;
-				menu.addItem((item) =>
-					item
-						.setTitle('New notebook')
-						.setIcon('notebook-pen')
-						.onClick(() => void this.createNotebook(file.path)),
-				);
+			this.app.workspace.on('file-menu', (menu, file, _source, leaf) => {
+				if (file instanceof TFolder) {
+					menu.addItem((item) =>
+						item
+							.setTitle('New notebook')
+							.setIcon('notebook-pen')
+							.onClick(() => void this.createNotebook(file.path)),
+					);
+				} else if (file instanceof TFile && leaf?.view instanceof MarkdownView && this.isNotebook(file.path)) {
+					menu.addItem((item) =>
+						item
+							.setTitle('Open as notebook')
+							.setIcon('notebook-pen')
+							.onClick(() => this.openAsNotebook(leaf, file)),
+					);
+				}
 			}),
 		);
 		// Day and night paper follow the theme.
-		this.registerEvent(this.app.workspace.on('css-change', () => this.eachView((v) => v.surface?.themeChanged())));
+		this.registerEvent(
+			this.app.workspace.on('css-change', () => {
+				this.eachView((v) => v.surface?.themeChanged());
+				for (const e of Array.from(this.embeds)) e.draw();
+			}),
+		);
 		this.registerEvent(
 			this.app.workspace.on('active-leaf-change', (leaf) => {
 				if (leaf?.view instanceof NotebookView) this.lastView = leaf.view;
@@ -94,17 +197,113 @@ export default class FoolscapPlugin extends Plugin {
 	}
 
 	onunload(): void {
-		// Views, events and handlers are cleaned up by the register* helpers.
+		// A notebook note left open would be a dead tab once this view type is gone: hand it back as Markdown.
+		this.eachView((v) => {
+			if (v.isMarkdown && v.file) void v.leaf.setViewState({ type: 'markdown', state: { file: v.file.path } });
+		});
 	}
 
 	async saveSettings(): Promise<void> {
 		await this.saveData(this.settings);
 	}
 
+	// ---------------------------------------------------------------- notes that are notebooks
+
+	/** Is this note marked as a notebook in its properties? */
+	isNotebook(path: string): boolean {
+		const fm = this.app.metadataCache.getCache(path)?.frontmatter;
+		return !!fm?.[PROPERTY];
+	}
+
+	/**
+	 * A notebook is a Markdown note, so the app would open it as text. This steps in where
+	 * a pane is told what to show and asks for the notebook view instead; the same thing the
+	 * Excalidraw and Kanban plugins do for their notes.
+	 */
+	private openNotesAsNotebooks(): void {
+		const wants = (leaf: WorkspaceLeaf, state: ViewState): boolean => {
+			const path = (state.state as { file?: unknown } | undefined)?.file;
+			return state.type === 'markdown' && typeof path === 'string' && this.asMarkdown.get(leaf) !== path && this.isNotebook(path);
+		};
+		this.register(
+			around(WorkspaceLeaf.prototype, {
+				setViewState(next) {
+					return function (this: WorkspaceLeaf, state: ViewState, eState?: unknown) {
+						return next.call(this, wants(this, state) ? { ...state, type: VIEW_TYPE } : state, eState);
+					};
+				},
+			}),
+		);
+		// Notes already open as text when the plugin starts (it was off, or has just been updated).
+		this.app.workspace.onLayoutReady(() => {
+			for (const leaf of this.app.workspace.getLeavesOfType('markdown')) {
+				const file = leaf.view instanceof MarkdownView ? leaf.view.file : null;
+				if (file && this.asMarkdown.get(leaf) !== file.path && this.isNotebook(file.path)) this.openAsNotebook(leaf, file);
+			}
+		});
+	}
+
+	private openAsNotebook(leaf: WorkspaceLeaf, file: TFile): void {
+		this.asMarkdown.delete(leaf);
+		void leaf.setViewState({ type: VIEW_TYPE, state: { file: file.path }, active: true });
+	}
+
+	private openAsMarkdown(view: NotebookView): void {
+		const file = view.file;
+		if (!file) return;
+		this.asMarkdown.set(view.leaf, file.path);
+		void view.leaf.setViewState({ type: 'markdown', state: { file: file.path, mode: 'source' }, active: true });
+	}
+
+	/** Extra entries for a notebook's own menu. */
+	notebookMenu(menu: Menu, view: NotebookView): void {
+		menu.addItem((i) => i.setTitle('Export as PDF').setIcon('file-down').setSection('action').onClick(() => void this.export(view, 'pdf')));
+		menu.addItem((i) => i.setTitle('Export as PNG').setIcon('image-down').setSection('action').onClick(() => void this.export(view, 'png')));
+		menu.addItem((i) => i.setTitle('Show handwriting text').setIcon('text').setSection('action').onClick(() => this.showText(view)));
+		if (this.reading.reader.enabled) {
+			menu.addItem((i) => i.setTitle('Read handwriting now').setIcon('scan-text').setSection('action').onClick(() => void this.reading.run(view, true)));
+		}
+		if (view.isMarkdown) {
+			menu.addItem((i) => i.setTitle('Open as Markdown').setIcon('file-code').setSection('pane').onClick(() => this.openAsMarkdown(view)));
+		} else {
+			menu.addItem((i) => i.setTitle('Convert to a Markdown notebook').setIcon('file-up').setSection('action').onClick(() => void this.convert(view.file)));
+		}
+	}
+
+	private showText(view: NotebookView): void {
+		const nb = view.surface?.notebook;
+		if (!nb) return;
+		const note = this.reading.reader.enabled
+			? 'Nothing has been read yet. Pages are read about a minute after you stop writing, or at once with "Read handwriting now".'
+			: 'No handwriting reader is set up. Choose one in the plugin settings to make notebooks searchable.';
+		new TextModal(this.app, nb, note).open();
+	}
+
+	// ---------------------------------------------------------------- the surface's host
+
+	/** Render Markdown the app's way into an element. Returns what undoes it. */
+	renderMarkdown(el: HTMLElement, md: string, sourcePath: string, owner: Component): () => void {
+		const child = new Component();
+		owner.addChild(child);
+		void MarkdownRenderer.render(this.app, md, el, sourcePath, child);
+		return () => {
+			owner.removeChild(child);
+			el.empty();
+		};
+	}
+
 	/** What a notebook surface needs from the app. */
 	hostFor(view: NotebookView): SurfaceHost {
-		// A getter, not a copy: every notebook shares the one toolbar state.
+		// Getters, not copies: every notebook shares the one toolbar state and clipboard.
 		const settings = () => this.settings;
+		const clip = {
+			get: () => this.clip,
+			set: (c: Clip | null) => {
+				this.clip = c;
+				this.refreshViews();
+			},
+		};
+		const sourcePath = () => view.file?.path ?? '';
 		return {
 			get tools() {
 				return settings().tools;
@@ -117,6 +316,7 @@ export default class FoolscapPlugin extends Plugin {
 			changed: () => {
 				this.lastView = view;
 				view.scheduleSave();
+				this.reading.touch(view);
 			},
 			icon: (el, name) => setIcon(el, name),
 			dark: () => view.containerEl.doc.body.classList.contains('theme-dark'),
@@ -125,7 +325,42 @@ export default class FoolscapPlugin extends Plugin {
 				this.settings.page = page;
 				void this.saveSettings();
 			},
+			renderCard: (el, md) => this.renderMarkdown(el, md, sourcePath(), view),
+			openLink: (href, newTab) => {
+				if (/^[a-z][a-z0-9+.-]*:/i.test(href)) window.open(href);
+				else void this.app.workspace.openLinkText(href, sourcePath(), newTab);
+			},
+			insert: (kind) => this.insert(kind, view),
+			editCard: (md) => editMarkdown(this.app, md),
+			get clip() {
+				return clip.get();
+			},
+			set clip(c) {
+				clip.set(c);
+			},
+			toolbar: () => ({ place: this.settings.toolbar, slot: this.settings.toolbar === 'header' ? view.headerSlot() : null }),
 		};
+	}
+
+	/** Ask for the thing to insert and turn it into a card's Markdown. */
+	private async insert(kind: InsertKind, view: NotebookView): Promise<string | null> {
+		const source = view.file?.path ?? '';
+		const link = (file: TFile) => `[[${this.app.metadataCache.fileToLinktext(file, source)}]]`;
+		try {
+			if (kind === 'text') return await editMarkdown(this.app, '');
+			if (kind === 'photo') {
+				const picked = await pickPhoto(view.containerEl.doc);
+				if (!picked) return null;
+				const path = await this.app.fileManager.getAvailablePathForAttachment(picked.name || 'Photo.jpg', source);
+				return `!${link(await this.app.vault.createBinary(path, await picked.arrayBuffer()))}`;
+			}
+			const file = await pickFile(this.app, kind === 'image' ? 'image' : 'note');
+			if (!file) return null;
+			return kind === 'link' ? link(file) : `!${link(file)}`;
+		} catch (e) {
+			new Notice(`Could not insert that: ${e instanceof Error ? e.message : String(e)}`);
+			return null;
+		}
 	}
 
 	refreshViews(): void {
@@ -155,19 +390,105 @@ export default class FoolscapPlugin extends Plugin {
 		this.persistSoon();
 	}
 
+	// ---------------------------------------------------------------- files
+
 	private async createNotebook(folder?: string): Promise<void> {
 		try {
 			const dir = folder ?? (this.settings.folder || this.app.fileManager.getNewFileParent('').path);
 			if (dir && dir !== '/' && !this.app.vault.getAbstractFileByPath(dir)) await this.app.vault.createFolder(dir);
-			const base = `Notebook ${moment().format('YYYY-MM-DD HHmm')}`;
-			let path = normalizePath(`${dir}/${base}.${FILE_EXT}`);
-			for (let n = 2; this.app.vault.getAbstractFileByPath(path); n++) {
-				path = normalizePath(`${dir}/${base} ${n}.${FILE_EXT}`);
-			}
-			const file = await this.app.vault.create(path, serialize(emptyNotebook(this.settings.page)));
-			await this.app.workspace.getLeaf(true).openFile(file);
+			const path = this.freePath(dir, `Notebook ${moment().format('YYYY-MM-DD HHmm')}`, 'md');
+			const file = await this.app.vault.create(path, writeMarkdown(emptyNotebook(this.settings.page), NEW_HEAD));
+			// Asked for by name: the note's properties have not been indexed yet, so the usual hand-over would miss it.
+			await this.app.workspace.getLeaf(true).setViewState({ type: VIEW_TYPE, state: { file: file.path }, active: true });
 		} catch (e) {
 			new Notice(`Could not create a notebook: ${e instanceof Error ? e.message : String(e)}`);
+		}
+	}
+
+	/** A path in `dir` that nothing has yet: "name.ext", then "name 2.ext" and so on. */
+	private freePath(dir: string, name: string, ext: string): string {
+		let path = normalizePath(`${dir}/${name}.${ext}`);
+		for (let n = 2; this.app.vault.getAbstractFileByPath(path); n++) path = normalizePath(`${dir}/${name} ${n}.${ext}`);
+		return path;
+	}
+
+	/** Turn an older .foolscap file into a Markdown notebook beside it. The old file goes to the trash. */
+	private async convert(file: TFile | null, quiet = false): Promise<TFile | null> {
+		if (!file || file.extension !== FILE_EXT) return null;
+		try {
+			// Whatever is on screen is saved first, so nothing written a moment ago is left behind.
+			for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
+				if (leaf.view instanceof NotebookView && leaf.view.file === file) await leaf.view.save();
+			}
+			const notebook = parse(await this.app.vault.read(file), this.settings.page);
+			const path = this.freePath(file.parent?.path ?? '', file.basename, 'md');
+			const made = await this.app.vault.create(path, writeMarkdown(notebook, NEW_HEAD));
+			for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
+				if (leaf.view instanceof NotebookView && leaf.view.file === file) {
+					await leaf.setViewState({ type: VIEW_TYPE, state: { file: made.path }, active: true });
+				}
+			}
+			await this.app.fileManager.trashFile(file);
+			if (!quiet) new Notice(`Converted to ${made.name}. The old file is in the trash.`);
+			return made;
+		} catch (e) {
+			new Notice(`Could not convert ${file.name}: ${e instanceof Error ? e.message : String(e)}`);
+			return null;
+		}
+	}
+
+	private async convertAll(): Promise<void> {
+		const files = this.app.vault.getFiles().filter((f) => f.extension === FILE_EXT);
+		let done = 0;
+		for (const f of files) if (await this.convert(f, true)) done++;
+		new Notice(files.length ? `Converted ${done} of ${files.length} notebooks. The old files are in the trash.` : 'There are no .foolscap notebooks to convert.');
+	}
+
+	private async export(view: NotebookView, kind: 'pdf' | 'png'): Promise<void> {
+		const file = view.file;
+		const notebook = view.surface?.notebook;
+		if (!file || !notebook) return;
+		const notice = new Notice(`Exporting ${kind.toUpperCase()}…`, 0);
+		try {
+			const host: ExportHost = {
+				doc: view.containerEl.doc,
+				// Read from the vault and decoded here, so the picture can be drawn into the export.
+				image: async (link) => {
+					const target = this.app.metadataCache.getFirstLinkpathDest(link, file.path);
+					return target ? await createImageBitmap(new Blob([await this.app.vault.readBinary(target)])) : null;
+				},
+			};
+			const dir = file.parent?.path ?? '';
+			const write = async (name: string, bytes: Uint8Array): Promise<TFile> => {
+				const path = normalizePath(`${dir}/${name}`);
+				const data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+				const existing = this.app.vault.getAbstractFileByPath(path);
+				// Exporting again replaces the last export rather than piling up copies.
+				if (existing instanceof TFile) {
+					await this.app.vault.modifyBinary(existing, data);
+					return existing;
+				}
+				return this.app.vault.createBinary(path, data);
+			};
+			let first: TFile | null = null;
+			let count = 1;
+			if (kind === 'pdf') {
+				first = await write(`${file.basename}.pdf`, await exportPdf(notebook, host));
+			} else {
+				const images = await exportPng(notebook, host);
+				count = images.length;
+				for (let i = 0; i < images.length; i++) {
+					const made = await write(images.length === 1 ? `${file.basename}.png` : `${file.basename} ${i + 1}.png`, images[i] as Uint8Array);
+					first ??= made;
+				}
+			}
+			notice.hide();
+			if (!first) return;
+			new Notice(count > 1 ? `Exported ${count} images beside the notebook.` : `Exported ${first.name}.`);
+			await this.app.workspace.getLeaf('tab').openFile(first);
+		} catch (e) {
+			notice.hide();
+			new Notice(`Could not export: ${e instanceof Error ? e.message : String(e)}`);
 		}
 	}
 }

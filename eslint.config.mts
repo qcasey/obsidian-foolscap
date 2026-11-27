@@ -34,8 +34,8 @@ export default defineConfig(
 	},
 	...obsidianmd.configs.recommended,
 	{
-		// The notebook surface is plain DOM on purpose: it also runs outside Obsidian, in dev/harness.html.
-		files: ['src/view/**/*.ts'],
+		// The notebook surface and export are plain DOM on purpose: they also run outside Obsidian, in dev/harness.html.
+		files: ['src/view/**/*.ts', 'src/export/**/*.ts'],
 		rules: {
 			'obsidianmd/prefer-create-el': 'off',
 		},

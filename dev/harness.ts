@@ -3,8 +3,12 @@
 //
 // Query: ?dark=1  ?hud=1  ?mobile=1  ?layout=pages  ?paper=white|yellow|gray|black  ?ruling=…
 
+import { readMarkdown, writeMarkdown, NEW_HEAD } from '../src/model/markdown';
 import { emptyNotebook, DEFAULT_PAGE, normalizePage, parse, serialize } from '../src/model/notebook';
-import { defaultTools, type SurfaceHost } from '../src/view/host';
+import { exportPdf, exportPng, sheetForReading } from '../src/export/export';
+import { lookOf } from '../src/paper/paper';
+import { defaultTools, type Clip, type SurfaceHost, type ToolbarPlace } from '../src/view/host';
+import { renderStatic } from '../src/view/static';
 import { Surface } from '../src/view/surface';
 
 const ICONS: Record<string, string[]> = {
@@ -17,6 +21,21 @@ const ICONS: Record<string, string[]> = {
 	map: ['M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z', 'M9 3v15', 'M15 6v15'],
 	'zoom-in': ['M11 3a8 8 0 1 0 0 16 8 8 0 0 0 0-16z', 'm21 21-4.3-4.3', 'M11 8v6', 'M8 11h6'],
 	info: ['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z', 'M12 16v-4', 'M12 8h.01'],
+	lasso: ['M7 22a5 5 0 0 1-2-4', 'M3.3 14A6.8 6.8 0 0 1 2 10c0-4.4 4.5-8 10-8s10 3.6 10 8-4.5 8-10 8a12 12 0 0 1-5-1', 'M5 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4z'],
+	'move-vertical': ['M12 2v20', 'm8 18 4 4 4-4', 'm8 6 4-4 4 4'],
+	plus: ['M5 12h14', 'M12 5v14'],
+	copy: ['M8 8h12v12H8z', 'M4 16V4h12'],
+	files: ['M9 2h8l4 4v12H9z', 'M5 6v16h12'],
+	'trash-2': ['M3 6h18', 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6', 'M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2', 'M10 11v6', 'M14 11v6'],
+	'clipboard-paste': ['M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2', 'M9 2h6v4H9z'],
+	star: ['M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21 7 14.2 2 9.3l6.9-1z'],
+	'star-off': ['M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21 7 14.2 2 9.3l6.9-1z', 'M2 2l20 20'],
+	'rotate-ccw': ['M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8', 'M3 3v5h5'],
+	link: ['M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7', 'M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7'],
+	'file-text': ['M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z', 'M14 2v5h6', 'M8 13h8', 'M8 17h8'],
+	image: ['M3 3h18v18H3z', 'm21 15-5-5L5 21', 'M9 9h.01'],
+	camera: ['M3 7h4l2-3h6l2 3h4v13H3z', 'M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z'],
+	type: ['M4 7V4h16v3', 'M9 20h6', 'M12 4v16'],
 	'notepad-text': ['M8 2v4', 'M12 2v4', 'M16 2v4', 'M6 4h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', 'M8 10h6', 'M8 14h8', 'M8 18h5'],
 };
 
@@ -46,6 +65,55 @@ document.body.classList.toggle('is-mobile', q.get('mobile') === '1');
 const page = normalizePage({ ...DEFAULT_PAGE, layout: q.get('layout'), paper: q.get('paper'), ruling: q.get('ruling') });
 const tools = defaultTools();
 let saves = 0;
+const opened: string[] = [];
+let clip: Clip | null = null;
+let nextInsert: string | null = null;
+let nextEdit: string | null = null;
+
+/** A stand-in for the app's Markdown renderer: links, image embeds and plain words. */
+function renderCard(el: HTMLElement, md: string): () => void {
+	for (const para of md.split('\n')) {
+		const p = document.createElement('p');
+		let rest = para;
+		for (;;) {
+			const m = /(!?)\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/.exec(rest);
+			if (!m) break;
+			p.append(rest.slice(0, m.index));
+			const target = m[2] ?? '';
+			if (m[1] && /\.(png|jpe?g)$/i.test(target)) {
+				const img = document.createElement('img');
+				const c = document.createElement('canvas');
+				c.width = 240;
+				c.height = 150;
+				const ctx = c.getContext('2d');
+				if (ctx) {
+					ctx.fillStyle = '#7fb4d8';
+					ctx.fillRect(0, 0, 240, 150);
+					ctx.fillStyle = '#f4d35e';
+					ctx.fillRect(40, 30, 90, 70);
+				}
+				img.src = c.toDataURL();
+				p.append(img);
+			} else if (m[1]) {
+				const e = document.createElement('div');
+				e.className = 'internal-embed markdown-embed';
+				e.setAttribute('src', target);
+				e.textContent = `Embedded: ${target}`;
+				p.append(e);
+			} else {
+				const a = document.createElement('a');
+				a.className = 'internal-link';
+				a.dataset.href = target;
+				a.textContent = m[3] ?? target;
+				p.append(a);
+			}
+			rest = rest.slice(m.index + m[0].length);
+		}
+		p.append(rest);
+		el.append(p);
+	}
+	return () => el.replaceChildren();
+}
 
 const host: SurfaceHost = {
 	tools,
@@ -55,10 +123,26 @@ const host: SurfaceHost = {
 	dark: () => document.body.classList.contains('theme-dark'),
 	diagnostics: () => q.get('hud') === '1',
 	saveDefaultPage: () => undefined,
+	renderCard,
+	openLink: (href) => void opened.push(href),
+	insert: (kind) => Promise.resolve(nextInsert ?? { link: '[[Target note]]', embed: '![[Other note]]', image: '![[pic.png]]', photo: '![[photo.jpg]]', text: 'Some words on a card' }[kind]),
+	editCard: (md) => Promise.resolve(nextEdit ?? `${md} (edited)`),
+	get clip() {
+		return clip;
+	},
+	set clip(c) {
+		clip = c;
+	},
+	toolbar: () => ({ place: (q.get('toolbar') ?? 'left') as ToolbarPlace, slot: document.getElementById('slot') }),
 };
 
 const app = document.getElementById('app');
 if (!app) throw new Error('no #app');
+const head = document.getElementById('head');
+if (head && q.get('toolbar') === 'header') {
+	head.style.display = 'flex';
+	app.style.height = 'calc(100vh - 44px)';
+}
 const surface = new Surface(app, host);
 surface.load(emptyNotebook(page));
 
@@ -69,6 +153,17 @@ Object.assign(window, {
 		tools,
 		saves: () => saves,
 		serialize: () => serialize(surface.notebook),
+		markdown: () => writeMarkdown(surface.notebook, NEW_HEAD),
+		loadMarkdown: (text: string) => surface.load(readMarkdown(text, DEFAULT_PAGE).notebook),
+		opened,
+		next: (insert: string | null, edit: string | null) => {
+			nextInsert = insert;
+			nextEdit = edit;
+		},
+		embed: (el: HTMLElement) => renderStatic(el, surface.notebook, { look: lookOf('yellow'), renderCard }),
+		png: () => exportPng(surface.notebook, { doc: document, image: () => Promise.resolve(null) }),
+		pdf: () => exportPdf(surface.notebook, { doc: document, image: () => Promise.resolve(null) }),
+		reading: (sheet: number) => sheetForReading(document, surface.notebook, sheet),
 		load: (text: string) => surface.load(parse(text, DEFAULT_PAGE)),
 		theme: (dark: boolean) => {
 			document.body.classList.toggle('theme-dark', dark);

@@ -6,7 +6,7 @@
 
 import { inkColor } from '../ink/colors';
 import { Q } from '../ink/shaper';
-import type { Stroke } from '../model/notebook';
+import { cardHeight, type Card, type Stroke } from '../model/notebook';
 import type { PaperLook } from '../paper/paper';
 import { el, sizeCanvas } from './dom';
 import { PAGE_H, PAGE_W } from './layout';
@@ -14,6 +14,7 @@ import { PAGE_H, PAGE_W } from './layout';
 export interface OverviewSource {
 	scroller: HTMLElement;
 	strokes(): readonly Stroke[];
+	cards(): readonly Card[];
 	look(): PaperLook;
 	paged(): boolean;
 	/** Height of the notebook, mm */
@@ -23,7 +24,7 @@ export interface OverviewSource {
 }
 
 /** Thinnest a line is drawn, css px, so small writing still reads as texture. */
-const MIN_LINE = 0.6;
+const MIN_LINE = 1;
 
 export class Overview {
 	readonly el: HTMLElement;
@@ -91,35 +92,54 @@ export class Overview {
 		ctx.fillRect(0, 0, strip.width, strip.height);
 
 		const k = scale * density; // strip px per mm
-		if (this.src.paged()) {
-			ctx.fillStyle = look.rule;
-			for (let y = PAGE_H; y * k < strip.height; y += PAGE_H) ctx.fillRect(0, Math.round(y * k), strip.width, Math.max(1, Math.round(density)));
-		}
 		ctx.lineCap = 'round';
 		ctx.lineJoin = 'round';
-		const gap = (0.5 / scale) * Q; // skip points closer than half a css px
-		for (const s of this.src.strokes()) {
-			const p = s.pts;
-			if (p.length < 3) continue;
-			let width = 0;
-			for (let i = 2; i < p.length; i += 3) width += p[i] as number;
-			width = (width / (p.length / 3) / Q) * scale;
-			ctx.globalAlpha = s.hl ? 0.6 : 0.85;
-			ctx.strokeStyle = inkColor(s.color, look.dark);
-			ctx.lineWidth = Math.max(width, MIN_LINE) * density;
-			ctx.beginPath();
-			let lx = p[0] as number;
-			let ly = p[1] as number;
-			ctx.moveTo((lx / Q) * k, (ly / Q) * k);
-			for (let i = 3; i + 2 < p.length; i += 3) {
-				const x = p[i] as number;
-				const y = p[i + 1] as number;
-				if (Math.abs(x - lx) + Math.abs(y - ly) < gap && i + 5 < p.length) continue;
-				ctx.lineTo((x / Q) * k, (y / Q) * k);
-				lx = x;
-				ly = y;
+		// At this size writing cannot be read, so it is drawn to be recognised instead:
+		// every line at full strength and no thinner than a firm pencil mark, highlights as
+		// solid bands of their colour, cards as blocks.
+		const gap = (0.6 / scale) * Q; // skip points closer than about half a css px
+		const paint = (highlights: boolean): void => {
+			for (const s of this.src.strokes()) {
+				const p = s.pts;
+				if (p.length < 3 || !!s.hl !== highlights) continue;
+				let width = 0;
+				for (let i = 2; i < p.length; i += 3) width += p[i] as number;
+				width = (width / (p.length / 3) / Q) * scale;
+				ctx.strokeStyle = inkColor(s.color, look.dark);
+				ctx.lineWidth = Math.max(width * (highlights ? 1 : 1.6), highlights ? 2.5 : MIN_LINE) * density;
+				ctx.beginPath();
+				let lx = p[0] as number;
+				let ly = p[1] as number;
+				ctx.moveTo((lx / Q) * k, (ly / Q) * k);
+				for (let i = 3; i + 2 < p.length; i += 3) {
+					const x = p[i] as number;
+					const y = p[i + 1] as number;
+					if (Math.abs(x - lx) + Math.abs(y - ly) < gap && i + 5 < p.length) continue;
+					ctx.lineTo((x / Q) * k, (y / Q) * k);
+					lx = x;
+					ly = y;
+				}
+				ctx.stroke();
 			}
-			ctx.stroke();
+		};
+		paint(true);
+		paint(false);
+		ctx.fillStyle = look.dark ? 'rgba(150,170,255,0.55)' : 'rgba(60,90,200,0.4)';
+		for (const c of this.src.cards()) ctx.fillRect(c.x * k, c.y * k, Math.max(2, c.w * k), Math.max(2, cardHeight(c) * k));
+
+		// Sheet numbers down the edge: landmarks in a long notebook, whichever layout it is in.
+		const size = 8 * density;
+		ctx.font = `600 ${size}px -apple-system, "Segoe UI", sans-serif`;
+		ctx.textAlign = 'right';
+		ctx.textBaseline = 'top';
+		for (let n = 0; n * PAGE_H * k < strip.height; n++) {
+			const y = Math.round(n * PAGE_H * k);
+			if (n > 0) {
+				ctx.fillStyle = look.rule;
+				ctx.fillRect(0, y, strip.width, Math.max(1, Math.round(density)));
+			}
+			ctx.fillStyle = look.dark ? 'rgba(255,255,255,0.5)' : 'rgba(0,0,0,0.42)';
+			ctx.fillText(String(n + 1), strip.width - 3 * density, y + 3 * density);
 		}
 		ctx.globalAlpha = 1;
 		this.stale = false;

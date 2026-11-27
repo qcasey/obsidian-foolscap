@@ -294,3 +294,201 @@ test('zooming divides the page into tiles that meet exactly', () => {
 		}
 	}
 });
+
+// ------------------------------------------------------------------ 0.3: Markdown notebooks, lasso, tools
+
+import { copyStroke, inside, lassoed, polyBox, scaleStroke, shiftStroke } from '../src/ink/select';
+import { packStroke, packText, unpackStroke, unpackText } from '../src/model/codec';
+import { hasBlock, locate, NEW_HEAD, readMarkdown, writeMarkdown } from '../src/model/markdown';
+import { inkHashes, type Notebook } from '../src/model/notebook';
+import { sameFavorite } from '../src/view/host';
+
+function stroke(color: string, x: number, y: number, n = 40, hl = false): Stroke {
+	const pts: number[] = [];
+	for (let i = 0; i < n; i++) pts.push(Math.round((x + i * 0.37) * Q), Math.round((y + Math.sin(i / 3) * 4) * Q), 20 + ((i * 7) % 30));
+	const s: Stroke = { color, aspect: 0.72, angle: 40, pts, box: boxOf(pts) };
+	if (hl) s.hl = true;
+	return s;
+}
+
+function sampleNotebook(): Notebook {
+	const nb = emptyNotebook({ ...DEFAULT_PAGE, layout: 'pages', spacing: 8.5 });
+	nb.strokes.push(stroke('navy', 20, 30), stroke('#11043c', 100, 400), stroke('hl-pink', 5, 12, 12, true), stroke('ink', 0, 0, 1));
+	nb.cards.push({ x: 40, y: 120, w: 60, md: 'See [[Plans/Trip to Bend|the trip]] and ![[map.png]]' }, { x: 10, y: 500, w: 80, md: 'Second card\nwith %% and ``` in it' });
+	nb.text = { 0: { hash: inkHashes(nb).get(0) ?? '', text: 'The quick brown fox\njumps over 2026' }, 1: { hash: 'old', text: 'lazy dog' } };
+	return nb;
+}
+
+const strip = (nb: Notebook) => ({
+	page: nb.page,
+	strokes: nb.strokes.map((s) => ({ color: s.color, aspect: s.aspect, angle: s.angle, hl: !!s.hl, pts: s.pts })),
+	cards: nb.cards.map((c) => ({ x: c.x, y: c.y, w: c.w, md: c.md })),
+});
+
+test('packed ink survives a round trip and is nothing but punctuation', () => {
+	for (const s of sampleNotebook().strokes) {
+		const packed = packStroke(s);
+		assert.match(packed, /^[!&'()+,\-./:;?@{}]+$/);
+		const back = unpackStroke(packed);
+		assert.ok(back);
+		assert.deepEqual({ ...back, box: undefined }, { ...s, box: undefined });
+	}
+	const text = 'héllo "wörld" — 日本語 [[link]] \n 2026';
+	assert.match(packText(text), /^[!&'()+,\-./:;?@{}]+$/);
+	assert.equal(unpackText(packText(text)), text);
+	assert.equal(unpackStroke('|||'), null);
+	assert.equal(unpackText('abc'), null);
+});
+
+test('a Markdown notebook round-trips, keeps the top of the note, and hides nothing searchable in the ink', () => {
+	const nb = sampleNotebook();
+	const head = '---\nfoolscap: true\ntags: [journal]\n---\n\nSome words of my own above the ink.\n\n';
+	const text = writeMarkdown(nb, head);
+	assert.ok(text.startsWith(head));
+	assert.ok(hasBlock(text));
+	const back = readMarkdown(text, DEFAULT_PAGE);
+	assert.equal(back.head, head);
+	assert.deepEqual(strip(back.notebook), strip(nb));
+	assert.equal(back.notebook.text[0]?.text, 'The quick brown fox\njumps over 2026');
+	assert.equal(back.notebook.text[0]?.hash, nb.text[0]?.hash);
+	assert.equal(back.notebook.text[1]?.text, 'lazy dog');
+	// Written again it is the same file, byte for byte.
+	assert.equal(writeMarkdown(back.notebook, back.head), text);
+
+	// The ink block holds no letters or digits at all; words and numbers live only in the hidden text.
+	const block = text.slice(text.indexOf('```foolscap') + 11, text.indexOf('\n```\n'));
+	assert.doesNotMatch(block, /[A-Za-z0-9]/);
+	// Links in cards are in the note as plain Markdown, where the app indexes them.
+	assert.ok(text.includes('[[Plans/Trip to Bend|the trip]]'));
+	// Card text cannot break out of the comment or open a code block.
+	const tail = text.slice(text.indexOf('\n```\n') + 5);
+	assert.equal(tail.split('%%').length, 3);
+	assert.ok(!tail.includes('```'));
+});
+
+test('an empty or blockless note opens as a new notebook and keeps its text', () => {
+	assert.equal(readMarkdown('', DEFAULT_PAGE).head, NEW_HEAD);
+	const r = readMarkdown('---\nfoolscap: true\n---\nmy notes', DEFAULT_PAGE);
+	assert.equal(r.notebook.strokes.length, 0);
+	assert.ok(writeMarkdown(r.notebook, r.head).startsWith('---\nfoolscap: true\n---\nmy notes\n\n```foolscap\n'));
+	const fresh = writeMarkdown(emptyNotebook(DEFAULT_PAGE), NEW_HEAD);
+	assert.ok(!fresh.includes('%%'));
+	assert.equal(readMarkdown(fresh, DEFAULT_PAGE).notebook.cards.length, 0);
+});
+
+test('a search hit in the hidden text is traced to its sheet or card', () => {
+	const text = writeMarkdown(sampleNotebook(), NEW_HEAD);
+	assert.deepEqual(locate(text, text.indexOf('brown fox')), { sheet: 0 });
+	assert.deepEqual(locate(text, text.indexOf('lazy dog')), { sheet: 1 });
+	assert.deepEqual(locate(text, text.indexOf('the trip')), { card: 0 });
+	assert.deepEqual(locate(text, text.indexOf('Second card')), { card: 1 });
+	assert.deepEqual(locate(text, 3), {});
+});
+
+test('the old JSON form still reads, and carries cards', () => {
+	const nb = sampleNotebook();
+	const back = parse(serialize(nb), DEFAULT_PAGE);
+	assert.deepEqual(strip(back), strip(nb));
+	assert.equal(back.text[1]?.text, 'lazy dog');
+	assert.equal(parse('{"format":"foolscap","version":1,"page":{},"strokes":[]}', DEFAULT_PAGE).cards.length, 0);
+});
+
+test('a sheet is read again only when its own ink changes', () => {
+	const nb = sampleNotebook();
+	const before = inkHashes(nb);
+	assert.deepEqual([...before.keys()].sort(), [0, 1]);
+	nb.strokes.push(stroke('hl-yellow', 30, 30, 20, true));
+	assert.deepEqual(inkHashes(nb), before, 'a highlight is not writing');
+	nb.strokes.push(stroke('ink', 30, 350));
+	const after = inkHashes(nb);
+	assert.equal(after.get(0), before.get(0));
+	assert.notEqual(after.get(1), before.get(1));
+});
+
+test('moving ink is exactly undone; scaling and copying leave the original alone', () => {
+	const s = stroke('navy', 20, 30);
+	const original = s.pts.slice();
+	const box = { ...s.box };
+	shiftStroke(s, 1234, -567);
+	assert.notDeepEqual(s.pts, original);
+	shiftStroke(s, -1234, 567);
+	assert.deepEqual(s.pts, original);
+	assert.ok(Math.abs(s.box.minX - box.minX) < 1e-9 && Math.abs(s.box.maxY - box.maxY) < 1e-9);
+
+	const big = scaleStroke(s, s.box.minX, s.box.minY, 2);
+	assert.deepEqual(s.pts, original);
+	assert.ok(Math.abs(big.box.maxX - big.box.minX - 2 * (s.box.maxX - s.box.minX)) < 0.5);
+	const copy = copyStroke(s, 100, 100);
+	assert.equal(copy.pts[0], (s.pts[0] as number) + 100);
+	assert.deepEqual(s.pts, original);
+});
+
+test('a lasso takes what is mostly inside it', () => {
+	const loop = [10, 10, 60, 10, 60, 50, 10, 50];
+	assert.ok(inside(loop, 30, 30));
+	assert.ok(!inside(loop, 70, 30));
+	const box = polyBox(loop);
+	assert.ok(lassoed(stroke('ink', 20, 30), loop, box));
+	assert.ok(!lassoed(stroke('ink', 55, 30), loop, box), 'two thirds of it is outside');
+	assert.ok(!lassoed(stroke('ink', 100, 100), loop, box));
+});
+
+test('tool state from an older version loads, and the squeeze returns to any tool', () => {
+	const old = normalizeTools({ tool: 'eraser', last: 'highlighter', pen: 'ballpoint', color: 'red', pens: { ballpoint: { size: 0.4, pressure: 3 } } });
+	assert.equal(old.marker, 'highlighter');
+	assert.equal(old.pens.ballpoint.dotSize, 1);
+	assert.equal(old.pens.ballpoint.pressure, 3);
+	assert.deepEqual(old.favorites, []);
+	selectTool(old, 'select');
+	selectTool(old, 'toggle');
+	assert.equal(old.tool, 'eraser');
+	selectTool(old, 'toggle');
+	assert.equal(old.tool, 'select');
+	assert.equal(old.marker, 'highlighter', 'the ink button still shows the last writing tool');
+
+	const t = normalizeTools({ customInks: ['#11043c', 'nope', '#ABCDEF'], favorites: [{ pen: 'fountain', color: '#11043c', state: { size: 0.31 } }, { pen: 'x' }] });
+	assert.deepEqual(t.customInks, ['#11043c', '#ABCDEF']);
+	assert.equal(t.favorites.length, 1);
+	const f = t.favorites[0];
+	assert.ok(f);
+	assert.ok(!sameFavorite(f, t));
+	t.pen = 'fountain';
+	t.color = '#11043c';
+	t.pens.fountain = { ...f.state };
+	assert.ok(sameFavorite(f, t));
+});
+
+import { Reader, type HttpRequest, type ReaderSettings } from '../src/ai/reader';
+
+test('the reader asks each backend the way it expects, and reads the answer', async () => {
+	(globalThis as { window?: unknown }).window ??= globalThis;
+	const sent: HttpRequest[] = [];
+	const base: ReaderSettings = { aiProvider: 'ollama', ollamaUrl: '', ollamaVisionModel: 'qwen3-vl', anthropicApiKey: '', anthropicModel: '' };
+	let reply: { status: number; json: unknown } = { status: 200, json: { response: ' hello\nworld ' } };
+	const make = (s: Partial<ReaderSettings>) =>
+		new Reader(
+			() => ({ ...base, ...s }),
+			(req) => {
+				sent.push(req);
+				return Promise.resolve(reply);
+			},
+		);
+	assert.equal(make({}).enabled, false, 'no URL and no key: nothing is ever sent');
+	await assert.rejects(make({}).read('AAAA'));
+	assert.equal(sent.length, 0);
+
+	assert.equal(await make({ ollamaUrl: 'http://box:11434/' }).read('AAAA'), 'hello\nworld');
+	assert.equal(sent[0]?.url, 'http://box:11434/api/generate');
+	assert.deepEqual((JSON.parse(sent[0]?.body ?? '{}') as { images: string[] }).images, ['AAAA']);
+
+	reply = { status: 200, json: { content: [{ type: 'text', text: '(nothing)' }], stop_reason: 'end_turn' } };
+	const claude = make({ aiProvider: 'claude', anthropicApiKey: 'k' });
+	assert.equal(await claude.read('BBBB'), '', 'a page with no writing reads as empty');
+	assert.equal(sent[1]?.url, 'https://api.anthropic.com/v1/messages');
+	assert.equal(sent[1]?.headers['x-api-key'], 'k');
+	const body = JSON.parse(sent[1]?.body ?? '{}') as { model: string; messages: { content: { type: string; source?: { data: string } }[] }[] };
+	assert.equal(body.model, 'claude-opus-5-5');
+	assert.equal(body.messages[0]?.content[0]?.source?.data, 'BBBB');
+	reply = { status: 401, json: { error: { message: 'bad key' } } };
+	await assert.rejects(claude.read('BBBB'), /API key/);
+});

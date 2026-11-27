@@ -7,8 +7,9 @@
 // third of a page tall; zooming in divides each of those evenly, so a tile never grows
 // past its 1× size on screen however far in you go.
 
-export const PAGE_W = 210;
-export const PAGE_H = 297;
+import { PAGE_H, PAGE_W } from '../model/notebook';
+
+export { PAGE_H, PAGE_W };
 /** The notebook grows in bands of this height, three to a page. */
 export const BAND_H = 99;
 export const BANDS_PER_PAGE = PAGE_H / BAND_H;

@@ -14,13 +14,27 @@
 
 import { inkColor } from '../ink/colors';
 import { cut, touches } from '../ink/erase';
+import { copyCard, copyStroke, inside, lassoed, polyBox, scaleStroke, shiftStroke } from '../ink/select';
 import { boxIsEmpty, emptyBox, joinBox, nibsBox, StrokePainter, strokePath, Sweep, type Box, type Nib } from '../ink/painter';
 import { HIGHLIGHTER, PENS } from '../ink/pens';
 import { Q, Shaper } from '../ink/shaper';
-import { boxOf, emptyNotebook, DEFAULT_PAGE, type Notebook, type PageSettings, type Stroke } from '../model/notebook';
+import {
+	boxOf,
+	CARD_MIN_W,
+	cardData,
+	cardHeight,
+	contentBottom,
+	DEFAULT_PAGE,
+	emptyNotebook,
+	type Card,
+	type Notebook,
+	type PageSettings,
+	type Stroke,
+} from '../model/notebook';
 import { paintPaper, paperLook, type PaperLook } from '../paper/paper';
-import { clamp, el, sizeCanvas } from './dom';
-import { selectTool, type SurfaceHost, type Tool } from './host';
+import { CardLayer } from './cards';
+import { button, clamp, el, sizeCanvas } from './dom';
+import { DOT_OPACITY, selectTool, type InsertKind, type SurfaceHost, type Tool } from './host';
 import { Hud } from './hud';
 import { openInfo, type InfoKey } from './info';
 import { BAND_H, BANDS_PER_PAGE, PAGE_H, PAGE_W, PageLayout, ZOOM_MAX } from './layout';
@@ -43,11 +57,45 @@ interface Tile {
 	pending: boolean;
 }
 
-/** One reversible change to the stroke list. An undo step is a run of these. */
-interface Step {
-	add: boolean;
-	stroke: Stroke;
-	index: number;
+type CardShape = Pick<Card, 'x' | 'y' | 'w' | 'md'>;
+
+/** One reversible change to the notebook. An undo step is a run of these. */
+type Step =
+	| { kind: 'stroke'; add: boolean; stroke: Stroke; index: number }
+	| { kind: 'card'; add: boolean; card: Card; index: number }
+	/** Slide strokes and cards together; dx, dy in hundredths of a millimetre, so the way back is exact */
+	| { kind: 'move'; strokes: Stroke[]; cards: Card[]; dx: number; dy: number }
+	| { kind: 'edit'; card: Card; from: CardShape; to: CardShape };
+
+/** A pen-down that is neither writing nor erasing: the lasso and space tools. */
+interface Aux {
+	kind: 'lasso' | 'move' | 'resize' | 'space';
+	/** Where it began, mm */
+	x0: number;
+	y0: number;
+	/** The lasso's loop, mm, and the same line as it is drawn on screen */
+	loop: number[];
+	trail: string;
+	left: number;
+	top: number;
+	/** The change so far: a slide in mm, or a scale */
+	dx: number;
+	dy: number;
+	scale: number;
+	/** Space tool: what lies below the pen, and how far up it can come before it meets what is above */
+	strokes: Stroke[];
+	cards: Card[];
+	room: number;
+}
+
+/** What the lasso holds. Its strokes are lifted off the page into `float` so they can be dragged. */
+interface Selection {
+	strokes: Stroke[];
+	cards: Card[];
+	/** Bounds of everything held, mm, and of the ink alone */
+	box: Box;
+	ink: Box;
+	page: number | undefined;
 }
 
 interface Gesture {
@@ -77,6 +125,7 @@ interface Gesture {
 	cells: Map<number, HTMLCanvasElement>;
 	/** A tile came or went under the stroke, so it needs one honest repaint at the end */
 	shifted: boolean;
+	aux?: Aux;
 }
 
 /** A zoom in progress: the page is scaled as a picture until the fingers lift, then redrawn sharp. */
@@ -97,6 +146,8 @@ interface LiveZoom {
 	cy: number;
 	/** Finger spread when the pinch began, px (0 for a wheel zoom) */
 	spread: number;
+	/** The limit it is pressed against, as last announced */
+	edge: string;
 }
 
 /** A contact wider than this (css px radius) is a resting hand, not a fingertip. */
@@ -105,6 +156,9 @@ const PALM_RADIUS = 38;
 const MAX_LEAD_MM = 4;
 /** Side of the squares the page is backed up in while a stroke crosses it, device px */
 const CELL = 256;
+/** Paper kept around lifted ink so its antialiased edge is not clipped, mm */
+const FLOAT_PAD = 0.5;
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
 export class Surface {
 	readonly root: HTMLElement;
@@ -118,6 +172,12 @@ export class Surface {
 	private readonly frames: HTMLElement;
 	private readonly cursor: HTMLElement;
 	private readonly dot: HTMLElement;
+	private readonly frame: HTMLElement;
+	private readonly band: HTMLElement;
+	private readonly lasso: SVGPathElement;
+	private readonly actions: HTMLElement;
+	private readonly toastEl: HTMLElement;
+	private readonly cards: CardLayer;
 	private readonly toolbar: Toolbar;
 	private readonly win: Window;
 	private readonly observer: ResizeObserver;
@@ -149,6 +209,15 @@ export class Surface {
 	/** The browser tags a pencil's touches, so native finger scrolling can stay on */
 	private readonly tagsStylus: boolean;
 	private pan: { id: number; x: number; y: number } | null = null;
+	/** A finger that has just come down and may turn out to be a tap */
+	private tap: { id: number; x: number; y: number; t: number } | null = null;
+	private sel: Selection | null = null;
+	/** Strokes lifted off the page by the lasso: the tiles leave them out */
+	private readonly floating = new Set<Stroke>();
+	private float: HTMLCanvasElement | null = null;
+	/** Page area waiting to be repainted after edits */
+	private dirty: Box = emptyBox();
+	private toastTimer = 0;
 	private readonly rawMoves: boolean;
 	private destroyed = false;
 
@@ -160,6 +229,22 @@ export class Surface {
 		this.frames = el(this.column, 'div', 'foolscap-frames');
 		this.cursor = el(this.root, 'div', 'foolscap-eraser-cursor');
 		this.dot = el(this.root, 'div', 'foolscap-hover-dot');
+		this.frame = el(this.column, 'div', 'foolscap-selection');
+		el(this.frame, 'div', 'foolscap-selection-handle');
+		this.band = el(this.column, 'div', 'foolscap-space-band');
+		el(this.band, 'span');
+		const svg = parent.ownerDocument.createElementNS(SVG_NS, 'svg');
+		svg.setAttribute('class', 'foolscap-lasso');
+		this.lasso = parent.ownerDocument.createElementNS(SVG_NS, 'path');
+		svg.appendChild(this.lasso);
+		this.root.appendChild(svg);
+		this.actions = el(this.root, 'div', 'foolscap-actions');
+		this.toastEl = el(this.root, 'div', 'foolscap-toast');
+		this.cards = new CardLayer(
+			this.column,
+			(node, md) => host.renderCard(node, md),
+			(card) => this.cardResized(card),
+		);
 		this.toolbar = new Toolbar(this.root, this);
 
 		// WebKit tags the touches an Apple Pencil makes, so there the browser keeps native
@@ -194,6 +279,8 @@ export class Surface {
 
 	load(notebook: Notebook): void {
 		this.endGesture('discard');
+		this.dropSelection();
+		this.dirty = emptyBox();
 		this.notebook = notebook;
 		this.undoStack = [];
 		this.redoStack = [];
@@ -220,7 +307,10 @@ export class Surface {
 	/** Toolbar state changed somewhere (this notebook or another). */
 	refreshTools(): void {
 		const tools = this.host.tools;
+		if (tools.tool !== 'select') this.deselect();
+		this.root.dataset.tool = tools.tool;
 		this.toolbar.refresh();
+		this.showActions();
 		this.cursor.classList.remove('is-visible');
 		this.dot.classList.remove('is-visible');
 
@@ -236,6 +326,7 @@ export class Surface {
 			this.overview = new Overview(this.root, {
 				scroller: this.scroller,
 				strokes: () => this.notebook.strokes,
+				cards: () => this.notebook.cards,
 				look: () => this.look,
 				paged: () => this.layout.paged,
 				extent: () => this.bands * BAND_H,
@@ -279,6 +370,7 @@ export class Surface {
 	}
 
 	undo(): void {
+		this.deselect();
 		const op = this.undoStack.pop();
 		if (!op) return;
 		for (let i = op.length - 1; i >= 0; i--) this.apply(op[i] as Step, true);
@@ -287,6 +379,7 @@ export class Surface {
 	}
 
 	redo(): void {
+		this.deselect();
 		const op = this.redoStack.pop();
 		if (!op) return;
 		for (const step of op) this.apply(step, false);
@@ -313,7 +406,9 @@ export class Surface {
 	destroy(): void {
 		this.destroyed = true;
 		this.win.clearTimeout(this.liveTimer);
+		this.win.clearTimeout(this.toastTimer);
 		this.observer.disconnect();
+		this.cards.destroy();
 		this.hud?.destroy();
 		this.overview?.destroy();
 		this.closeInfo?.();
@@ -363,15 +458,15 @@ export class Surface {
 		this.bands = Math.max(this.bands, this.inkBands());
 		this.sizeColumn();
 		this.syncTiles();
+		this.cards.sync(this.notebook.cards, L.sx, (y) => L.toCss(y));
+		this.refloat();
 		this.toolbar.refresh();
 		this.overview?.invalidate(true);
 	}
 
 	/** Bands needed to hold the ink there is */
 	private inkBands(): number {
-		let bottom = 0;
-		for (const s of this.notebook.strokes) if (s.box.maxY > bottom) bottom = s.box.maxY;
-		const bands = Math.floor(bottom / BAND_H) + 1;
+		const bands = Math.floor(contentBottom(this.notebook) / BAND_H) + 1;
 		return this.layout.paged ? Math.ceil(bands / BANDS_PER_PAGE) * BANDS_PER_PAGE : bands;
 	}
 
@@ -512,9 +607,11 @@ export class Surface {
 		const dark = this.look.dark;
 		const ctx = t.ctx;
 		this.aim(t);
+		const lifted = this.floating.size > 0;
 		for (const s of this.notebook.strokes) {
 			const b = s.box;
 			if (b.maxY < box.minY || b.minY > box.maxY || b.maxX < box.minX || b.minX > box.maxX) continue;
+			if (lifted && this.floating.has(s)) continue;
 			ctx.globalCompositeOperation = this.blend(s.hl);
 			ctx.fillStyle = inkColor(s.color, dark);
 			ctx.fill(this.pathOf(s));
@@ -636,15 +733,47 @@ export class Surface {
 
 	// ---------------------------------------------------------------- editing
 
+	/** Make or unmake one change. The page is repainted afterwards, all at once (see `flush`). */
 	private apply(step: Step, reverse: boolean): void {
-		const strokes = this.notebook.strokes;
-		if (step.add !== reverse) {
-			strokes.splice(Math.min(step.index, strokes.length), 0, step.stroke);
-		} else {
-			const at = strokes[step.index] === step.stroke ? step.index : strokes.lastIndexOf(step.stroke);
-			if (at >= 0) strokes.splice(at, 1);
+		const nb = this.notebook;
+		switch (step.kind) {
+			case 'stroke': {
+				const strokes = nb.strokes;
+				if (step.add !== reverse) {
+					strokes.splice(Math.min(step.index, strokes.length), 0, step.stroke);
+				} else {
+					const at = strokes[step.index] === step.stroke ? step.index : strokes.lastIndexOf(step.stroke);
+					if (at >= 0) strokes.splice(at, 1);
+				}
+				joinBox(this.dirty, step.stroke.box);
+				break;
+			}
+			case 'card': {
+				if (step.add !== reverse) nb.cards.splice(Math.min(step.index, nb.cards.length), 0, step.card);
+				else {
+					const at = nb.cards.indexOf(step.card);
+					if (at >= 0) nb.cards.splice(at, 1);
+				}
+				break;
+			}
+			case 'move': {
+				const dx = reverse ? -step.dx : step.dx;
+				const dy = reverse ? -step.dy : step.dy;
+				for (const s of step.strokes) {
+					joinBox(this.dirty, s.box);
+					shiftStroke(s, dx, dy);
+					joinBox(this.dirty, s.box);
+				}
+				for (const c of step.cards) {
+					c.x = Math.round(c.x * Q + dx) / Q;
+					c.y = Math.round(c.y * Q + dy) / Q;
+				}
+				break;
+			}
+			case 'edit':
+				Object.assign(step.card, reverse ? step.from : step.to);
+				break;
 		}
-		this.repaint(step.stroke.box);
 	}
 
 	/** Make a change and remember it. */
@@ -653,7 +782,37 @@ export class Surface {
 		steps.push(step);
 	}
 
+	/** Make a whole change, as one thing to undo. */
+	private commit(steps: Step[]): void {
+		if (!steps.length) return;
+		for (const step of steps) this.apply(step, false);
+		this.record(steps);
+	}
+
+	private record(steps: Step[]): void {
+		if (!steps.length) return;
+		this.undoStack.push(steps);
+		this.redoStack = [];
+		this.afterEdit();
+	}
+
+	/** Repaint whatever edits have touched since the last time. */
+	private flush(): void {
+		if (boxIsEmpty(this.dirty)) return;
+		const box = this.dirty;
+		this.dirty = emptyBox();
+		this.repaint(box);
+	}
+
 	private afterEdit(): void {
+		this.flush();
+		const need = this.inkBands();
+		if (need > this.bands) {
+			this.bands = need;
+			this.sizeColumn();
+		}
+		const L = this.layout;
+		this.cards.sync(this.notebook.cards, L.sx, (y) => L.toCss(y));
 		this.toolbar.refresh();
 		this.overview?.invalidate();
 		this.host.changed();
@@ -668,6 +827,7 @@ export class Surface {
 		for (let i = 1; i <= n; i++) this.eraseAt(g, g.ex + ((x - g.ex) * i) / n, g.ey + ((y - g.ey) * i) / n, r);
 		g.ex = x;
 		g.ey = y;
+		this.flush();
 	}
 
 	private eraseAt(g: Gesture, x: number, y: number, r: number): void {
@@ -684,14 +844,14 @@ export class Surface {
 				// Only what is under the eraser goes: the stroke is cut and its other parts stay.
 				const pieces = cut(s.pts, qx, qy, r * Q);
 				if (!pieces) continue;
-				this.perform(g.steps, { add: false, stroke: s, index: i });
+				this.perform(g.steps, { kind: 'stroke', add: false, stroke: s, index: i });
 				pieces.forEach((pts, k) => {
 					const piece: Stroke = { color: s.color, aspect: s.aspect, angle: s.angle, pts, box: boxOf(pts) };
 					if (s.hl) piece.hl = true;
-					this.perform(g.steps, { add: true, stroke: piece, index: i + k });
+					this.perform(g.steps, { kind: 'stroke', add: true, stroke: piece, index: i + k });
 				});
 			} else if (touches(s.pts, qx, qy, r * Q)) {
-				this.perform(g.steps, { add: false, stroke: s, index: i });
+				this.perform(g.steps, { kind: 'stroke', add: false, stroke: s, index: i });
 			}
 		}
 	}
@@ -710,9 +870,14 @@ export class Surface {
 		if (this.gesture || this.live) return;
 		if (e.pointerType === 'touch') {
 			if (!this.tagsStylus && e.isPrimary) this.pan = { id: e.pointerId, x: e.clientX, y: e.clientY };
+			// A fingertip, not a resting hand, and not while the pen is at work.
+			const finger = e.isPrimary && Math.max(e.width, e.height) < PALM_RADIUS * 2 && performance.now() - this.lastPen > 400;
+			this.tap = finger ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() } : null;
 			return;
 		}
 		if (e.pointerType === 'mouse' && e.button !== 0) return;
+		// With a mouse every click is the pen; holding ctrl or cmd follows a link in a card instead.
+		if (e.pointerType === 'mouse' && (e.ctrlKey || e.metaKey) && this.follow(e.clientX, e.clientY, true)) return;
 		// The scroller itself is the gutter beside the page and the scrollbar.
 		if (e.target === this.scroller) return;
 		this.toolbar.closePopover();
@@ -755,6 +920,8 @@ export class Surface {
 		if (g.erase) {
 			g.ex = (e.clientX - g.left) / L.sx;
 			g.ey = y;
+		} else if (tools.tool === 'select' || tools.tool === 'space') {
+			this.auxStart(g, clamp((e.clientX - g.left) / L.sx, 0, PAGE_W), y);
 		} else if (tools.tool === 'highlighter') {
 			g.highlight = true;
 			g.color = tools.highlighter.color;
@@ -806,10 +973,17 @@ export class Surface {
 
 	private readonly onUp = (e: PointerEvent): void => {
 		if (this.pan && e.pointerId === this.pan.id) this.pan = null;
+		const tap = this.tap;
+		if (tap && e.pointerId === tap.id) {
+			this.tap = null;
+			const quick = performance.now() - tap.t < 400 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 10;
+			if (e.type === 'pointerup' && quick && !this.gesture) this.follow(e.clientX, e.clientY, false);
+		}
 		const g = this.gesture;
 		if (!g || e.pointerId !== g.pointerId) return;
 		if (e.pointerType === 'pen') this.lastPen = performance.now();
-		this.endGesture('finish');
+		// A stroke the system interrupts keeps its ink; a lasso, move or space drag is called off.
+		this.endGesture(e.type === 'pointercancel' && g.aux ? 'cut' : 'finish');
 		try {
 			this.scroller.releasePointerCapture(e.pointerId);
 		} catch {
@@ -828,7 +1002,9 @@ export class Surface {
 
 	private readonly onScroll = (): void => {
 		if (this.gesture) this.gesture.stale = true;
+		this.tap = null;
 		this.dot.classList.remove('is-visible');
+		this.placeActions();
 		if (this.syncQueued) return;
 		this.syncQueued = true;
 		this.win.requestAnimationFrame(() => {
@@ -887,7 +1063,7 @@ export class Surface {
 		if (!z) return;
 		z.cx = e.clientX;
 		z.cy = e.clientY;
-		z.to = clamp(z.to * Math.exp(-e.deltaY * 0.01), 1, ZOOM_MAX);
+		this.zoomAim(z, z.to * Math.exp(-e.deltaY * 0.01));
 		this.zoomPreview();
 		this.win.clearTimeout(this.liveTimer);
 		this.liveTimer = this.win.setTimeout(() => this.zoomCommit(), 180);
@@ -899,7 +1075,9 @@ export class Surface {
 		if (g.stale) this.measure(g);
 		const L = this.layout;
 
-		if (g.erase) {
+		if (g.aux) {
+			this.auxMove(g, g.aux, parent);
+		} else if (g.erase) {
 			for (const s of samples) {
 				const y = L.toDoc(s.clientY - g.top, g.page);
 				if (y !== null) this.eraseTo(g, (s.clientX - g.left) / L.sx, y);
@@ -986,6 +1164,10 @@ export class Surface {
 		this.gesture = null;
 		// The eraser's circle goes with the pen; a hovering pencil brings it back.
 		this.cursor.classList.remove('is-visible');
+		if (g.aux) {
+			this.auxEnd(g, g.aux, how === 'finish');
+			return;
+		}
 
 		if (g.erase) {
 			if (g.steps.length) {
@@ -1014,7 +1196,7 @@ export class Surface {
 		if (g.highlight) stroke.hl = true;
 		const index = this.notebook.strokes.length;
 		this.notebook.strokes.push(stroke);
-		this.undoStack.push([{ add: true, stroke, index }]);
+		this.undoStack.push([{ kind: 'stroke', add: true, stroke, index }]);
 		this.redoStack = [];
 		// The page moved under the pen: some tile missed part of this stroke. Draw it there properly.
 		if (how === 'finish' && g.shifted) this.repaint(stroke.box);
@@ -1043,6 +1225,7 @@ export class Surface {
 			cx,
 			cy,
 			spread,
+			edge: '',
 		};
 	}
 
@@ -1060,7 +1243,17 @@ export class Surface {
 		this.live = null;
 		this.column.style.removeProperty('--foolscap-live');
 		// Close enough to the whole page is the whole page.
-		this.zoomTo(z.to < 1.04 ? 1 : z.to, z.cx, z.cy, z.docX, z.docY);
+		const fit = z.to < 1.04;
+		if (fit && z.from > 1 && z.edge !== 'Fit') this.toast('Fit');
+		this.zoomTo(fit ? 1 : z.to, z.cx, z.cy, z.docX, z.docY);
+	}
+
+	/** Set the zoom a pinch or scroll is asking for, and say so when it runs into either limit. */
+	private zoomAim(z: LiveZoom, want: number): void {
+		z.to = clamp(want, 1, ZOOM_MAX);
+		const edge = want <= 1 ? 'Fit' : want >= ZOOM_MAX ? `${ZOOM_MAX * 100}%` : '';
+		if (edge && edge !== z.edge) this.toast(edge);
+		z.edge = edge;
 	}
 
 	/** Redraw at a new zoom with page point (docX, docY) under window point (cx, cy). */
@@ -1103,8 +1296,521 @@ export class Surface {
 		// Spreading zooms; moving both fingers together slides the page along with them.
 		z.cx = (a.clientX + b.clientX) / 2;
 		z.cy = (a.clientY + b.clientY) / 2;
-		z.to = clamp((z.from * Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)) / z.spread, 1, ZOOM_MAX);
+		this.zoomAim(z, (z.from * Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)) / z.spread);
 		this.zoomPreview();
+	}
+
+	// ---------------------------------------------------------------- lasso and space
+
+	/** Where a pointer is on the page, mm, held to the sheet the gesture began on. */
+	private where(g: Gesture, e: { clientX: number; clientY: number }): { x: number; y: number } {
+		const L = this.layout;
+		return { x: clamp((e.clientX - g.left) / L.sx, 0, PAGE_W), y: L.toDoc(e.clientY - g.top, g.page) ?? g.aux?.y0 ?? 0 };
+	}
+
+	private auxStart(g: Gesture, x: number, y: number): void {
+		const root = this.root.getBoundingClientRect();
+		const aux: Aux = { kind: 'lasso', x0: x, y0: y, loop: [], trail: '', left: root.left, top: root.top, dx: 0, dy: 0, scale: 1, strokes: [], cards: [], room: 0 };
+		g.aux = aux;
+		if (this.host.tools.tool === 'space') {
+			aux.kind = 'space';
+			// Everything that starts below the pen moves; it can come up until it meets what is above.
+			let above = 0;
+			let top = Infinity;
+			for (const s of this.notebook.strokes) {
+				if (s.box.minY >= y) {
+					aux.strokes.push(s);
+					top = Math.min(top, s.box.minY);
+				} else above = Math.max(above, s.box.maxY);
+			}
+			for (const c of this.notebook.cards) {
+				if (c.y >= y) {
+					aux.cards.push(c);
+					top = Math.min(top, c.y);
+				} else above = Math.max(above, c.y + cardHeight(c));
+			}
+			aux.room = top === Infinity ? 0 : Math.max(0, top - above);
+			return;
+		}
+		const sel = this.sel;
+		if (!sel) return;
+		const b = sel.box;
+		// The corner handle is a comfortable target whatever the zoom.
+		if (Math.hypot(x - b.maxX, y - b.maxY) <= 16 / this.layout.sx) aux.kind = 'resize';
+		else if (x >= b.minX - 1 && x <= b.maxX + 1 && y >= b.minY - 1 && y <= b.maxY + 1) aux.kind = 'move';
+		else this.deselect();
+	}
+
+	private auxMove(g: Gesture, aux: Aux, e: PointerEvent): void {
+		const p = this.where(g, e);
+		const sel = this.sel;
+		switch (aux.kind) {
+			case 'lasso': {
+				const n = aux.loop.length;
+				if (n && Math.hypot(p.x - (aux.loop[n - 2] as number), p.y - (aux.loop[n - 1] as number)) < 0.3) return;
+				aux.loop.push(p.x, p.y);
+				aux.trail += `${n ? 'L' : 'M'}${(e.clientX - aux.left).toFixed(1)} ${(e.clientY - aux.top).toFixed(1)}`;
+				this.lasso.setAttribute('d', aux.trail);
+				break;
+			}
+			case 'move':
+				if (!sel) return;
+				[aux.dx, aux.dy] = this.heldIn(sel, p.x - aux.x0, p.y - aux.y0);
+				this.layoutSelection(aux.dx, aux.dy, 1);
+				break;
+			case 'resize': {
+				if (!sel) return;
+				const b = sel.box;
+				const w = Math.max(1, b.maxX - b.minX);
+				const h = Math.max(1, b.maxY - b.minY);
+				const floor = sel.page !== undefined ? (sel.page + 1) * PAGE_H : Infinity;
+				const most = Math.min(8, (PAGE_W - b.minX) / w, (floor - b.minY) / h);
+				aux.scale = clamp(Math.max((p.x - b.minX) / w, (p.y - b.minY) / h), Math.min(1, 3 / Math.max(w, h)), Math.max(1, most));
+				this.layoutSelection(0, 0, aux.scale);
+				break;
+			}
+			case 'space': {
+				// On ruled paper space comes in whole lines, so writing below stays on its lines.
+				const page = this.notebook.page;
+				const unit = page.ruling === 'blank' ? 0.01 : page.spacing;
+				let dy = Math.round((p.y - aux.y0) / unit) * unit;
+				if (dy < 0) dy = -Math.floor(Math.min(-dy, aux.room) / unit + 1e-6) * unit;
+				aux.dy = Math.round(dy * Q) / Q;
+				this.showBand(aux);
+				break;
+			}
+		}
+	}
+
+	private auxEnd(g: Gesture, aux: Aux, finish: boolean): void {
+		this.lasso.removeAttribute('d');
+		this.band.classList.remove('is-visible');
+		switch (aux.kind) {
+			case 'lasso': {
+				if (!finish) return;
+				const loop = aux.loop;
+				const box = polyBox(loop);
+				const nb = this.notebook;
+				if (loop.length < 6 || Math.max(box.maxX - box.minX, box.maxY - box.minY) < 1.5) {
+					// A tap: take the one thing under it.
+					const card = this.cards.hit(nb.cards, aux.x0, aux.y0);
+					if (card) {
+						this.select([], [card], g.page);
+						return;
+					}
+					for (let i = nb.strokes.length - 1; i >= 0; i--) {
+						const s = nb.strokes[i] as Stroke;
+						const b = s.box;
+						if (aux.x0 < b.minX - 1.5 || aux.x0 > b.maxX + 1.5 || aux.y0 < b.minY - 1.5 || aux.y0 > b.maxY + 1.5) continue;
+						if (touches(s.pts, aux.x0 * Q, aux.y0 * Q, 1.5 * Q)) {
+							this.select([s], [], g.page);
+							return;
+						}
+					}
+					return;
+				}
+				const strokes = nb.strokes.filter((s) => lassoed(s, loop, box));
+				const cards = nb.cards.filter((c) => inside(loop, c.x + c.w / 2, c.y + cardHeight(c) / 2));
+				this.select(strokes, cards, g.page);
+				return;
+			}
+			case 'move':
+				if (finish) this.moveSelection(aux.dx, aux.dy);
+				else this.layoutSelection();
+				return;
+			case 'resize':
+				if (finish) this.scaleSelection(aux.scale);
+				else this.layoutSelection();
+				return;
+			case 'space': {
+				const dy = Math.round(aux.dy * Q);
+				if (finish && dy && (aux.strokes.length || aux.cards.length)) {
+					this.commit([{ kind: 'move', strokes: aux.strokes, cards: aux.cards, dx: 0, dy }]);
+				}
+			}
+		}
+	}
+
+	/** The strip of page a space drag is about to open (or close), and by how much. */
+	private showBand(aux: Aux): void {
+		const L = this.layout;
+		const band = this.band;
+		const from = Math.min(aux.y0, aux.y0 + aux.dy);
+		band.style.top = `${L.toCss(from)}px`;
+		band.style.height = `${Math.max(2, Math.abs(aux.dy) * L.sy)}px`;
+		band.classList.toggle('is-closing', aux.dy < 0);
+		band.classList.add('is-visible');
+		const label = band.firstElementChild;
+		if (label) label.textContent = aux.dy ? `${aux.dy > 0 ? '+' : '−'}${Number(Math.abs(aux.dy).toFixed(1))} mm` : '';
+	}
+
+	/** Take hold of strokes and cards. The strokes come off the page into a floating layer until they are let go. */
+	private select(strokes: Stroke[], cards: Card[], page: number | undefined): void {
+		this.deselect();
+		if (!strokes.length && !cards.length) return;
+		this.sel = { strokes, cards, box: emptyBox(), ink: emptyBox(), page };
+		for (const s of strokes) this.floating.add(s);
+		for (const c of cards) this.cards.mark(c, true);
+		this.measureSelection();
+		this.repaint(this.sel.ink);
+		this.refloat();
+		this.showActions();
+	}
+
+	/** Let go: the strokes go back onto the page where they now are. */
+	deselect(): void {
+		const sel = this.sel;
+		if (!sel) return;
+		const ink = sel.ink;
+		this.dropSelection();
+		this.repaint(ink);
+	}
+
+	private dropSelection(): void {
+		const sel = this.sel;
+		this.sel = null;
+		this.floating.clear();
+		this.float?.remove();
+		this.float = null;
+		this.frame.classList.remove('is-visible');
+		if (sel) for (const c of sel.cards) this.cards.mark(c, false);
+		this.showActions();
+	}
+
+	private measureSelection(): void {
+		const sel = this.sel;
+		if (!sel) return;
+		const ink = emptyBox();
+		for (const s of sel.strokes) joinBox(ink, s.box);
+		const box = { ...ink };
+		for (const c of sel.cards) {
+			box.minX = Math.min(box.minX, c.x);
+			box.minY = Math.min(box.minY, c.y);
+			box.maxX = Math.max(box.maxX, c.x + c.w);
+			box.maxY = Math.max(box.maxY, c.y + cardHeight(c));
+		}
+		sel.ink = ink;
+		sel.box = box;
+	}
+
+	/** Draw the held strokes into their floating layer, at the current zoom. */
+	private refloat(): void {
+		this.float?.remove();
+		this.float = null;
+		const sel = this.sel;
+		if (!sel) return;
+		this.measureSelection();
+		const ink = sel.ink;
+		if (!boxIsEmpty(ink)) {
+			const L = this.layout;
+			const w = ink.maxX - ink.minX + FLOAT_PAD * 2;
+			const h = ink.maxY - ink.minY + FLOAT_PAD * 2;
+			const cssW = w * L.sx;
+			const cssH = h * L.sy;
+			const canvas = el(this.column, 'canvas', 'foolscap-float');
+			// A very large selection is lifted at lower resolution; it sharpens again when let go.
+			sizeCanvas(canvas, cssW, cssH, Math.min(this.dpr, Math.sqrt(8_000_000 / Math.max(1, cssW * cssH))));
+			canvas.style.width = `${cssW}px`;
+			canvas.style.height = `${cssH}px`;
+			const ctx = canvas.getContext('2d');
+			if (ctx) {
+				const kx = canvas.width / w;
+				const ky = canvas.height / h;
+				ctx.setTransform(kx, 0, 0, ky, -(ink.minX - FLOAT_PAD) * kx, -(ink.minY - FLOAT_PAD) * ky);
+				for (const s of sel.strokes) {
+					ctx.globalAlpha = s.hl ? 0.5 : 1;
+					ctx.fillStyle = inkColor(s.color, this.look.dark);
+					ctx.fill(this.pathOf(s));
+				}
+			}
+			this.float = canvas;
+		}
+		this.layoutSelection();
+	}
+
+	/** Put the frame, the lifted ink and the held cards where they are, plus a move or scale in progress. */
+	private layoutSelection(dx = 0, dy = 0, k = 1): void {
+		const sel = this.sel;
+		if (!sel) return;
+		const L = this.layout;
+		const b = sel.box;
+		const left = b.minX * L.sx;
+		const top = L.toCss(b.minY);
+		const f = this.frame;
+		f.style.left = `${left + dx * L.sx}px`;
+		f.style.top = `${top + dy * L.sy}px`;
+		f.style.width = `${(b.maxX - b.minX) * L.sx * k}px`;
+		f.style.height = `${(b.maxY - b.minY) * L.sy * k}px`;
+		f.classList.add('is-visible');
+		if (this.float) {
+			const fl = (sel.ink.minX - FLOAT_PAD) * L.sx;
+			const ft = L.toCss(sel.ink.minY) - FLOAT_PAD * L.sy;
+			const s = this.float.style;
+			s.left = `${fl}px`;
+			s.top = `${ft}px`;
+			// Scaled about the frame's top-left corner, the one that stays put.
+			s.transformOrigin = `${left - fl}px ${top - ft}px`;
+			s.transform = `translate(${dx * L.sx}px, ${dy * L.sy}px) scale(${k})`;
+		}
+		for (const c of sel.cards) this.cards.place(c, b.minX + (c.x - b.minX) * k + dx, b.minY + (c.y - b.minY) * k + dy, c.w * k);
+		this.placeActions();
+	}
+
+	/** A slide, held so the selection stays on the page (and on its sheet, in pages). */
+	private heldIn(sel: Selection, dx: number, dy: number): [number, number] {
+		const b = sel.box;
+		const top = sel.page !== undefined ? sel.page * PAGE_H : 0;
+		const bottom = sel.page !== undefined ? top + PAGE_H : Infinity;
+		dx = clamp(dx, Math.min(0, -b.minX), Math.max(0, PAGE_W - b.maxX));
+		dy = clamp(dy, Math.min(0, top - b.minY), Math.max(0, bottom - b.maxY));
+		return [Math.round(dx * Q) / Q, Math.round(dy * Q) / Q];
+	}
+
+	private moveSelection(dx: number, dy: number): void {
+		const sel = this.sel;
+		if (!sel) return;
+		const qx = Math.round(dx * Q);
+		const qy = Math.round(dy * Q);
+		if (qx || qy) this.commit([{ kind: 'move', strokes: sel.strokes, cards: sel.cards, dx: qx, dy: qy }]);
+		this.measureSelection();
+		this.layoutSelection();
+	}
+
+	private scaleSelection(k: number): void {
+		const sel = this.sel;
+		if (!sel || Math.abs(k - 1) < 0.005) {
+			this.layoutSelection();
+			return;
+		}
+		const b = sel.box;
+		const strokes = this.notebook.strokes;
+		const steps: Step[] = [];
+		const next: Stroke[] = [];
+		for (const s of sel.strokes) {
+			const scaled = scaleStroke(s, b.minX, b.minY, k);
+			const index = strokes.indexOf(s);
+			if (index < 0) continue;
+			this.perform(steps, { kind: 'stroke', add: false, stroke: s, index });
+			this.perform(steps, { kind: 'stroke', add: true, stroke: scaled, index });
+			next.push(scaled);
+		}
+		for (const c of sel.cards) {
+			const to: CardShape = {
+				x: Math.round((b.minX + (c.x - b.minX) * k) * Q) / Q,
+				y: Math.round((b.minY + (c.y - b.minY) * k) * Q) / Q,
+				w: clamp(Math.round(c.w * k * Q) / Q, CARD_MIN_W, PAGE_W),
+				md: c.md,
+			};
+			// Its height follows its new width once it has been laid out again.
+			c.h = c.h ? c.h * k : undefined;
+			this.perform(steps, { kind: 'edit', card: c, from: cardData(c), to });
+		}
+		this.floating.clear();
+		for (const s of next) this.floating.add(s);
+		sel.strokes = next;
+		this.record(steps);
+		this.refloat();
+	}
+
+	/** A card's content settled at a new height: the frame around it follows. */
+	private cardResized(card: Card): void {
+		if (!this.sel?.cards.includes(card) || this.gesture) return;
+		this.measureSelection();
+		this.layoutSelection();
+	}
+
+	get hasSelection(): boolean {
+		return this.sel !== null;
+	}
+
+	get canPaste(): boolean {
+		const clip = this.host.clip;
+		return !!clip && clip.strokes.length + clip.cards.length > 0;
+	}
+
+	/** Delete what the lasso holds. */
+	removeSelection(): void {
+		const sel = this.sel;
+		if (!sel) return;
+		this.dropSelection();
+		const steps: Step[] = [];
+		for (const s of sel.strokes) {
+			const index = this.notebook.strokes.indexOf(s);
+			if (index >= 0) this.perform(steps, { kind: 'stroke', add: false, stroke: s, index });
+		}
+		for (const c of sel.cards) {
+			const index = this.notebook.cards.indexOf(c);
+			if (index >= 0) this.perform(steps, { kind: 'card', add: false, card: c, index });
+		}
+		this.record(steps);
+	}
+
+	/** Copy what the lasso holds, to paste here or in any other notebook. */
+	copySelection(): void {
+		const sel = this.sel;
+		if (!sel) return;
+		this.host.clip = { strokes: sel.strokes.map((s) => copyStroke(s)), cards: sel.cards.map((c) => copyCard(c)) };
+		this.toast('Copied');
+	}
+
+	/** A second copy, a little down and to the right, held ready to drag. */
+	duplicateSelection(): void {
+		const sel = this.sel;
+		if (!sel) return;
+		const [dx, dy] = this.heldIn(sel, 4, 4);
+		this.addHeld(
+			sel.strokes.map((s) => copyStroke(s, Math.round(dx * Q), Math.round(dy * Q))),
+			sel.cards.map((c) => copyCard(c, dx, dy)),
+			sel.page,
+		);
+	}
+
+	/** Paste what was last copied into the middle of the view. */
+	paste(): void {
+		const clip = this.host.clip;
+		if (!clip || !this.canPaste) return;
+		const box = emptyBox();
+		for (const s of clip.strokes) joinBox(box, s.box);
+		for (const c of clip.cards) joinBox(box, { minX: c.x, minY: c.y, maxX: c.x + c.w, maxY: c.y + cardHeight(c) });
+		const [cx, cy] = this.viewCentre();
+		const page = this.layout.paged ? Math.floor(cy / PAGE_H) : undefined;
+		const [dx, dy] = this.heldIn({ strokes: [], cards: [], box, ink: box, page }, cx - (box.minX + box.maxX) / 2, cy - (box.minY + box.maxY) / 2);
+		if (this.host.tools.tool !== 'select') this.setTool('select');
+		this.addHeld(
+			clip.strokes.map((s) => copyStroke(s, Math.round(dx * Q), Math.round(dy * Q))),
+			clip.cards.map((c) => copyCard(c, dx, dy)),
+			page,
+		);
+	}
+
+	/** Add strokes and cards to the notebook and leave them selected. */
+	private addHeld(strokes: Stroke[], cards: Card[], page: number | undefined): void {
+		this.deselect();
+		const nb = this.notebook;
+		const steps: Step[] = [];
+		for (const s of strokes) this.perform(steps, { kind: 'stroke', add: true, stroke: s, index: nb.strokes.length });
+		for (const c of cards) this.perform(steps, { kind: 'card', add: true, card: c, index: nb.cards.length });
+		this.record(steps);
+		this.select(strokes, cards, page);
+	}
+
+	/** The point of the page in the middle of the view (a little above middle: where the eye is), mm. */
+	private viewCentre(): [number, number] {
+		const L = this.layout;
+		const sc = this.scroller;
+		const side = Math.max(0, (sc.clientWidth - L.width) / 2);
+		const x = clamp((sc.scrollLeft + sc.clientWidth / 2 - side) / L.sx, 0, PAGE_W);
+		return [x, L.toDocNear(sc.scrollTop + sc.clientHeight * 0.4)];
+	}
+
+	// ---------------------------------------------------------------- cards
+
+	/** Ask the host for something to insert, and put it on the page as a card. */
+	async insert(kind: InsertKind): Promise<void> {
+		this.toolbar.closePopover();
+		const md = await this.host.insert(kind);
+		if (!md?.trim() || this.destroyed) return;
+		this.addCard(md.trim(), kind === 'link' ? 60 : kind === 'text' ? 80 : kind === 'embed' ? 110 : 90);
+	}
+
+	/** Put a card in the middle of the view, selected so it can be dragged into place. */
+	addCard(md: string, w: number): void {
+		const [cx, cy] = this.viewCentre();
+		const card: Card = { x: Math.round(clamp(cx - w / 2, 0, PAGE_W - w) * Q) / Q, y: Math.round(Math.max(0, cy - 8) * Q) / Q, w, md };
+		if (this.host.tools.tool !== 'select') this.setTool('select');
+		this.addHeld([], [card], this.layout.paged ? Math.floor(card.y / PAGE_H) : undefined);
+	}
+
+	/** Edit the one card the lasso holds. Emptying it removes it. */
+	async editSelection(): Promise<void> {
+		const card = this.sel?.cards.length === 1 && !this.sel.strokes.length ? this.sel.cards[0] : undefined;
+		if (!card) return;
+		const md = await this.host.editCard(card.md);
+		if (md === null || md === card.md || this.destroyed || !this.notebook.cards.includes(card)) return;
+		if (!md.trim()) {
+			if (this.sel?.cards.includes(card)) this.removeSelection();
+			return;
+		}
+		card.h = undefined;
+		this.commit([{ kind: 'edit', card, from: cardData(card), to: { ...cardData(card), md: md.trim() } }]);
+	}
+
+	/** Follow whatever link is under a window position. Returns whether there was one. */
+	private follow(clientX: number, clientY: number, newTab: boolean): boolean {
+		if (!this.notebook.cards.length) return false;
+		const c = this.column.getBoundingClientRect();
+		const y = this.layout.toDoc(clientY - c.top);
+		if (y === null) return false;
+		const card = this.cards.hit(this.notebook.cards, (clientX - c.left) / this.layout.sx, y);
+		const href = card ? this.cards.linkAt(card, clientX, clientY) : null;
+		if (!href) return false;
+		this.host.openLink(href, newTab);
+		return true;
+	}
+
+	/** Bring a sheet (0 is the first) to the top of the view. */
+	showSheet(sheet: number): void {
+		this.scrollY = Math.max(0, sheet) * PAGE_H;
+	}
+
+	/** Bring a card into view and take hold of it, so it is easy to spot. */
+	showCard(index: number): void {
+		const card = this.notebook.cards[index];
+		if (!card) return;
+		this.scrollY = Math.max(0, card.y - 30);
+		if (this.host.tools.tool === 'select') this.select([], [card], this.layout.paged ? Math.floor(card.y / PAGE_H) : undefined);
+	}
+
+	// ---------------------------------------------------------------- actions and toast
+
+	/** The buttons that go with the lasso: what can be done with what it holds, or Paste when it holds nothing. */
+	private showActions(): void {
+		const bar = this.actions;
+		bar.replaceChildren();
+		const sel = this.sel;
+		const add = (icon: string, label: string, run: () => void) => {
+			const b = button(bar, 'foolscap-action', label, run);
+			this.host.icon(b, icon);
+			return b;
+		};
+		if (sel) {
+			if (sel.cards.length === 1 && !sel.strokes.length) add('pencil', 'Edit', () => void this.editSelection());
+			add('copy', 'Copy', () => this.copySelection());
+			add('files', 'Duplicate', () => this.duplicateSelection());
+			add('trash-2', 'Delete', () => this.removeSelection());
+		} else if (this.host.tools.tool === 'select' && this.canPaste) {
+			el(add('clipboard-paste', 'Paste', () => this.paste()), 'span', undefined, 'Paste');
+		}
+		bar.classList.toggle('is-visible', bar.childElementCount > 0);
+		this.placeActions();
+	}
+
+	/** Above the selection, or below it when there is no room; top centre when there is nothing selected. */
+	private placeActions(): void {
+		const bar = this.actions;
+		if (!bar.childElementCount) return;
+		const root = this.root.getBoundingClientRect();
+		const w = bar.offsetWidth;
+		const h = bar.offsetHeight;
+		let x = (root.width - w) / 2;
+		let y = 10;
+		if (this.sel) {
+			const f = this.frame.getBoundingClientRect();
+			x = f.left - root.left + (f.width - w) / 2;
+			y = f.top - root.top - h - 12;
+			if (y < 8) y = Math.min(root.height - h - 8, f.bottom - root.top + 12);
+			if (y < 8) y = 8;
+		}
+		bar.style.transform = `translate(${Math.round(clamp(x, 8, Math.max(8, root.width - w - 8)))}px, ${Math.round(y)}px)`;
+	}
+
+	/** A word in the middle of the view for a moment. */
+	toast(text: string): void {
+		const t = this.toastEl;
+		t.textContent = text;
+		t.classList.add('is-visible');
+		this.win.clearTimeout(this.toastTimer);
+		this.toastTimer = this.win.setTimeout(() => t.classList.remove('is-visible'), 900);
 	}
 
 	// ---------------------------------------------------------------- cursors
@@ -1131,18 +1837,28 @@ export class Surface {
 			return;
 		}
 		if (e.pointerType !== 'pen' && !(e.pointerType === 'mouse' && this.tagsStylus)) return;
-		if (e.target === this.scroller) {
-			this.dot.classList.remove('is-visible');
+		const dot = this.dot;
+		if (e.target === this.scroller || tools.tool === 'select' || tools.tool === 'space') {
+			dot.classList.remove('is-visible');
 			return;
 		}
-		const size = tools.tool === 'highlighter' ? tools.highlighter.size : tools.pens[tools.pen].size;
-		const color = tools.tool === 'highlighter' ? tools.highlighter.color : tools.color;
-		const d = clamp(size * this.layout.sx, 4, 28);
+		// The dot is the nib: its size, its shape and the angle it is held at.
+		const marking = tools.tool === 'highlighter';
+		const state = tools.pens[tools.pen];
+		const nib = marking ? HIGHLIGHTER : PENS[tools.pen];
+		const opacity = marking ? DOT_OPACITY : state.dotOpacity;
+		if (opacity <= 0) {
+			dot.classList.remove('is-visible');
+			return;
+		}
+		const long = clamp((marking ? tools.highlighter.size : state.size * state.dotSize) * this.layout.sx, 3, 90);
+		const short = Math.max(2, long * nib.aspect);
 		const r = this.root.getBoundingClientRect();
-		const dot = this.dot;
-		dot.style.width = dot.style.height = `${d}px`;
-		dot.style.background = inkColor(color, tools.tool === 'highlighter' ? false : this.look.dark);
-		dot.style.transform = `translate(${e.clientX - r.left - d / 2}px, ${e.clientY - r.top - d / 2}px)`;
+		dot.style.width = `${long}px`;
+		dot.style.height = `${short}px`;
+		dot.style.opacity = String(opacity);
+		dot.style.background = inkColor(marking ? tools.highlighter.color : tools.color, marking ? false : this.look.dark);
+		dot.style.transform = `translate(${e.clientX - r.left - long / 2}px, ${e.clientY - r.top - short / 2}px) rotate(${-nib.angle}deg)`;
 		dot.classList.add('is-visible');
 	}
 

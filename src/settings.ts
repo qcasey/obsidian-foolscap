@@ -11,10 +11,11 @@ import {
 	SPACING_MIN,
 	type PageSettings,
 } from './model/notebook';
-import { defaultTools, normalizeTools, type ToolState } from './view/host';
+import { DEFAULT_CLAUDE_MODEL, DEFAULT_OLLAMA_MODEL, type ReaderSettings } from './ai/reader';
+import { defaultTools, normalizeTools, type ToolbarPlace, type ToolState } from './view/host';
 import type FoolscapPlugin from './main';
 
-export interface FoolscapSettings {
+export interface FoolscapSettings extends ReaderSettings {
 	/** Toolbar state: tool, pen, sizes, tuning */
 	tools: ToolState;
 	/** Page settings a new notebook starts with */
@@ -23,6 +24,10 @@ export interface FoolscapSettings {
 	folder: string;
 	/** Show the pen diagnostics readout */
 	diagnostics: boolean;
+	/** Where the toolbar goes */
+	toolbar: ToolbarPlace;
+	/** Read changed pages on their own once the pen has rested, rather than only on command */
+	autoRead: boolean;
 }
 
 export function normalizeSettings(raw: unknown): FoolscapSettings {
@@ -32,6 +37,13 @@ export function normalizeSettings(raw: unknown): FoolscapSettings {
 		page: normalizePage(r.page, DEFAULT_PAGE),
 		folder: typeof r.folder === 'string' ? r.folder : '',
 		diagnostics: r.diagnostics === true,
+		toolbar: r.toolbar === 'right' || r.toolbar === 'header' ? r.toolbar : 'left',
+		autoRead: r.autoRead !== false,
+		aiProvider: r.aiProvider === 'claude' ? 'claude' : 'ollama',
+		ollamaUrl: typeof r.ollamaUrl === 'string' ? r.ollamaUrl : '',
+		ollamaVisionModel: typeof r.ollamaVisionModel === 'string' && r.ollamaVisionModel ? r.ollamaVisionModel : DEFAULT_OLLAMA_MODEL,
+		anthropicApiKey: typeof r.anthropicApiKey === 'string' ? r.anthropicApiKey : '',
+		anthropicModel: typeof r.anthropicModel === 'string' && r.anthropicModel ? r.anthropicModel : DEFAULT_CLAUDE_MODEL,
 	};
 }
 
@@ -65,6 +77,20 @@ export class FoolscapSettingTab extends PluginSettingTab {
 					.onChange((v) => {
 						s.folder = v.trim().replace(/^\/+|\/+$/g, '');
 						save();
+					}),
+			);
+
+		new Setting(containerEl)
+			.setName('Toolbar')
+			.setDesc('Floating beside the page, or in the title bar of the pane, which leaves both margins free to write in.')
+			.addDropdown((d) =>
+				d
+					.addOptions({ left: 'Floating, left', right: 'Floating, right', header: 'In the title bar' })
+					.setValue(s.toolbar)
+					.onChange((v) => {
+						s.toolbar = v === 'right' || v === 'header' ? v : 'left';
+						save();
+						this.plugin.refreshViews();
 					}),
 			);
 
@@ -159,6 +185,86 @@ export class FoolscapSettingTab extends PluginSettingTab {
 				save();
 			}),
 		);
+
+		new Setting(containerEl).setName('Handwriting text').setHeading();
+		const about = containerEl.createDiv({ cls: 'setting-item-description' });
+		about.createEl('p', {
+			text: 'A text copy of what you write can be kept inside each notebook, hidden, so search finds your handwriting. The ink itself is never changed or replaced. To make the copy, a picture of each page you have written on is sent to the reader chosen here; with no reader set up, nothing is sent anywhere.',
+		});
+		new Setting(containerEl)
+			.setName('Reader')
+			.setDesc('Ollama runs on your own server. Claude sends the page pictures to Anthropic.')
+			.addDropdown((d) =>
+				d
+					.addOption('ollama', 'Ollama (local)')
+					.addOption('claude', 'Claude (Anthropic API)')
+					.setValue(s.aiProvider)
+					.onChange((v) => {
+						s.aiProvider = v === 'claude' ? 'claude' : 'ollama';
+						save();
+						this.display();
+					}),
+			);
+		if (s.aiProvider === 'claude') {
+			new Setting(containerEl)
+				.setName('Anthropic API key')
+				.setDesc("From console.anthropic.com. Stored unencrypted in this plugin's data.json inside your vault, so it syncs wherever the vault does. Leave empty to turn reading off.")
+				.addText((t) => {
+					t.inputEl.type = 'password';
+					t.setPlaceholder('sk-ant-…')
+						.setValue(s.anthropicApiKey)
+						.onChange((v) => {
+							s.anthropicApiKey = v.trim();
+							save();
+						});
+				});
+			new Setting(containerEl)
+				.setName('Model')
+				.setDesc(`Claude model ID. Default ${DEFAULT_CLAUDE_MODEL}; claude-haiku-5-5 is faster and much cheaper.`)
+				.addText((t) =>
+					t
+						.setPlaceholder(DEFAULT_CLAUDE_MODEL)
+						.setValue(s.anthropicModel)
+						.onChange((v) => {
+							s.anthropicModel = v.trim();
+							save();
+						}),
+				);
+		} else {
+			new Setting(containerEl)
+				.setName('Ollama URL')
+				.setDesc('Page pictures are sent to this server only. Leave empty to turn reading off.')
+				.addText((t) =>
+					t
+						.setPlaceholder('http://host:11434')
+						.setValue(s.ollamaUrl)
+						.onChange((v) => {
+							s.ollamaUrl = v.trim().replace(/\/+$/, '');
+							save();
+						}),
+				);
+			new Setting(containerEl)
+				.setName('Vision model')
+				.setDesc('A model that can read images.')
+				.addText((t) =>
+					t
+						.setPlaceholder(DEFAULT_OLLAMA_MODEL)
+						.setValue(s.ollamaVisionModel)
+						.onChange((v) => {
+							s.ollamaVisionModel = v.trim();
+							save();
+						}),
+				);
+		}
+		new Setting(containerEl)
+			.setName('Read as you go')
+			.setDesc('Read a page again about a minute after you stop writing on it, and when a notebook with unread pages is opened. Off, pages are read only when you run the command to read handwriting now. Each read is one request per changed page.')
+			.addToggle((t) =>
+				t.setValue(s.autoRead).onChange((v) => {
+					s.autoRead = v;
+					save();
+				}),
+			);
 
 		new Setting(containerEl).setName('Pencil').setHeading();
 

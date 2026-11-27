@@ -1,13 +1,23 @@
 // The Obsidian view for a notebook file: load, save, and hand the pane to the surface.
+// A notebook is a Markdown note with an ink block (model/markdown.ts), or an older
+// `.foolscap` file of plain JSON; this view reads and writes both.
 
-import { TextFileView, type WorkspaceLeaf } from 'obsidian';
-import { VIEW_TYPE } from '../constants';
-import { emptyNotebook, parse, serialize } from '../model/notebook';
+import { type Menu, TextFileView, type WorkspaceLeaf } from 'obsidian';
+import { FILE_EXT, VIEW_TYPE } from '../constants';
+import { locate, NEW_HEAD, readMarkdown, writeMarkdown } from '../model/markdown';
+import { emptyNotebook, parse, serialize, type Notebook } from '../model/notebook';
 import { Surface } from '../view/surface';
 import type FoolscapPlugin from '../main';
 
 /** Quiet time after the last edit before the file is written, ms */
 const SAVE_DELAY = 1200;
+
+interface Arrival {
+	scroll?: unknown;
+	subpath?: unknown;
+	line?: unknown;
+	match?: { matches?: unknown };
+}
 
 export class NotebookView extends TextFileView {
 	surface: Surface | null = null;
@@ -16,6 +26,9 @@ export class NotebookView extends TextFileView {
 	private errorEl: HTMLElement | null = null;
 	private saveTimer: number | null = null;
 	private dirty = false;
+	/** For a Markdown notebook, everything in the note above the ink. Kept as it was. */
+	private head = NEW_HEAD;
+	private slot: HTMLElement | null = null;
 
 	constructor(
 		leaf: WorkspaceLeaf,
@@ -36,6 +49,15 @@ export class NotebookView extends TextFileView {
 		return 'notebook-pen';
 	}
 
+	canAcceptExtension(extension: string): boolean {
+		return extension === 'md' || extension === FILE_EXT;
+	}
+
+	/** Is this notebook a Markdown note (as opposed to an older .foolscap file)? */
+	get isMarkdown(): boolean {
+		return this.file?.extension !== FILE_EXT;
+	}
+
 	async onOpen(): Promise<void> {
 		await super.onOpen();
 		this.surface = new Surface(this.contentEl, this.plugin.hostFor(this));
@@ -43,14 +65,27 @@ export class NotebookView extends TextFileView {
 
 	async onClose(): Promise<void> {
 		this.cancelSave();
+		this.plugin.reading.forget(this);
 		this.surface?.destroy();
 		this.surface = null;
+		this.slot?.remove();
+		this.slot = null;
 		await super.onClose();
+	}
+
+	/** A place for the toolbar in this pane's title bar, between the title and the menu. */
+	headerSlot(): HTMLElement | null {
+		if (this.slot?.isConnected) return this.slot;
+		const header = this.containerEl.querySelector('.view-header');
+		if (!header) return null;
+		this.slot = createDiv({ cls: 'foolscap-header-slot' });
+		header.insertBefore(this.slot, header.querySelector('.view-actions'));
+		return this.slot;
 	}
 
 	getViewData(): string {
 		if (this.unreadable !== null || !this.surface) return this.unreadable ?? this.data;
-		return serialize(this.surface.notebook);
+		return this.isMarkdown ? writeMarkdown(this.surface.notebook, this.head) : serialize(this.surface.notebook);
 	}
 
 	setViewData(data: string, clear: boolean): void {
@@ -60,14 +95,24 @@ export class NotebookView extends TextFileView {
 		this.errorEl = null;
 		this.unreadable = null;
 		const keep = clear ? 0 : surface.scrollY;
+		const defaults = this.plugin.settings.page;
 		try {
-			surface.load(parse(data, this.plugin.settings.page));
+			let notebook: Notebook;
+			if (this.isMarkdown) {
+				const read = readMarkdown(data, defaults);
+				this.head = read.head;
+				notebook = read.notebook;
+			} else {
+				notebook = parse(data, defaults);
+			}
+			surface.load(notebook);
 			if (keep > 0) surface.scrollY = keep;
 			surface.root.show();
+			this.plugin.reading.touch(this, true);
 		} catch (e) {
 			// Leave the file alone: show why, and write nothing back.
 			this.unreadable = data;
-			surface.load(emptyNotebook(this.plugin.settings.page));
+			surface.load(emptyNotebook(defaults));
 			surface.root.hide();
 			this.errorEl = this.contentEl.createDiv({
 				cls: 'foolscap-error',
@@ -83,6 +128,7 @@ export class NotebookView extends TextFileView {
 
 	async onUnloadFile(file: Parameters<TextFileView['onUnloadFile']>[0]): Promise<void> {
 		this.cancelSave();
+		this.plugin.reading.forget(this);
 		if (this.dirty) await this.save();
 		await super.onUnloadFile(file);
 	}
@@ -111,13 +157,40 @@ export class NotebookView extends TextFileView {
 		this.saveTimer = null;
 	}
 
+	onPaneMenu(menu: Menu, source: string): void {
+		super.onPaneMenu(menu, source);
+		this.plugin.notebookMenu(menu, this);
+	}
+
 	getEphemeralState(): Record<string, unknown> {
 		return { ...super.getEphemeralState(), scroll: this.surface?.scrollY ?? 0 };
 	}
 
+	/**
+	 * Where to be in the notebook on arriving. A search result or a backlink points at a
+	 * place in the hidden text; that is turned into the sheet or card it belongs to. A link
+	 * such as [[Notebook#Page 3]] names its sheet outright.
+	 */
 	setEphemeralState(state: unknown): void {
 		super.setEphemeralState(state);
-		const scroll = (state as { scroll?: unknown } | null)?.scroll;
-		if (this.surface && typeof scroll === 'number' && scroll > 0) this.surface.scrollY = scroll;
+		const surface = this.surface;
+		const s = state as Arrival | null;
+		if (!surface || !s) return;
+		const page = typeof s.subpath === 'string' ? /page\s*(\d+)/i.exec(s.subpath) : null;
+		if (page) {
+			surface.showSheet(Number(page[1]) - 1);
+			return;
+		}
+		let offset: number | null = null;
+		const first: unknown = Array.isArray(s.match?.matches) ? (s.match.matches as unknown[])[0] : null;
+		if (Array.isArray(first) && typeof first[0] === 'number') offset = first[0];
+		else if (typeof s.line === 'number') offset = this.data.split('\n').slice(0, s.line).join('\n').length + 1;
+		if (offset !== null && this.isMarkdown) {
+			const at = locate(this.data, offset);
+			if (at.sheet !== undefined) surface.showSheet(at.sheet);
+			else if (at.card !== undefined) surface.showCard(at.card);
+			return;
+		}
+		if (typeof s.scroll === 'number' && s.scroll > 0) surface.scrollY = s.scroll;
 	}
 }

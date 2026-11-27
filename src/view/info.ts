@@ -6,9 +6,9 @@ import { strokePath } from '../ink/painter';
 import { PENS, type PenTuning } from '../ink/pens';
 import { Q, Shaper } from '../ink/shaper';
 import { button, el, sizeCanvas } from './dom';
-import type { SurfaceHost } from './host';
+import { DOT_OPACITY, DOT_SIZE, type SurfaceHost } from './host';
 
-export type InfoKey = keyof PenTuning | 'lead';
+export type InfoKey = keyof PenTuning | 'lead' | 'dot';
 
 interface Sample {
 	x: number;
@@ -140,12 +140,19 @@ export function openInfo(root: HTMLElement, host: SurfaceHost, key: InfoKey): ()
 		el(sheet, 'div', 'foolscap-sheet-title', 'Lead the pen');
 		el(sheet, 'p', undefined, 'Every screen shows ink a moment after the pencil has moved on. This draws the tip of the line a few milliseconds ahead of the last real sample, guessing from the speed and direction of the stroke, so the ink seems to keep up.');
 		el(sheet, 'p', undefined, 'The guess is replaced by what the pencil really did on the very next sample, and it is never saved. The cost is that the tip can overshoot for an instant on sharp turns. Off shows only real ink.');
+		el(sheet, 'p', 'foolscap-sheet-default', 'Default: off.');
+	} else if (key === 'dot') {
+		el(sheet, 'div', 'foolscap-sheet-title', 'Hover dot');
+		el(sheet, 'p', undefined, 'The mark under a pencil that is over the page but not yet on it. It is the nib itself: the same shape, held at the same angle, so a broad calligraphy nib shows as a slanted edge and a ballpoint as a round dot.');
+		el(sheet, 'p', undefined, 'Size is a multiple of the tip: 100% is exactly the line the pen will draw at full pressure. Opacity is how solid the dot is; 0% hides it. Both are kept separately for each pen.');
+		el(sheet, 'p', 'foolscap-sheet-default', `Defaults: size ${Math.round(DOT_SIZE * 100)}%, opacity ${Math.round(DOT_OPACITY * 100)}%.`);
 	} else {
 		const topic = TOPICS[key];
 		const tools = host.tools;
 		const state = tools.pens[tools.pen];
 		el(sheet, 'div', 'foolscap-sheet-title', topic.title);
 		for (const line of topic.body) el(sheet, 'p', undefined, line);
+		el(sheet, 'p', 'foolscap-sheet-default', `Default for the ${PENS[tools.pen].name.toLowerCase()}: ${topic.format(PENS[tools.pen].tuning[key])}.`);
 
 		const rows: { value: number; label: string }[] = [
 			{ value: topic.low, label: `${topic.format(topic.low)} · ${topic.lowLabel}` },

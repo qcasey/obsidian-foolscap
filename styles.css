@@ -178,7 +178,7 @@
 	color: var(--text-on-accent);
 }
 
-.foolscap-tool.is-open {
+.foolscap-tool.is-open:not(.is-active) {
 	background: var(--background-modifier-hover);
 	color: var(--text-normal);
 }
@@ -673,4 +673,481 @@ svg.foolscap-pen-icon {
 .foolscap-squeeze-url {
 	user-select: all;
 	-webkit-user-select: all;
+}
+
+/* ---- toolbar placement ---- */
+
+.foolscap-toolbar.is-right {
+	right: 10px;
+	left: auto;
+}
+
+.foolscap-root.has-overview .foolscap-toolbar.is-right {
+	right: calc(var(--foolscap-overview) + 10px);
+}
+
+/* In the app's title bar: a plain row of the same buttons, no card around them. */
+.foolscap-header-slot {
+	display: flex;
+	flex: 0 1 auto;
+	align-items: center;
+	min-width: 0;
+	margin: 0 6px;
+}
+
+.foolscap-header-slot [role='button'] {
+	box-sizing: border-box;
+	cursor: pointer;
+}
+
+.foolscap-toolbar.is-header {
+	position: static;
+	flex-direction: row;
+	gap: 1px;
+	max-width: 100%;
+	max-height: none;
+	padding: 0;
+	overflow-x: auto;
+	overflow-y: hidden;
+	border: 0;
+	background: none;
+	box-shadow: none;
+	transform: none;
+}
+
+.foolscap-toolbar.is-header .foolscap-tool {
+	width: 34px;
+	height: 34px;
+	border-radius: 8px;
+}
+
+.foolscap-toolbar.is-header .foolscap-toolbar-sep {
+	width: 1px;
+	height: 20px;
+	margin: 0 3px;
+}
+
+.foolscap-toolbar.is-header .foolscap-ink-dot {
+	width: 18px;
+	height: 18px;
+}
+
+/* ---- cards ---- */
+
+.foolscap-card {
+	position: absolute;
+	z-index: 2;
+	box-sizing: border-box;
+	padding: 4px;
+	overflow: hidden;
+	border-radius: 4px;
+	color: var(--foolscap-card-ink, #26262a);
+	font-size: 15px;
+	line-height: 1.45;
+	pointer-events: none;
+	transform-origin: 0 0;
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+.foolscap-root.is-dark-paper .foolscap-card,
+.foolscap-embed.is-dark-paper .foolscap-card {
+	--foolscap-card-ink: #dcdcd6;
+}
+
+/* A picture lets the ink under it show through, so writing over a picture stays visible. */
+.foolscap-card:has(img) {
+	mix-blend-mode: multiply;
+}
+
+.foolscap-root.is-dark-paper .foolscap-card:has(img),
+.foolscap-embed.is-dark-paper .foolscap-card:has(img) {
+	mix-blend-mode: screen;
+}
+
+.foolscap-card.is-selected {
+	box-shadow: 0 0 0 1px var(--interactive-accent);
+}
+
+.foolscap-card > :first-child,
+.foolscap-card > :first-child > :first-child {
+	margin-top: 0;
+}
+
+.foolscap-card > :last-child,
+.foolscap-card > :last-child > :last-child {
+	margin-bottom: 0;
+}
+
+.foolscap-card p {
+	margin: 0 0 0.5em;
+}
+
+.foolscap-card img {
+	display: block;
+	width: 100%;
+	max-width: 100%;
+	height: auto;
+	border-radius: 2px;
+}
+
+.foolscap-card a {
+	color: var(--link-color, var(--text-accent));
+	text-decoration: underline;
+}
+
+.foolscap-card .internal-embed,
+.foolscap-card .markdown-embed {
+	display: block;
+	max-height: 420px;
+	margin: 0;
+	padding: 0;
+	overflow: hidden;
+	border: 0;
+}
+
+.foolscap-card .markdown-embed {
+	padding: 6px 10px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 6px;
+	background: var(--background-primary);
+	color: var(--text-normal);
+}
+
+.foolscap-card .markdown-embed-link,
+.foolscap-card .embed-title:empty {
+	display: none;
+}
+
+/* ---- lasso, selection, space ---- */
+
+.foolscap-root[data-tool='select'] .foolscap-scroller,
+.foolscap-root[data-tool='space'] .foolscap-scroller {
+	cursor: default;
+}
+
+.foolscap-root[data-tool='space'] .foolscap-scroller {
+	cursor: row-resize;
+}
+
+.foolscap-lasso {
+	position: absolute;
+	inset: 0;
+	z-index: 4;
+	width: 100%;
+	height: 100%;
+	overflow: visible;
+	pointer-events: none;
+}
+
+.foolscap-lasso path {
+	fill: rgba(80, 120, 255, 0.08);
+	stroke: var(--interactive-accent);
+	stroke-width: 1.5;
+	stroke-dasharray: 5 4;
+	stroke-linecap: round;
+}
+
+.foolscap-float {
+	position: absolute;
+	z-index: 3;
+	pointer-events: none;
+}
+
+.foolscap-selection {
+	position: absolute;
+	z-index: 4;
+	display: none;
+	box-sizing: border-box;
+	border: 1.5px dashed var(--interactive-accent);
+	border-radius: 3px;
+	pointer-events: none;
+}
+
+.foolscap-selection.is-visible {
+	display: block;
+}
+
+.foolscap-selection-handle {
+	position: absolute;
+	right: -9px;
+	bottom: -9px;
+	width: 16px;
+	height: 16px;
+	border: 2px solid var(--background-primary);
+	border-radius: 50%;
+	background: var(--interactive-accent);
+	box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+.foolscap-space-band {
+	position: absolute;
+	right: 0;
+	left: 0;
+	z-index: 4;
+	display: none;
+	box-sizing: border-box;
+	border-top: 1.5px solid var(--interactive-accent);
+	border-bottom: 1.5px solid var(--interactive-accent);
+	background: rgba(80, 120, 255, 0.14);
+	pointer-events: none;
+}
+
+.foolscap-space-band.is-closing {
+	border-color: #d9534f;
+	background: repeating-linear-gradient(135deg, rgba(217, 83, 79, 0.2) 0 6px, rgba(217, 83, 79, 0.08) 6px 12px);
+}
+
+.foolscap-space-band.is-visible {
+	display: block;
+}
+
+.foolscap-space-band span {
+	position: absolute;
+	top: 50%;
+	right: 12px;
+	padding: 2px 8px;
+	border-radius: 8px;
+	background: var(--background-primary);
+	box-shadow: 0 1px 6px rgba(0, 0, 0, 0.2);
+	color: var(--text-normal);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	transform: translateY(-50%);
+}
+
+.foolscap-space-band span:empty {
+	display: none;
+}
+
+.foolscap-actions {
+	position: absolute;
+	top: 0;
+	left: 0;
+	z-index: 5;
+	display: none;
+	gap: 2px;
+	padding: 4px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 12px;
+	background: var(--background-primary);
+	box-shadow: 0 4px 18px rgba(0, 0, 0, 0.18);
+	touch-action: manipulation;
+}
+
+.foolscap-actions.is-visible {
+	display: flex;
+}
+
+.foolscap-action {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	min-width: 36px;
+	height: 36px;
+	padding: 0 8px;
+	border-radius: 8px;
+	color: var(--text-muted);
+	font-size: 13px;
+}
+
+.foolscap-action:hover {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.foolscap-action svg {
+	flex: none;
+	width: 18px;
+	height: 18px;
+}
+
+.foolscap-toast {
+	position: absolute;
+	top: 18%;
+	left: 50%;
+	z-index: 7;
+	padding: 6px 16px;
+	border-radius: 999px;
+	background: rgba(30, 30, 34, 0.82);
+	color: #fff;
+	font-size: 14px;
+	font-weight: 500;
+	opacity: 0;
+	pointer-events: none;
+	transform: translateX(-50%);
+	transition: opacity 0.25s;
+}
+
+.foolscap-toast.is-visible {
+	opacity: 1;
+	transition: none;
+}
+
+/* ---- popover additions ---- */
+
+.foolscap-reset[aria-disabled='true'] {
+	opacity: 0.3;
+	cursor: default;
+}
+
+.foolscap-sheet .foolscap-sheet-default {
+	color: var(--text-muted);
+	font-size: 12px;
+}
+
+.foolscap-favs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 10px;
+}
+
+.foolscap-fav {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	height: 34px;
+	padding: 0 3px;
+	border-radius: 9px;
+	background: var(--foolscap-paper);
+	box-shadow: inset 0 0 0 1px var(--background-modifier-border);
+	color: var(--text-muted);
+	font-size: 12px;
+}
+
+.foolscap-fav canvas {
+	display: block;
+	width: 46px;
+	height: 28px;
+}
+
+.foolscap-fav.is-active {
+	box-shadow: inset 0 0 0 2px var(--interactive-accent);
+}
+
+.foolscap-fav-star {
+	padding: 0 9px;
+	background: none;
+}
+
+.foolscap-fav-star svg {
+	width: 16px;
+	height: 16px;
+}
+
+.foolscap-ink-add {
+	position: relative;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	overflow: hidden;
+	color: var(--text-muted);
+	font-size: 18px;
+	line-height: 1;
+	cursor: pointer;
+}
+
+.foolscap-ink-add input {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	opacity: 0;
+	cursor: pointer;
+}
+
+.foolscap-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	height: 40px;
+	margin: 2px -6px;
+	padding: 0 8px;
+	border-radius: 9px;
+	font-size: 14px;
+}
+
+.foolscap-row:hover {
+	background: var(--background-modifier-hover);
+}
+
+.foolscap-row svg {
+	flex: none;
+	width: 18px;
+	height: 18px;
+	color: var(--text-muted);
+}
+
+/* ---- a notebook embedded in another note ---- */
+
+.foolscap-embed {
+	position: relative;
+	width: 100%;
+	overflow: hidden;
+	border-radius: 6px;
+	background: var(--foolscap-paper, #fdfae9);
+}
+
+.foolscap-embed.is-empty {
+	padding: 12px;
+	background: none;
+	color: var(--text-faint);
+	font-size: 13px;
+}
+
+.foolscap-embed-page {
+	position: absolute;
+	right: 0;
+	left: 0;
+}
+
+.foolscap-embed-band {
+	position: absolute;
+	left: 0;
+	display: block;
+	width: 100%;
+}
+
+/* The ink block has no use as text; hide its copy button and frame where it is drawn. */
+.block-language-foolscap {
+	margin: 0;
+}
+
+/* ---- card editor ---- */
+
+.foolscap-card-editor textarea {
+	width: 100%;
+	min-height: 140px;
+	resize: vertical;
+	font-family: var(--font-text);
+	font-size: var(--font-text-size);
+}
+
+.foolscap-card-editor .foolscap-card-editor-hint {
+	margin: 0 0 8px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.foolscap-text-view {
+	user-select: text;
+	white-space: pre-wrap;
+}
+
+.foolscap-text-view h6 {
+	margin: 14px 0 4px;
+	color: var(--text-muted);
+}
+
+/* A notebook embedded in a note shows its ink, not its properties. */
+.internal-embed:has(.foolscap-embed) .metadata-container {
+	display: none;
 }

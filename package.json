@@ -1,6 +1,6 @@
 {
 	"name": "obsidian-foolscap",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"description": "Obsidian plugin: handwritten notebooks with a pen that feels right.",
 	"main": "main.js",
 	"type": "module",
@@ -27,5 +27,8 @@
 		"typescript": "^5.8.3",
 		"typescript-eslint": "^8.59.1"
 	},
-	"author": "Quinn Casey"
+	"author": "Quinn Casey",
+	"dependencies": {
+		"monkey-around": "^3.0.0"
+	}
 }

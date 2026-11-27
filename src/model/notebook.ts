@@ -1,4 +1,6 @@
-// The notebook file: page settings plus strokes. Plain JSON, one stroke per entry.
+// The notebook: page settings, strokes, cards and the text read from the handwriting.
+// This file also reads and writes the original plain-JSON `.foolscap` form; the Markdown
+// form that new notebooks use is in markdown.ts.
 //
 // A stroke stores the nib points the pen actually laid down (see ink/shaper.ts), not raw
 // pen samples, so old writing never changes shape when the pen engine is tuned later.
@@ -6,6 +8,10 @@
 import { DEFAULT_INK, isInk } from '../ink/colors';
 import type { Box } from '../ink/painter';
 import { Q } from '../ink/shaper';
+
+/** The page is 210 mm wide. A sheet, where sheets matter (pages layout, export), is A4. */
+export const PAGE_W = 210;
+export const PAGE_H = 297;
 
 export type Layout = 'scroll' | 'pages';
 export type PaperColor = 'white' | 'yellow' | 'gray' | 'black';
@@ -59,20 +65,46 @@ export interface Stroke {
 	/** Cached geometry for the current zoom, and the zoom it was built for */
 	path?: Path2D;
 	pathStep?: number;
-	/** Cached file form: strokes never change once written */
+	/** Cached file forms (JSON and packed): a stroke rarely changes once written */
 	json?: string;
+	packed?: string;
+}
+
+/**
+ * A small block of Markdown placed on the page: a link, an embedded note, an image, or
+ * a few words. Obsidian renders it, so links in it are real links.
+ */
+export interface Card {
+	/** Top-left corner and width, mm. Height follows the content. */
+	x: number;
+	y: number;
+	w: number;
+	md: string;
+	/** Measured height, mm. Not saved. */
+	h?: number;
+}
+
+/** What a page of handwriting says, and the ink it was read from. */
+export interface PageText {
+	hash: string;
+	text: string;
 }
 
 export interface Notebook {
 	page: PageSettings;
 	strokes: Stroke[];
+	cards: Card[];
+	/** Text read from the handwriting, by sheet (0 is the first 297 mm). Never shown on the page. */
+	text: Record<number, PageText>;
 }
+
+export const CARD_MIN_W = 12;
 
 const FORMAT = 'foolscap';
 const VERSION = 1;
 
 export function emptyNotebook(page: PageSettings): Notebook {
-	return { page: { ...page }, strokes: [] };
+	return { page: { ...page }, strokes: [], cards: [], text: {} };
 }
 
 export function boxOf(pts: ArrayLike<number>): Box {
@@ -107,6 +139,58 @@ export function normalizePage(raw: unknown, fallback: PageSettings = DEFAULT_PAG
 	};
 }
 
+export function normalizeCard(raw: unknown): Card | null {
+	if (!raw || typeof raw !== 'object') return null;
+	const r = raw as Record<string, unknown>;
+	const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+	const x = num(r.x);
+	const y = num(r.y);
+	const w = num(r.w);
+	if (x === null || y === null || w === null || typeof r.md !== 'string') return null;
+	return { x: Math.min(PAGE_W - CARD_MIN_W, Math.max(0, x)), y: Math.max(0, y), w: Math.min(PAGE_W, Math.max(CARD_MIN_W, w)), md: r.md };
+}
+
+export const cardData = (c: Card): Pick<Card, 'x' | 'y' | 'w' | 'md'> => ({ x: c.x, y: c.y, w: c.w, md: c.md });
+
+/** A card's height, mm: measured if it has been on screen, otherwise a guess from its text. */
+export function cardHeight(c: Card): number {
+	if (c.h) return c.h;
+	const lines = c.md.split('\n').reduce((n, line) => n + Math.max(1, Math.ceil((line.length * 1.9) / c.w)), 0);
+	return Math.max(8, lines * 5.5 + 4);
+}
+
+/** The sheet a stroke belongs to: the one its middle is on. */
+export function sheetOf(s: Stroke): number {
+	return Math.max(0, Math.floor((s.box.minY + s.box.maxY) / 2 / PAGE_H));
+}
+
+/**
+ * A fingerprint of the ink on each sheet that has any. A transcript is kept with the
+ * fingerprint of the ink it was read from, so a sheet is only read again once it changes.
+ */
+export function inkHashes(nb: Notebook): Map<number, string> {
+	const acc = new Map<number, number>();
+	for (const s of nb.strokes) {
+		if (s.hl) continue; // a highlight changes nothing about what is written
+		const sheet = sheetOf(s);
+		let h = acc.get(sheet) ?? 0x811c9dc5;
+		const p = s.pts;
+		for (let i = 0; i < p.length; i++) h = Math.imul(h ^ (p[i] as number), 16777619);
+		acc.set(sheet, Math.imul(h ^ p.length, 16777619));
+	}
+	const out = new Map<number, string>();
+	for (const [sheet, h] of acc) out.set(sheet, (h >>> 0).toString(36));
+	return out;
+}
+
+/** The bottom of everything on the page, mm. */
+export function contentBottom(nb: Notebook): number {
+	let bottom = 0;
+	for (const s of nb.strokes) if (s.box.maxY > bottom) bottom = s.box.maxY;
+	for (const c of nb.cards) bottom = Math.max(bottom, c.y + cardHeight(c));
+	return bottom;
+}
+
 /** Points are written as a first point followed by differences, which keeps the numbers short. */
 function encodeStroke(s: Stroke): string {
 	const p = s.pts;
@@ -135,7 +219,10 @@ function decodeStroke(raw: unknown): Stroke | null {
 
 export function serialize(nb: Notebook): string {
 	const strokes = nb.strokes.map((s) => (s.json ??= encodeStroke(s)));
-	const head = JSON.stringify({ format: FORMAT, version: VERSION, page: nb.page });
+	const extra: { cards?: unknown; text?: unknown } = {};
+	if (nb.cards.length) extra.cards = nb.cards.map(cardData);
+	if (Object.keys(nb.text).length) extra.text = nb.text;
+	const head = JSON.stringify({ format: FORMAT, version: VERSION, page: nb.page, ...extra });
 	// One stroke per line: a sync conflict or a diff then touches only the strokes that changed.
 	return `${head.slice(0, -1)},"strokes":[\n${strokes.join(',\n')}\n]}\n`;
 }
@@ -147,7 +234,7 @@ export function parse(text: string, defaults: PageSettings): Notebook {
 	if (!raw || typeof raw !== 'object' || (raw as { format?: unknown }).format !== FORMAT) {
 		throw new Error('Not a Foolscap notebook');
 	}
-	const r = raw as { page?: unknown; strokes?: unknown };
+	const r = raw as { page?: unknown; strokes?: unknown; cards?: unknown; text?: unknown };
 	const strokes: Stroke[] = [];
 	if (Array.isArray(r.strokes)) {
 		for (const s of r.strokes) {
@@ -155,5 +242,28 @@ export function parse(text: string, defaults: PageSettings): Notebook {
 			if (stroke) strokes.push(stroke);
 		}
 	}
-	return { page: normalizePage(r.page, defaults), strokes };
+	return { page: normalizePage(r.page, defaults), strokes, cards: normalizeCards(r.cards), text: normalizeText(r.text) };
+}
+
+export function normalizeCards(raw: unknown): Card[] {
+	const cards: Card[] = [];
+	if (Array.isArray(raw)) {
+		for (const c of raw) {
+			const card = normalizeCard(c);
+			if (card) cards.push(card);
+		}
+	}
+	return cards;
+}
+
+export function normalizeText(raw: unknown): Record<number, PageText> {
+	const out: Record<number, PageText> = {};
+	if (!raw || typeof raw !== 'object') return out;
+	for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+		const sheet = Number(k);
+		const t = v as Partial<PageText> | null;
+		if (!Number.isInteger(sheet) || sheet < 0 || !t || typeof t.hash !== 'string') continue;
+		out[sheet] = { hash: t.hash, text: typeof t.text === 'string' ? t.text : '' };
+	}
+	return out;
 }

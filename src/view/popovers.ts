@@ -1,4 +1,4 @@
-// The popovers: pen, highlighter, eraser and page. Each builder fills a container and
+// The popovers: one for each tool, plus insert and page. Each builder fills a container and
 // returns a function that redraws whatever depends on state that can change from outside.
 
 import { HIGHLIGHTS, INKS, inkColor } from '../ink/colors';
@@ -28,6 +28,7 @@ import {
 import { lookOf } from '../paper/paper';
 import { heading, segmented, slider, type SliderHandle } from './controls';
 import { button, el, sizeCanvas, svgIcon } from './dom';
+import { DOT_OPACITY, DOT_SIZE, MAX_CUSTOM_INKS, MAX_FAVORITES, sameFavorite, type InsertKind } from './host';
 import { PEN_ICONS } from './icons';
 import type { InfoKey } from './info';
 import type { Surface } from './surface';
@@ -37,13 +38,14 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
 
 const onDarkPaper = (node: HTMLElement) => node.closest('.foolscap-root')?.classList.contains('is-dark-paper') ?? false;
 
-/** A row of round colour swatches. */
+/** A row of round colour swatches. `onAdd` puts a + at the end that opens the system colour picker. */
 function swatches(
 	parent: HTMLElement,
 	inks: readonly { id: string; name: string }[],
 	current: string,
 	color: (id: string) => string,
 	onPick: (id: string) => void,
+	onAdd?: (hex: string) => void,
 ): void {
 	const row = el(parent, 'div', 'foolscap-inks');
 	for (const ink of inks) {
@@ -54,6 +56,15 @@ function swatches(
 		b.style.background = color(ink.id);
 		b.classList.toggle('is-active', ink.id === current);
 	}
+	if (!onAdd) return;
+	// The real colour input lies invisibly over the +, so a tap on it opens the picker on every platform.
+	const add = el(row, 'label', 'foolscap-ink foolscap-ink-add');
+	add.setAttribute('aria-label', 'Add a color');
+	el(add, 'span', undefined, '+');
+	const input = el(add, 'input');
+	input.type = 'color';
+	input.value = current.startsWith('#') ? current : '#3366cc';
+	input.addEventListener('change', () => onAdd(input.value.toLowerCase()));
 }
 
 /** A row of preset tip sizes, each shown as a dot. */
@@ -82,6 +93,47 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 	let tab: 'pen' | 'tune' = 'pen';
 	let preview: HTMLCanvasElement | null = null;
 	let shownPen = tools.pen;
+	let shownCustom = tools.color.startsWith('#');
+	let shownFavs = tools.favorites.length;
+	let favRow: HTMLElement | null = null;
+
+	/** Saved pens, each drawn as the line it makes; the star keeps or forgets the pen in hand. */
+	const drawFavs = () => {
+		const row = favRow;
+		if (!row?.isConnected) return;
+		row.replaceChildren();
+		shownFavs = tools.favorites.length;
+		const dark = onDarkPaper(node);
+		const dpr = win.devicePixelRatio || 1;
+		const at = tools.favorites.findIndex((f) => sameFavorite(f, tools));
+		tools.favorites.forEach((f, i) => {
+			const b = button(row, 'foolscap-fav', `${PENS[f.pen].name}, ${mm(f.state.size)}`, () => {
+				tools.pen = f.pen;
+				tools.color = f.color;
+				tools.pens[f.pen] = { ...f.state };
+				if (f.color.startsWith('#') && !tools.customInks.includes(f.color)) tools.customInks = [...tools.customInks, f.color].slice(-MAX_CUSTOM_INKS);
+				changed();
+				render();
+			});
+			b.classList.toggle('is-active', i === at);
+			const c = el(b, 'canvas');
+			sizeCanvas(c, 46, 28, dpr);
+			const ctx = c.getContext('2d');
+			if (!ctx) return;
+			ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+			ctx.fillStyle = inkColor(f.color, dark);
+			ctx.fill(samplePath(f.pen, f.state, f.state.size, 46, 28, Math.min(9, 13 / f.state.size)));
+		});
+		if (at < 0 && tools.favorites.length >= MAX_FAVORITES) return;
+		const star = button(row, 'foolscap-fav foolscap-fav-star', at >= 0 ? 'Remove from favorites' : 'Keep this pen as a favorite', () => {
+			if (at >= 0) tools.favorites = tools.favorites.filter((_, i) => i !== at);
+			else tools.favorites = [...tools.favorites, { pen: tools.pen, color: tools.color, state: { ...tools.pens[tools.pen] } }];
+			changed();
+			drawFavs();
+		});
+		host.icon(star, at >= 0 ? 'star-off' : 'star');
+		if (!tools.favorites.length) el(star, 'span', undefined, 'Keep this pen');
+	};
 
 	const drawPreview = () => {
 		if (!preview) return;
@@ -108,6 +160,8 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 		preview = el(node, 'canvas', 'foolscap-preview');
 
 		if (tab === 'pen') {
+			favRow = el(node, 'div', 'foolscap-favs');
+			drawFavs();
 			heading(node, 'Pen');
 			const pens = el(node, 'div', 'foolscap-pens');
 			for (const id of PEN_IDS) {
@@ -121,6 +175,7 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 			const setSize = (s: number) => {
 				tools.pens[tools.pen].size = s;
 				drawPreview();
+				drawFavs();
 				changed();
 			};
 			const markSizes = sizeRow(node, SIZE_PRESETS, 5.2, () => tools.pens[tools.pen].size, (s) => {
@@ -142,13 +197,43 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 
 			heading(node, 'Ink');
 			const dark = onDarkPaper(node);
-			swatches(node, INKS, tools.color, (id) => inkColor(id, dark), (id) => {
-				tools.color = id;
-				drawPreview();
-				changed();
-			});
+			const custom = tools.customInks.map((hex) => ({ id: hex, name: hex }));
+			swatches(
+				node,
+				[...INKS, ...custom],
+				tools.color,
+				(id) => inkColor(id, dark),
+				(id) => {
+					const wasCustom = shownCustom;
+					tools.color = id;
+					changed();
+					// The "remove" link comes and goes with a colour of your own.
+					if (wasCustom !== id.startsWith('#')) render();
+					else {
+						drawPreview();
+						drawFavs();
+					}
+				},
+				(hex) => {
+					if (!tools.customInks.includes(hex)) tools.customInks = [...tools.customInks, hex].slice(-MAX_CUSTOM_INKS);
+					tools.color = hex;
+					changed();
+					render();
+				},
+			);
+			shownCustom = tools.color.startsWith('#');
+			if (tools.customInks.includes(tools.color)) {
+				const drop = button(node, 'foolscap-link', null, () => {
+					tools.customInks = tools.customInks.filter((c) => c !== tools.color);
+					tools.color = INKS[0]?.id ?? tools.color;
+					changed();
+					render();
+				});
+				drop.textContent = 'Remove this color';
+			}
 		} else {
 			const info = (key: InfoKey) => ({ icon: (b: HTMLElement) => host.icon(b, 'info'), open: () => surface.showInfo(key) });
+			const back = (value: number) => ({ icon: (b: HTMLElement) => host.icon(b, 'rotate-ccw'), value });
 			const tune = (key: keyof PenTuning, label: string, min: number, max: number, step: number, format: (v: number) => string) =>
 				slider(node, {
 					label,
@@ -158,6 +243,7 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 					value: state[key],
 					format,
 					info: info(key),
+					reset: back(PENS[tools.pen].tuning[key]),
 					onInput: (v) => {
 						tools.pens[tools.pen][key] = v;
 						drawPreview();
@@ -176,18 +262,46 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 				value: tools.lead,
 				format: (v) => (v > 0 ? `${v} ms` : 'Off'),
 				info: info('lead'),
+				reset: back(0),
 				onInput: (v) => {
 					tools.lead = v;
 					changed();
 				},
 			});
+			slider(node, {
+				label: 'Hover dot size',
+				min: 0.5,
+				max: 4,
+				step: 0.1,
+				value: state.dotSize,
+				format: pct,
+				info: info('dot'),
+				reset: back(DOT_SIZE),
+				onInput: (v) => {
+					tools.pens[tools.pen].dotSize = v;
+					changed();
+				},
+			});
+			slider(node, {
+				label: 'Hover dot opacity',
+				min: 0,
+				max: 1,
+				step: 0.05,
+				value: state.dotOpacity,
+				format: pct,
+				reset: back(DOT_OPACITY),
+				onInput: (v) => {
+					tools.pens[tools.pen].dotOpacity = v;
+					changed();
+				},
+			});
 			const reset = button(node, 'foolscap-link', null, () => {
-				Object.assign(tools.pens[tools.pen], PENS[tools.pen].tuning);
+				Object.assign(tools.pens[tools.pen], PENS[tools.pen].tuning, { dotSize: DOT_SIZE, dotOpacity: DOT_OPACITY });
 				tools.lead = 0;
 				changed();
 				render();
 			});
-			reset.textContent = 'Reset settings';
+			reset.textContent = 'Reset all to defaults';
 		}
 
 		const tabs = el(node, 'div', 'foolscap-tabs');
@@ -217,8 +331,11 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 	return () => {
 		// Changes made here have already been drawn. Rebuild only when the pen was switched
 		// from somewhere else (another notebook, a command), never under a slider mid-drag.
-		if (tools.pen !== shownPen) render();
-		else drawPreview();
+		if (tools.pen !== shownPen || tools.color.startsWith('#') !== shownCustom || tools.favorites.length !== shownFavs) render();
+		else {
+			drawPreview();
+			drawFavs();
+		}
 	};
 }
 
@@ -287,6 +404,47 @@ export function buildEraserPopover(node: HTMLElement, surface: Surface): () => v
 		},
 	});
 	return () => handle.set(host.tools.eraser * 2);
+}
+
+export function buildSelectPopover(node: HTMLElement, surface: Surface): () => void {
+	const render = () => {
+		node.replaceChildren();
+		el(node, 'div', 'foolscap-popover-title', 'Lasso');
+		el(node, 'div', 'foolscap-note', 'Draw a loop around writing or cards to take hold of them, or tap a single one. Drag what you hold to move it, or its corner to resize it. Tap elsewhere to let go.');
+		if (surface.canPaste) {
+			const paste = button(node, 'foolscap-row', null, () => surface.paste());
+			surface.host.icon(paste, 'clipboard-paste');
+			el(paste, 'span', undefined, 'Paste');
+		}
+	};
+	render();
+	return render;
+}
+
+export function buildSpacePopover(node: HTMLElement): () => void {
+	el(node, 'div', 'foolscap-popover-title', 'Add or remove space');
+	el(node, 'div', 'foolscap-note', 'Put the pen down in a gap and drag down: everything below moves down to make room. Drag up to close a gap instead.');
+	el(node, 'div', 'foolscap-note', 'On ruled paper space moves a whole line at a time, so writing stays on its lines. Closing stops where the writing below would meet the writing above; nothing is ever covered.');
+	return () => undefined;
+}
+
+const INSERTS: readonly { kind: InsertKind; icon: string; label: string }[] = [
+	{ kind: 'link', icon: 'link', label: 'Link to a note' },
+	{ kind: 'embed', icon: 'file-text', label: 'Embed a note' },
+	{ kind: 'image', icon: 'image', label: 'Image from the vault' },
+	{ kind: 'photo', icon: 'camera', label: 'Photo or file' },
+	{ kind: 'text', icon: 'type', label: 'Text' },
+];
+
+export function buildInsertPopover(node: HTMLElement, surface: Surface): () => void {
+	el(node, 'div', 'foolscap-popover-title', 'Insert');
+	for (const item of INSERTS) {
+		const b = button(node, 'foolscap-row', null, () => void surface.insert(item.kind));
+		surface.host.icon(b, item.icon);
+		el(b, 'span', undefined, item.label);
+	}
+	el(node, 'div', 'foolscap-note', 'Each becomes a card on the page. The pen writes straight over cards; pick one up with the lasso to move, resize or edit it. Tap a link with a finger to follow it.');
+	return () => undefined;
 }
 
 const PAPER_NAMES: Record<PaperColor, string> = { white: 'White', yellow: 'Yellow', gray: 'Gray', black: 'Black' };

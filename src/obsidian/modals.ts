@@ -1,0 +1,141 @@
+// The few dialogs a notebook needs from the app: pick a note or an image, edit a
+// card's Markdown, and look at the text read from the handwriting.
+
+import { type App, FuzzySuggestModal, Modal, Setting, type TFile } from 'obsidian';
+import type { Notebook } from '../model/notebook';
+
+const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'avif', 'svg'];
+
+export const isImage = (file: TFile): boolean => IMAGE_EXTENSIONS.includes(file.extension.toLowerCase());
+
+class FilePicker extends FuzzySuggestModal<TFile> {
+	private picked = false;
+
+	constructor(
+		app: App,
+		private readonly files: TFile[],
+		placeholder: string,
+		private readonly done: (file: TFile | null) => void,
+	) {
+		super(app);
+		this.setPlaceholder(placeholder);
+	}
+
+	getItems(): TFile[] {
+		return this.files;
+	}
+
+	getItemText(file: TFile): string {
+		return file.extension === 'md' ? file.path.slice(0, -3) : file.path;
+	}
+
+	onChooseItem(file: TFile): void {
+		this.picked = true;
+		this.done(file);
+	}
+
+	onClose(): void {
+		// Choosing closes the modal before onChooseItem runs, so wait a tick before calling it a cancel.
+		window.setTimeout(() => {
+			if (!this.picked) this.done(null);
+		}, 0);
+	}
+}
+
+/** Ask for a file: any note, or any image. Most recently edited first. */
+export function pickFile(app: App, kind: 'note' | 'image'): Promise<TFile | null> {
+	const files = (kind === 'note' ? app.vault.getMarkdownFiles() : app.vault.getFiles().filter(isImage)).sort((a, b) => b.stat.mtime - a.stat.mtime);
+	return new Promise((resolve) => new FilePicker(app, files, kind === 'note' ? 'Choose a note' : 'Choose an image', resolve).open());
+}
+
+/** Ask the system for a picture (the photo library and camera, on an iPad). */
+export function pickPhoto(doc: Document): Promise<File | null> {
+	return new Promise((resolve) => {
+		// In the page, hidden: some browsers only report a cancelled dialog for an input that is attached.
+		const input = doc.body.createEl('input', { type: 'file', attr: { accept: 'image/*' } });
+		input.hide();
+		const done = (file: File | null) => {
+			input.remove();
+			resolve(file);
+		};
+		input.addEventListener('change', () => done(input.files?.[0] ?? null));
+		input.addEventListener('cancel', () => done(null));
+		input.click();
+	});
+}
+
+class CardEditor extends Modal {
+	private result: string | null = null;
+
+	constructor(
+		app: App,
+		private readonly initial: string,
+		private readonly done: (md: string | null) => void,
+	) {
+		super(app);
+	}
+
+	onOpen(): void {
+		this.setTitle(this.initial ? 'Edit card' : 'New text card');
+		this.contentEl.addClass('foolscap-card-editor');
+		this.contentEl.createEl('p', {
+			cls: 'foolscap-card-editor-hint',
+			text: 'Markdown. A [[link]] here is a real link from this notebook, and ![[a note or image]] embeds it. Leave it empty to remove the card.',
+		});
+		const area = this.contentEl.createEl('textarea');
+		area.value = this.initial;
+		new Setting(this.contentEl)
+			.addButton((b) => b.setButtonText('Cancel').onClick(() => this.close()))
+			.addButton((b) =>
+				b
+					.setButtonText('Save')
+					.setCta()
+					.onClick(() => {
+						this.result = area.value;
+						this.close();
+					}),
+			);
+		window.setTimeout(() => area.focus(), 50);
+	}
+
+	onClose(): void {
+		this.contentEl.empty();
+		this.done(this.result);
+	}
+}
+
+export function editMarkdown(app: App, initial: string): Promise<string | null> {
+	return new Promise((resolve) => new CardEditor(app, initial, resolve).open());
+}
+
+/** What has been read from a notebook's handwriting, sheet by sheet. To look at, and to copy from. */
+export class TextModal extends Modal {
+	constructor(
+		app: App,
+		private readonly notebook: Notebook,
+		private readonly note: string,
+	) {
+		super(app);
+	}
+
+	onOpen(): void {
+		this.setTitle('Handwriting text');
+		const el = this.contentEl.createDiv({ cls: 'foolscap-text-view' });
+		const sheets = Object.entries(this.notebook.text)
+			.map(([sheet, t]) => ({ sheet: Number(sheet), text: t.text.trim() }))
+			.filter((t) => t.text)
+			.sort((a, b) => a.sheet - b.sheet);
+		if (!sheets.length) {
+			el.createEl('p', { text: this.note });
+			return;
+		}
+		for (const t of sheets) {
+			el.createEl('h6', { text: `Page ${t.sheet + 1}` });
+			el.createDiv({ text: t.text });
+		}
+	}
+
+	onClose(): void {
+		this.contentEl.empty();
+	}
+}

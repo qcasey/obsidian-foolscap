@@ -10,17 +10,31 @@ With [BRAT](https://github.com/TfTHacker/obsidian42-brat): **Add beta plugin** �
 
 ## Using it
 
-- **New notebook**: the ribbon icon, the `Foolscap: New notebook` command, or right-click a folder. A notebook is one `.foolscap` file.
-- **Toolbar** (left edge): pen, highlighter, eraser; undo, redo; page settings, overview, zoom; ink. A tool's button selects it; pressed again it opens that tool's settings.
-  - **Pen**: ballpoint, fountain or calligraphy, a tip size, and an ink. The second tab holds the per-pen sliders: writing pressure, min width, width smoothing, motion smoothing. The (i) beside each explains it and draws the same stroke at the low end, at your setting and at the top.
+- **New notebook**: the ribbon icon, the `Foolscap: New notebook` command, or right-click a folder. A notebook is a Markdown note that the plugin opens as a notebook (see [File format](#file-format)).
+- **Toolbar**: pen, highlighter, eraser, lasso, space; undo, redo; insert, page settings, overview, zoom; ink. A tool's button selects it; pressed again it opens that tool's settings. It floats at the left or right of the page, or sits in the pane's title bar (Settings → Toolbar), which leaves both margins free.
+  - **Pen**: ballpoint, fountain or calligraphy, a tip size, and an ink. The **+** after the inks adds a colour of your own. The star keeps the pen in hand, with its ink, size and every setting, as a **favourite**; favourites sit at the top, each drawn as the line it makes. The second tab holds the per-pen sliders: writing pressure, min width, width smoothing, motion smoothing, and the size and opacity of the hover dot. The (i) beside each explains it and gives its default; the arrow beside that puts the one slider back to its default.
   - **Highlighter**: a chisel tip in five colours. It tints the page without covering the writing, on light paper and dark.
   - **Eraser**: removes only what is under the circle, so a letter can be cleaned up; or whole strokes, if you switch it.
+  - **Lasso**: draw a loop around writing or cards to take hold of them, or tap a single one. Drag to move, drag the corner to resize; the buttons above copy, duplicate and delete. What you copy can be pasted into any notebook.
+  - **Space**: put the pen down in a gap and drag down to push everything below further down, or up to close the gap. On ruled paper it moves a whole line at a time. Closing stops where the writing below would meet the writing above.
+  - **Insert**: a link to a note, an embedded note, an image from the vault, a photo, or some text. Each is a *card*: a small block of Markdown on the page, drawn by Obsidian itself, so `[[links]]` in a card are real links and the note they point to lists the notebook under its backlinks. The pen writes straight over cards. Pick one up with the lasso to move, resize or edit it. A finger tap on a link follows it (ctrl- or cmd-click with a mouse).
   - **Page**: endless scroll or pages, paper colour, ruling, line height, line thickness, margin line.
-  - **Overview**: the whole notebook in miniature down the right-hand side. Drag it to move through a long notebook.
-  - **Zoom**: off by default, so a stray pinch does nothing. On, a two-finger pinch (or ctrl-scroll, or a trackpad pinch) zooms up to 5×; switching it off returns to the full page width.
+  - **Overview**: the whole notebook in miniature down the right-hand side, with sheet numbers. Drag it to move through a long notebook.
+  - **Zoom**: off by default, so a stray pinch does nothing. On, a two-finger pinch (or ctrl-scroll, or a trackpad pinch) zooms up to 5×; "Fit" appears when you are back at the full page width.
 - Every slider has a − and + beside it for single steps.
-- **Fingers scroll, the pen writes.** A mouse writes too, without pressure. A hovering Pencil shows a dot where it will land.
-- **Auto paper** shows one paper on a light theme and another on a dark one (white or yellow by day; true black or grey at night). Ink is stored by name, so navy written on yellow paper becomes a pale blue on black.
+- **Fingers scroll, the pen writes.** A mouse writes too, without pressure. A hovering Pencil shows the nib where it will land, at the nib's own shape and angle.
+- **Auto paper** shows one paper on a light theme and another on a dark one (white or yellow by day; true black or grey at night). Ink is stored by name, so navy written on yellow paper becomes a pale blue on black. Colours of your own are stored as they are and do not change with the paper.
+- **Embedding**: `![[My notebook]]` in any note shows the notebook's ink there, cropped to what is written.
+- **Export**: *Export as PDF* and *Export as PNG* in the notebook's ⋯ menu (and as commands) write a file beside the notebook. The PDF is A4 pages; each page is a 200 dpi picture, with the handwriting text (below) laid invisibly over it so the PDF can be searched.
+
+## Searching your handwriting
+
+Obsidian's search cannot read ink. If you set up a reader (Settings → Handwriting text), a text copy of each page is kept inside the notebook, hidden. Search then finds your handwriting like any other text, and opening a result takes you to the page it is on.
+
+- The ink is never converted, replaced or changed. The text is only ever a hidden copy.
+- A page is read about a minute after you stop writing on it (or only on command, if you prefer), by sending a picture of that page to the reader: an **Ollama** server of your own with a vision model, or **Claude** through the Anthropic API with your own key. With no reader set up, nothing is sent anywhere.
+- *Show handwriting text* shows what has been read. A misread word can be corrected by opening the notebook as Markdown and editing the text at the bottom; it is kept until that page's ink changes.
+- `[[My notebook#Page 3]]` links to a page.
 
 ## Pencil squeeze
 
@@ -29,7 +43,7 @@ iPadOS hands a squeeze or double-tap only to native code. Nothing reaches a plug
 1. In Shortcuts, make a shortcut with a single **Open URLs** action: `obsidian://foolscap?tool=toggle`
 2. Settings → Apple Pencil → Squeeze → **Shortcut**, and pick it.
 
-A squeeze then switches to the eraser, and from the eraser back to whichever writing tool was last in hand. `tool=pen`, `tool=highlighter` and `tool=eraser` select one outright. The catch: that setting is system-wide, so while it is on, apps with their own squeeze handling stop receiving squeezes. The `Foolscap: Switch between eraser and last tool` command does the same thing and takes a hotkey.
+A squeeze then switches to the eraser, and from the eraser back to whichever tool was last in hand. `tool=pen`, `tool=highlighter`, `tool=eraser`, `tool=lasso` and `tool=space` select one outright. The catch: that setting is system-wide, so while it is on, apps with their own squeeze handling stop receiving squeezes. The `Foolscap: Switch between eraser and last tool` command does the same thing and takes a hotkey.
 
 ## How the pen works
 
@@ -49,15 +63,34 @@ A pen is an elliptical nib plus a response to force and speed (`src/ink/pens.ts`
 
 ## File format
 
-```json
-{"format":"foolscap","version":1,"page":{"layout":"scroll","paper":"dynamic","day":"yellow","night":"black","ruling":"ruled","spacing":7,"lineWidth":0.15,"margin":true},"strokes":[
-{"c":"navy","a":0.72,"r":40,"p":[3600,2000,22,4,-3,1,...]}
-]}
+A notebook is a Markdown note, because Obsidian searches and builds backlinks from Markdown only. The plugin opens any note with `foolscap: true` in its properties as a notebook (*Open as Markdown* in the ⋯ menu shows the text instead).
+
+````markdown
+---
+foolscap: true
+---
+
+```foolscap
+<-;''-,''(:(''?''-!,&…        page settings
+|&;(.,'!{:')!+-,/,.&@…        one stroke per line
+>-;''-@''(:(.(!'?''--…        one card per line
 ```
 
-`c` ink, `a` nib aspect, `r` pen angle, `"h":1` on a highlighter stroke; `p` is x, y, width for the first point and differences after that, in hundredths of a millimetre on a page 210 mm wide. One stroke per line. The layout is display only: switching between scroll and pages never moves ink.
+%%
+[[Trip to Bend]]               the cards' Markdown: where links and search find them
 
-Obsidian Sync skips unknown file types unless **Sync all other types** is on.
+::::
+:: 1 ::
+The quick brown fox…           what was read from page 1
+%%
+````
+
+- Everything above the ink block is yours and is kept as it is: add tags, aliases or a line of text.
+- The ink block is written in sixteen punctuation marks and nothing else, so a search for a word, a colour or a year never lands in the ink. A stroke is its ink, nib aspect and angle, then x, y, width for the first point and differences after that, in hundredths of a millimetre on a page 210 mm wide.
+- The `%%` comment is hidden wherever the note is shown. It is rewritten from the cards on every save; the handwriting text in it is the only copy.
+- The layout is display only: switching between scroll and pages never moves ink.
+
+Notebooks made before 0.3 are `.foolscap` files of plain JSON. They still open and save as they are, but cannot be searched, linked from or embedded. *Convert to a Markdown notebook* (⋯ menu, or the command for all of them at once) makes the note and moves the old file to the trash.
 
 ## Development
 
@@ -80,8 +113,12 @@ Everything under `src/ink`, `src/model`, `src/paper` and `src/view` is free of O
 
 ## Not yet
 
-- Lasso, shapes, images, text.
-- Ink embedded in or laid over markdown notes.
+- Shapes, a ruler, typed text boxes with their own formatting bar. Text is a Markdown card.
+- Cards sit above the ink. A picture lets ink under it show through, so writing over a picture stays visible, but text in a card covers the ink it overlaps.
+- A lasso in the pages layout stays on its sheet; copy and paste to move ink to another sheet.
+- The space tool shows the strip it will open or close while you drag, and moves the ink when you lift.
+- Exported PDFs are pictures of the pages, not vector outlines. Cards other than pictures are exported as their plain words.
+- Custom colours for the highlighter.
 - The eraser cuts a stroke along its centre line, so the edge of a very broad stroke cannot be shaved, only cut through.
 - Android and Windows pens are untested. Fingers pan there by a simple hand-rolled scroll with no momentum.
 - The settings tab uses the classic API, so its rows do not appear in settings search on Obsidian 1.13+.

@@ -1,0 +1,219 @@
+// A notebook as a Markdown note.
+//
+// Obsidian searches Markdown and builds backlinks from Markdown and nothing else, so a
+// notebook that wants either has to be a note. The file has three parts:
+//
+//   1. Whatever the note starts with: its properties (`foolscap: true` is what tells the
+//      plugin to open it as a notebook) and anything else you put there. Kept as it is.
+//   2. A `foolscap` code block holding the ink (see codec.ts). Embedding the note in
+//      another shows this block, drawn.
+//   3. A comment, hidden wherever the note is shown, holding the text of the cards and
+//      the text read from the handwriting. Search finds a notebook through it, and the
+//      links in it are the notebook's links: they appear as backlinks on their targets.
+//
+// The comment is rewritten from the cards on every save. The handwriting text in it is
+// the one copy there is, so a misread word can be corrected by editing it there.
+
+import { packStroke, packText, unpackStroke, unpackText } from './codec';
+import {
+	cardData,
+	DEFAULT_PAGE,
+	emptyNotebook,
+	normalizeCard,
+	normalizePage,
+	type Card,
+	type Notebook,
+	type PageSettings,
+	type PageText,
+	type Stroke,
+} from './notebook';
+
+export const PROPERTY = 'foolscap';
+const OPEN = '```foolscap';
+const CLOSE = '```';
+/** Starts the handwriting text, and each sheet of it. Marks only, so no search lands on them. */
+const TEXT_START = '::::';
+const SHEET_MARK = /^:: (\d+) ::$/;
+
+export const NEW_HEAD = `---\n${PROPERTY}: true\n---\n\n`;
+
+/** Card or handwriting text made safe to sit inside the comment. */
+function hidden(text: string): string {
+	return text
+		.replace(/%%/g, '% %')
+		.replace(/```/g, "'''")
+		.replace(/^(::+( \d+ ::)?)$/gm, ' $1')
+		.trim();
+}
+
+function blockLines(nb: Notebook): string[] {
+	const hashes: Record<number, string> = {};
+	for (const [sheet, t] of Object.entries(nb.text)) hashes[Number(sheet)] = t.hash;
+	const lines = [`<${packText(JSON.stringify({ v: 2, page: nb.page, read: hashes }))}`];
+	for (const s of nb.strokes) lines.push(`|${(s.packed ??= packStroke(s))}`);
+	for (const c of nb.cards) lines.push(`>${packText(JSON.stringify(cardData(c)))}`);
+	return lines;
+}
+
+/** The whole note for a notebook. `head` is everything the note had above the ink. */
+export function writeMarkdown(nb: Notebook, head: string): string {
+	let out = head;
+	if (out && !out.endsWith('\n')) out += '\n';
+	out += `${OPEN}\n${blockLines(nb).join('\n')}\n${CLOSE}\n`;
+
+	const cards = nb.cards.map((c) => hidden(c.md)).filter(Boolean);
+	const sheets = Object.entries(nb.text)
+		.map(([sheet, t]) => ({ sheet: Number(sheet), text: hidden(t.text) }))
+		.filter((t) => t.text)
+		.sort((a, b) => a.sheet - b.sheet);
+	if (!cards.length && !sheets.length) return out;
+	out += '\n%%\n';
+	if (cards.length) out += `${cards.join('\n\n')}\n`;
+	if (sheets.length) {
+		out += `${TEXT_START}\n`;
+		for (const t of sheets) out += `:: ${t.sheet + 1} ::\n${t.text}\n`;
+	}
+	return `${out}%%\n`;
+}
+
+interface Parts {
+	head: string;
+	block: string[];
+	/** Offset in the text where the part after the block starts */
+	tailAt: number;
+	tail: string;
+}
+
+function split(text: string): Parts | null {
+	const m = /^```foolscap[ \t]*\r?$/m.exec(text);
+	if (!m) return null;
+	const start = m.index + m[0].length + 1;
+	const end = /^```[ \t]*\r?$/m.exec(text.slice(start));
+	const body = end ? text.slice(start, start + end.index) : text.slice(start);
+	const tailAt = end ? start + end.index + end[0].length : text.length;
+	return { head: text.slice(0, m.index), block: body.split(/\r?\n/), tailAt, tail: text.slice(tailAt) };
+}
+
+export function hasBlock(text: string): boolean {
+	return /^```foolscap[ \t]*\r?$/m.test(text);
+}
+
+/** The handwriting text in the comment, by sheet. */
+function readSheets(tail: string): Map<number, string> {
+	const out = new Map<number, string>();
+	const lines = tail.split(/\r?\n/);
+	const start = lines.lastIndexOf(TEXT_START);
+	if (start < 0) return out;
+	let sheet = -1;
+	let buf: string[] = [];
+	const flush = () => {
+		if (sheet >= 0) out.set(sheet, buf.join('\n').trim());
+		buf = [];
+	};
+	for (let i = start + 1; i < lines.length; i++) {
+		const line = lines[i] as string;
+		if (line.trim() === '%%') break;
+		const mark = SHEET_MARK.exec(line);
+		if (mark) {
+			flush();
+			sheet = Number(mark[1]) - 1;
+		} else {
+			buf.push(line);
+		}
+	}
+	flush();
+	return out;
+}
+
+/** The lines of a `foolscap` code block. Lines that cannot be read are skipped. */
+export function readBlock(lines: readonly string[], defaults: PageSettings): { notebook: Notebook; hashes: Record<string, unknown> } {
+	const nb = emptyNotebook(defaults);
+	let hashes: Record<string, unknown> = {};
+	let sawHead = false;
+	const strokes: Stroke[] = [];
+	const cards: Card[] = [];
+	for (const raw of lines) {
+		const line = raw.trim();
+		if (!line) continue;
+		const kind = line[0];
+		if (kind === '|') {
+			const s = unpackStroke(line, 1);
+			if (s) {
+				s.packed = line.slice(1);
+				strokes.push(s);
+			}
+		} else if (kind === '<' || kind === '>') {
+			const text = unpackText(line, 1);
+			if (text === null) continue;
+			let data: unknown;
+			try {
+				data = JSON.parse(text);
+			} catch {
+				continue;
+			}
+			if (kind === '>') {
+				const card = normalizeCard(data);
+				if (card) cards.push(card);
+			} else if (data && typeof data === 'object') {
+				const d = data as { page?: unknown; read?: unknown };
+				nb.page = normalizePage(d.page, defaults);
+				if (d.read && typeof d.read === 'object') hashes = d.read as Record<string, unknown>;
+				sawHead = true;
+			}
+		}
+	}
+	if (!sawHead && lines.some((l) => l.trim())) throw new Error('the ink block has no header');
+	nb.strokes = strokes;
+	nb.cards = cards;
+	return { notebook: nb, hashes };
+}
+
+/**
+ * Read a notebook note. A note with no ink block yet is a new notebook, and all of its
+ * text is kept as the head.
+ */
+export function readMarkdown(text: string, defaults: PageSettings): { notebook: Notebook; head: string } {
+	const parts = split(text);
+	if (!parts) return { notebook: emptyNotebook(defaults), head: text.trim() ? `${text.trimEnd()}\n\n` : NEW_HEAD };
+	const { notebook, hashes } = readBlock(parts.block, defaults);
+	const sheets = readSheets(parts.tail);
+	const read: Record<number, PageText> = {};
+	for (const [k, hash] of Object.entries(hashes)) {
+		const sheet = Number(k);
+		if (Number.isInteger(sheet) && sheet >= 0 && typeof hash === 'string') read[sheet] = { hash, text: sheets.get(sheet) ?? '' };
+	}
+	notebook.text = read;
+	return { notebook, head: parts.head };
+}
+
+/**
+ * Where a position in the note's text points on the page: which sheet's handwriting
+ * text, or which card. Search hands the view a position; this is how it finds the ink.
+ */
+export function locate(text: string, offset: number): { sheet?: number; card?: number } {
+	const parts = split(text);
+	if (!parts || offset < parts.tailAt) return {};
+	const before = text.slice(parts.tailAt, offset).split(/\r?\n/);
+	const start = before.lastIndexOf(TEXT_START);
+	if (start >= 0) {
+		for (let i = before.length - 1; i > start; i--) {
+			const mark = SHEET_MARK.exec(before[i] as string);
+			if (mark) return { sheet: Number(mark[1]) - 1 };
+		}
+		return {};
+	}
+	// In the cards: they are written in order with a blank line between.
+	const open = before.indexOf('%%');
+	if (open < 0) return {};
+	const upTo = before.slice(open + 1).join('\n');
+	const { notebook } = readBlock(parts.block, DEFAULT_PAGE);
+	let at = 0;
+	let n = 0;
+	for (let i = 0; i < notebook.cards.length; i++) {
+		const t = hidden((notebook.cards[i] as Card).md);
+		if (!t) continue;
+		at += t.length + (n++ ? 2 : 0);
+		if (upTo.length <= at) return { card: i };
+	}
+	return {};
+}

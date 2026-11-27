@@ -1,26 +1,46 @@
-// The floating toolbar and the popovers that open from it.
+// The toolbar and the popovers that open from it. The bar floats at either side of the
+// page, or sits in the app's own title bar, out of the way of the margins.
 
 import { inkColor } from '../ink/colors';
 import { button, el, setDisabled, svgIcon } from './dom';
+import type { Tool, ToolbarPlace } from './host';
 import { PEN_ICONS } from './icons';
-import { buildEraserPopover, buildHighlighterPopover, buildPagePopover, buildPenPopover } from './popovers';
+import {
+	buildEraserPopover,
+	buildHighlighterPopover,
+	buildInsertPopover,
+	buildPagePopover,
+	buildPenPopover,
+	buildSelectPopover,
+	buildSpacePopover,
+} from './popovers';
 import type { Surface } from './surface';
 
-type PopoverKind = 'pen' | 'highlighter' | 'eraser' | 'page';
+type PopoverKind = Tool | 'page' | 'insert';
+
+const BUILD: Record<PopoverKind, (node: HTMLElement, surface: Surface) => () => void> = {
+	pen: buildPenPopover,
+	highlighter: buildHighlighterPopover,
+	eraser: buildEraserPopover,
+	select: buildSelectPopover,
+	space: buildSpacePopover,
+	page: buildPagePopover,
+	insert: buildInsertPopover,
+};
 
 export class Toolbar {
 	private readonly bar: HTMLElement;
-	private readonly penBtn: HTMLElement;
-	private readonly highlightBtn: HTMLElement;
-	private readonly eraserBtn: HTMLElement;
+	private readonly toolBtns = {} as Record<Tool, HTMLElement>;
 	private readonly undoBtn: HTMLElement;
 	private readonly redoBtn: HTMLElement;
+	private readonly insertBtn: HTMLElement;
 	private readonly pageBtn: HTMLElement;
 	private readonly overviewBtn: HTMLElement;
 	private readonly zoomBtn: HTMLElement;
 	private readonly inkDot: HTMLElement;
-	private popover: { kind: PopoverKind; node: HTMLElement; refresh: () => void } | null = null;
+	private popover: { kind: PopoverKind; node: HTMLElement; anchor: HTMLElement; refresh: () => void } | null = null;
 	private shownPen = '';
+	private place: ToolbarPlace = 'left';
 
 	constructor(
 		private readonly root: HTMLElement,
@@ -31,18 +51,19 @@ export class Toolbar {
 		this.bar = el(root, 'div', 'foolscap-toolbar');
 
 		// A tool's button selects it; pressed again, it opens that tool's settings.
-		const tool = (kind: 'pen' | 'highlighter' | 'eraser', label: string): HTMLElement => {
+		const tool = (kind: Tool, label: string, icon?: string): void => {
 			const b: HTMLElement = this.button(label, () => {
 				if (tools().tool !== kind) surface.setTool(kind);
 				else this.toggle(kind, b);
 			});
-			return b;
+			if (icon) host.icon(b, icon);
+			this.toolBtns[kind] = b;
 		};
-		this.penBtn = tool('pen', 'Pen');
-		this.highlightBtn = tool('highlighter', 'Highlighter');
-		host.icon(this.highlightBtn, 'highlighter');
-		this.eraserBtn = tool('eraser', 'Eraser');
-		host.icon(this.eraserBtn, 'eraser');
+		tool('pen', 'Pen');
+		tool('highlighter', 'Highlighter', 'highlighter');
+		tool('eraser', 'Eraser', 'eraser');
+		tool('select', 'Lasso', 'lasso');
+		tool('space', 'Add or remove space', 'move-vertical');
 
 		el(this.bar, 'div', 'foolscap-toolbar-sep');
 		this.undoBtn = this.button('Undo', () => surface.undo());
@@ -51,6 +72,8 @@ export class Toolbar {
 		host.icon(this.redoBtn, 'redo-2');
 
 		el(this.bar, 'div', 'foolscap-toolbar-sep');
+		this.insertBtn = this.button('Insert', () => this.toggle('insert', this.insertBtn));
+		host.icon(this.insertBtn, 'plus');
 		this.pageBtn = this.button('Page', () => this.toggle('page', this.pageBtn));
 		host.icon(this.pageBtn, 'notepad-text');
 		this.overviewBtn = this.button('Overview', () => {
@@ -64,9 +87,9 @@ export class Toolbar {
 		el(this.bar, 'div', 'foolscap-toolbar-sep');
 		const ink = this.button('Ink', () => {
 			// The colour of whichever writing tool is, or was last, in hand.
-			const kind = tools().tool === 'eraser' ? tools().last : (tools().tool as 'pen' | 'highlighter');
+			const kind = tools().marker;
 			if (tools().tool !== kind) surface.setTool(kind);
-			if (this.popover?.kind !== kind) this.toggle(kind, kind === 'pen' ? this.penBtn : this.highlightBtn);
+			if (this.popover?.kind !== kind) this.toggle(kind, this.toolBtns[kind]);
 		});
 		this.inkDot = el(ink, 'span', 'foolscap-ink-dot');
 
@@ -87,27 +110,40 @@ export class Toolbar {
 		this.closePopover();
 	};
 
+	/** Put the bar where the settings say: at a side of the page, or in the title bar the host offers. */
+	private settle(): void {
+		const want = this.surface.host.toolbar();
+		const place: ToolbarPlace = want.place === 'header' && !want.slot ? 'left' : want.place;
+		const home = place === 'header' && want.slot ? want.slot : this.root;
+		if (place === this.place && this.bar.parentElement === home) return;
+		this.closePopover();
+		this.place = place;
+		home.appendChild(this.bar);
+		this.bar.classList.toggle('is-header', place === 'header');
+		this.bar.classList.toggle('is-right', place === 'right');
+		this.root.dataset.toolbar = place;
+	}
+
 	/** Bring every control in line with the current tool state. */
 	refresh(): void {
+		this.settle();
 		const t = this.surface.host.tools;
 		if (this.shownPen !== t.pen) {
-			this.penBtn.replaceChildren();
-			svgIcon(this.penBtn, PEN_ICONS[t.pen], 'foolscap-pen-icon');
+			this.toolBtns.pen.replaceChildren();
+			svgIcon(this.toolBtns.pen, PEN_ICONS[t.pen], 'foolscap-pen-icon');
 			this.shownPen = t.pen;
 		}
-		this.penBtn.classList.toggle('is-active', t.tool === 'pen');
-		this.highlightBtn.classList.toggle('is-active', t.tool === 'highlighter');
-		this.eraserBtn.classList.toggle('is-active', t.tool === 'eraser');
+		for (const kind of Object.keys(this.toolBtns) as Tool[]) this.toolBtns[kind].classList.toggle('is-active', t.tool === kind);
 		this.overviewBtn.classList.toggle('is-on', t.overview);
 		this.zoomBtn.classList.toggle('is-on', this.surface.pinch);
 		setDisabled(this.undoBtn, !this.surface.canUndo);
 		setDisabled(this.redoBtn, !this.surface.canRedo);
-		const marker = t.tool === 'eraser' ? t.last : t.tool;
 		this.inkDot.style.background =
-			marker === 'highlighter' ? inkColor(t.highlighter.color, false) : inkColor(t.color, this.root.classList.contains('is-dark-paper'));
+			t.marker === 'highlighter' ? inkColor(t.highlighter.color, false) : inkColor(t.color, this.root.classList.contains('is-dark-paper'));
 		if (this.popover) {
 			// A tool's popover belongs to that tool; if the tool changed elsewhere, it no longer applies.
-			if (this.popover.kind !== 'page' && this.popover.kind !== t.tool) this.closePopover();
+			const kind = this.popover.kind;
+			if (kind !== 'page' && kind !== 'insert' && kind !== t.tool) this.closePopover();
 			else this.popover.refresh();
 		}
 	}
@@ -119,29 +155,41 @@ export class Toolbar {
 		}
 		this.closePopover();
 		const node = el(this.root, 'div', 'foolscap-popover');
-		const build = { pen: buildPenPopover, highlighter: buildHighlighterPopover, eraser: buildEraserPopover, page: buildPagePopover }[kind];
-		this.popover = { kind, node, refresh: build(node, this.surface) };
-		this.pageBtn.classList.toggle('is-open', kind === 'page');
-		this.place(node, anchor);
+		this.popover = { kind, node, anchor, refresh: BUILD[kind](node, this.surface) };
+		anchor.classList.add('is-open');
+		this.position();
 	}
 
-	/** Beside the toolbar, level with the button that opened it, kept inside the view. */
-	private place(node: HTMLElement, anchor: HTMLElement): void {
+	/** Beside the bar and level with the button that opened it, or under it in the title bar; always inside the view. */
+	private position(): void {
+		const p = this.popover;
+		if (!p) return;
+		const node = p.node;
 		const root = this.root.getBoundingClientRect();
 		const bar = this.bar.getBoundingClientRect();
-		const a = anchor.getBoundingClientRect();
+		const a = p.anchor.getBoundingClientRect();
 		node.style.maxHeight = `${Math.max(120, root.height - 16)}px`;
+		const w = node.offsetWidth;
 		const h = node.offsetHeight;
-		const top = Math.max(8, Math.min(a.top - root.top - 12, root.height - h - 8));
-		node.style.left = `${bar.right - root.left + 10}px`;
+		let left: number;
+		let top = Math.max(8, Math.min(a.top - root.top - 12, root.height - h - 8));
+		if (this.place === 'header') {
+			left = a.left - root.left + a.width / 2 - w / 2;
+			top = 8;
+		} else if (this.place === 'right') {
+			left = bar.left - root.left - w - 10;
+		} else {
+			left = bar.right - root.left + 10;
+		}
+		node.style.left = `${Math.max(8, Math.min(left, root.width - w - 8))}px`;
 		node.style.top = `${top}px`;
 	}
 
 	closePopover(): void {
 		if (!this.popover) return;
 		this.popover.node.remove();
+		this.popover.anchor.classList.remove('is-open');
 		this.popover = null;
-		this.pageBtn.classList.remove('is-open');
 	}
 
 	destroy(): void {

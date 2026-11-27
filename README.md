@@ -2,7 +2,38 @@
 
 Handwritten notebooks for Obsidian, built around one question: does it feel right under an Apple Pencil?
 
-It has three pens, a highlighter, an eraser, undo, paper, an overview strip and zoom. It does not have a lasso, images, shapes, or notebook management.
+It has three pens, a highlighter, an eraser, a lasso, a tool for opening and closing space, cards for links, pictures and text, paper, an overview strip and zoom. It does not have shapes, a ruler, or notebook management.
+
+## What is different
+
+Foolscap was written by someone who had found one handwriting app he liked and wanted that feeling inside his notes. These are the choices that came out of it.
+
+### The pen
+
+- **Ink is final.** The line under the nib is the line you keep. Nothing is re-smoothed behind the pen or swapped for a tidier stroke when it lifts, so your handwriting never shifts after you have written it.
+- **Old writing stays as written.** The file holds the line that was drawn, not raw pen data to be worked out again. Changing a pen's settings, or a later version changing the engine, does not reshape what is already on the page.
+- **Pens are nibs.** One family runs from ballpoint through fountain pen to a broad-edged calligraphy pen held at an angle. Thick and thin come from pressure and direction, as they do on paper.
+- **Settings you can learn.** Getting a pen right takes many small changes. Every slider has single-step buttons, an explanation with a live sample of what it does, its default written out, and a reset of its own. A pen you have got right is kept whole as a favourite.
+- **You see the nib before it lands.** A hovering Pencil shows a dot in the nib's shape and at its angle, with its size and strength set per pen.
+- **The eraser tidies.** It removes only what is under the circle, so the tail of a letter can be cleaned up without losing the letter.
+- **Squeeze for the eraser, squeeze back.** Back to whichever tool you were holding, not always the pen.
+- **The same line on every screen.** An iPad and a desktop fill shapes differently. Ink is drawn so that both give the same weight and the same soft edge.
+
+### The page
+
+- **Fingers scroll, the pen writes.** Zoom is off until you turn it on, so a resting hand or a stray pinch does nothing.
+- **Margins are for writing.** The toolbar can sit in the pane's title bar and leave the whole page free.
+- **Paper follows the time of day.** White or yellow by day, true black or grey at night. Ink is kept by name, so it stays readable when the paper changes under it.
+- **One long sheet, or pages.** Switching between them never moves ink. An overview of the whole notebook appears when you ask for it and stays out of the way otherwise.
+- **Room where you need it.** Drag in a gap to push everything below it down, or to close the gap up.
+
+### The notebook
+
+- **Handwriting stays handwriting.** It is never converted to type. A hidden text copy can be kept beside it so that search finds what you wrote, made by a reader you choose: an Ollama server of your own, or Claude with your own key. With none set up, nothing is sent anywhere.
+- **A notebook is a note.** It is a Markdown file, so it has properties, tags, links, backlinks and embeds like any other, and the ink is stored so that a search never lands in it.
+- **What you put on the page is Markdown too.** A link, an embedded note, a picture or a line of text is a card drawn by Obsidian itself. Its links are real links, and the pen writes straight over it.
+- **Easy in, easy out.** Notebooks from Noteful come across stroke for stroke, erasures included. Any notebook exports as PNG or as a PDF that can be searched.
+- **Pen feel can be reported.** A diagnostics readout shows what the pencil, the screen and the plugin are each doing, for the times something feels off and words are not enough.
 
 ## Install
 
@@ -17,7 +48,8 @@ With [BRAT](https://github.com/TfTHacker/obsidian42-brat): **Add beta plugin** �
   - **Eraser**: removes only what is under the circle, so a letter can be cleaned up; or whole strokes, if you switch it.
   - **Lasso**: draw a loop around writing or cards to take hold of them, or tap a single one. Drag to move, drag the corner to resize; the buttons above copy, duplicate and delete. What you copy can be pasted into any notebook.
   - **Space**: put the pen down in a gap and drag down to push everything below further down, or up to close the gap. On ruled paper it moves a whole line at a time. Closing stops where the writing below would meet the writing above.
-  - **Insert**: a link to a note, an embedded note, an image from the vault, a photo, or some text. Each is a *card*: a small block of Markdown on the page, drawn by Obsidian itself, so `[[links]]` in a card are real links and the note they point to lists the notebook under its backlinks. The pen writes straight over cards. Pick one up with the lasso to move, resize or edit it. A finger tap on a link follows it (ctrl- or cmd-click with a mouse).
+  - **Insert**: a link to a note, an embedded note, an image or a PDF from the vault, a photo or a file from the device, or some text. Each is a *card*: a small block of Markdown on the page, drawn by Obsidian itself, so `[[links]]` in a card are real links and the note they point to lists the notebook under its backlinks. The pen writes straight over cards. Pick one up with the lasso to move, resize or edit it. A finger tap on a link follows it (ctrl- or cmd-click with a mouse).
+  - **Writing on a PDF**: choose a PDF from either of those and each page comes in as a picture the full width of the page, one under another (in the pages layout, one to a sheet), ready to be written on: a puzzle, a form, a worksheet. The pictures are kept with your attachments. On night paper a page is shown light on dark so the ink over it stays visible.
   - **Page**: endless scroll or pages, paper colour, ruling, line height, line thickness, margin line.
   - **Overview**: the whole notebook in miniature down the right-hand side, with sheet numbers. Drag it to move through a long notebook.
   - **Zoom**: off by default, so a stray pinch does nothing. On, a two-finger pinch (or ctrl-scroll, or a trackpad pinch) zooms up to 5×; "Fit" appears when you are back at the full page width.
@@ -62,7 +94,7 @@ A squeeze then switches to the eraser, and from the eraser back to whichever too
 Three rules, in the order they matter.
 
 1. **Ink is final.** A nib point is decided from the samples so far and never revised: no re-smoothing behind the pen, no swap to a "finished" stroke when the pen lifts. Smoothing is causal (`src/ink/shaper.ts`).
-2. **Work per pen sample is small and done at once.** Each pointer event (with every coalesced sample it carries) restores the few pixels around the new piece of line to how they were before the stroke, and fills the stroke's shapes there as one path, directly in the event handler (`Surface.lay` in `src/view/surface.ts`). No framework, no SVG, no per-frame redraw.
+2. **Work per pen sample is small and done at once.** Each pointer event (with every coalesced sample it carries) restores the few pixels around the new piece of line to how they were before the stroke, and fills the stroke there as one outline, directly in the event handler (`Surface.lay` in `src/view/surface.ts`). No framework, no SVG, no per-frame redraw.
 3. **What is drawn is what is saved.** The file stores the nib points that were laid down (x, y, width in 1/100 mm), not raw pen data. Reopening replays the same points through the same code. Tuning the engine later does not reshape old writing.
 
 A pen is an elliptical nib plus a response to force and speed (`src/ink/pens.ts`). The ballpoint is a round nib that barely reacts. The fountain pen is slightly oval and swells with pressure. The calligraphy pen is a broad edge held at 40°, so thick and thin come from direction, as on paper. Geometry is the nib swept along the line (`src/ink/painter.ts`).
@@ -130,6 +162,7 @@ Everything under `src/ink`, `src/model`, `src/paper` and `src/view` is free of O
 - A lasso in the pages layout stays on its sheet; copy and paste to move ink to another sheet.
 - The space tool shows the strip it will open or close while you drag, and moves the ink when you lift.
 - Exported PDFs are pictures of the pages, not vector outlines. Cards other than pictures are exported as their plain words.
+- A PDF is brought in as pictures of its pages, up to 30 of them: its text cannot be selected or searched, and the PDF itself is not changed by what you write.
 - Custom colours for the highlighter.
 - The eraser cuts a stroke along its centre line, so the edge of a very broad stroke cannot be shaved, only cut through.
 - Android and Windows pens are untested. Fingers pan there by a simple hand-rolled scroll with no momentum.

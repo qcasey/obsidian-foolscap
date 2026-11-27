@@ -9,6 +9,8 @@ const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'avif', 's
 
 export const isImage = (file: TFile): boolean => IMAGE_EXTENSIONS.includes(file.extension.toLowerCase());
 
+export const isPdf = (file: { extension?: string; name: string }): boolean => (file.extension ?? file.name.split('.').pop() ?? '').toLowerCase() === 'pdf';
+
 class FilePicker extends FuzzySuggestModal<TFile> {
 	private picked = false;
 
@@ -43,17 +45,17 @@ class FilePicker extends FuzzySuggestModal<TFile> {
 	}
 }
 
-/** Ask for a file: any note, or any image. Most recently edited first. */
+/** Ask for a file: any note, or any image or PDF. Most recently edited first. */
 export function pickFile(app: App, kind: 'note' | 'image'): Promise<TFile | null> {
-	const files = (kind === 'note' ? app.vault.getMarkdownFiles() : app.vault.getFiles().filter(isImage)).sort((a, b) => b.stat.mtime - a.stat.mtime);
-	return new Promise((resolve) => new FilePicker(app, files, kind === 'note' ? 'Choose a note' : 'Choose an image', resolve).open());
+	const files = (kind === 'note' ? app.vault.getMarkdownFiles() : app.vault.getFiles().filter((f) => isImage(f) || isPdf(f))).sort((a, b) => b.stat.mtime - a.stat.mtime);
+	return new Promise((resolve) => new FilePicker(app, files, kind === 'note' ? 'Choose a note' : 'Choose an image or a PDF', resolve).open());
 }
 
-/** Ask the system for a picture (the photo library and camera, on an iPad). */
+/** Ask the system for a picture or a PDF (the photo library, camera and Files, on an iPad). */
 export function pickPhoto(doc: Document): Promise<File | null> {
 	return new Promise((resolve) => {
 		// In the page, hidden: some browsers only report a cancelled dialog for an input that is attached.
-		const input = doc.body.createEl('input', { type: 'file', attr: { accept: 'image/*' } });
+		const input = doc.body.createEl('input', { type: 'file', attr: { accept: 'image/*,application/pdf' } });
 		input.hide();
 		const done = (file: File | null) => {
 			input.remove();

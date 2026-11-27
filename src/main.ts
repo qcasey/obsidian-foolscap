@@ -22,13 +22,14 @@ import { FILE_EXT, PROTOCOL_ACTION, VIEW_TYPE } from './constants';
 import { exportPdf, exportPng, type ExportHost } from './export/export';
 import { importNoteful, type ImportReport } from './import/noteful';
 import { NEW_HEAD, PROPERTY, readBlock, writeMarkdown } from './model/markdown';
-import { emptyNotebook, parse, type Notebook } from './model/notebook';
-import { editMarkdown, ImportModal, pickFile, pickFiles, pickPhoto, TextModal } from './obsidian/modals';
+import { emptyNotebook, PAGE_W, parse, type Notebook } from './model/notebook';
+import { editMarkdown, ImportModal, isPdf, pickFile, pickFiles, pickPhoto, TextModal } from './obsidian/modals';
+import { MAX_PDF_PAGES, PDF_ALT, pdfToPictures } from './obsidian/pdf';
 import { NotebookView } from './obsidian/notebook-view';
 import { Reading } from './obsidian/reading';
 import { paperLook } from './paper/paper';
 import { FoolscapSettingTab, normalizeSettings, type FoolscapSettings } from './settings';
-import { selectTool, TOOLS, type Clip, type InsertKind, type SurfaceHost, type Tool } from './view/host';
+import { selectTool, TOOLS, type Clip, type Inserted, type InsertKind, type SurfaceHost, type Tool } from './view/host';
 import { renderStatic } from './view/static';
 
 /** A notebook drawn inside another note, from its ink block. */
@@ -345,19 +346,32 @@ export default class FoolscapPlugin extends Plugin {
 	}
 
 	/** Ask for the thing to insert and turn it into a card's Markdown. */
-	private async insert(kind: InsertKind, view: NotebookView): Promise<string | null> {
+	private async insert(kind: InsertKind, view: NotebookView): Promise<string | Inserted[] | null> {
 		const source = view.file?.path ?? '';
 		const link = (file: TFile) => `[[${this.app.metadataCache.fileToLinktext(file, source)}]]`;
+		/** A PDF becomes a picture of each page, each a card the full width of the page to write on. */
+		const pdf = async (data: ArrayBuffer, name: string): Promise<Inserted[] | null> => {
+			const notice = new Notice(`Bringing in ${name}…`, 0);
+			try {
+				const { pages, total } = await pdfToPictures(this.app, data, name, source);
+				if (total > pages.length) new Notice(`${name} has ${total} pages. The first ${MAX_PDF_PAGES} were brought in.`, 8000);
+				return pages.map((p) => ({ md: `![[${this.app.metadataCache.fileToLinktext(p.file, source)}|${PDF_ALT}]]`, w: PAGE_W, h: PAGE_W * p.aspect }));
+			} finally {
+				notice.hide();
+			}
+		};
 		try {
 			if (kind === 'text') return await editMarkdown(this.app, '');
 			if (kind === 'photo') {
 				const picked = await pickPhoto(view.containerEl.doc);
 				if (!picked) return null;
+				if (picked.type === 'application/pdf' || isPdf(picked)) return await pdf(await picked.arrayBuffer(), picked.name);
 				const path = await this.app.fileManager.getAvailablePathForAttachment(picked.name || 'Photo.jpg', source);
 				return `!${link(await this.app.vault.createBinary(path, await picked.arrayBuffer()))}`;
 			}
 			const file = await pickFile(this.app, kind === 'image' ? 'image' : 'note');
 			if (!file) return null;
+			if (kind === 'image' && isPdf(file)) return await pdf(await this.app.vault.readBinary(file), file.name);
 			return kind === 'link' ? link(file) : `!${link(file)}`;
 		} catch (e) {
 			new Notice(`Could not insert that: ${e instanceof Error ? e.message : String(e)}`);

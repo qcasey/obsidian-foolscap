@@ -34,7 +34,7 @@ import {
 import { paintPaper, paperLook, type PaperLook } from '../paper/paper';
 import { CardLayer } from './cards';
 import { button, clamp, el, sizeCanvas } from './dom';
-import { DOT_OPACITY, selectTool, type InsertKind, type SurfaceHost, type Tool } from './host';
+import { DOT_OPACITY, selectTool, type Inserted, type InsertKind, type SurfaceHost, type Tool } from './host';
 import { Hud } from './hud';
 import { openInfo, type InfoKey } from './info';
 import { BAND_H, BANDS_PER_PAGE, PAGE_H, PAGE_W, PageLayout, ZOOM_MAX } from './layout';
@@ -287,6 +287,7 @@ export class Surface {
 		this.bands = BANDS_PER_PAGE;
 		this.scroller.scrollTop = 0;
 		this.rebuild();
+		this.inkVisible();
 		this.toolbar.refresh();
 	}
 
@@ -342,7 +343,10 @@ export class Surface {
 	/** The app theme changed: dynamic paper may need to turn over. */
 	themeChanged(): void {
 		const next = paperLook(this.notebook.page, this.host.dark());
-		if (next !== this.look) this.rebuild();
+		if (next !== this.look) {
+			this.rebuild();
+			this.inkVisible();
+		}
 	}
 
 	/** Allow or forbid zooming. Turning it off goes back to the whole page width. */
@@ -619,9 +623,29 @@ export class Surface {
 		ctx.globalCompositeOperation = 'source-over';
 	}
 
+	/** Is any of this tile on screen? */
+	private inView(t: Tile): boolean {
+		const top = this.layout.rowTop(t.row);
+		const sc = this.scroller;
+		return top < sc.scrollTop + sc.clientHeight && top + this.layout.tileH > sc.scrollTop;
+	}
+
+	/**
+	 * Ink the tiles on screen now, before the browser next paints. After the page has been
+	 * laid out afresh (a zoom, the overview opening, the pane changing width) every tile is
+	 * new and bare; left to the queue, the page would show for a frame or two as blank paper
+	 * and the writing would flash back in.
+	 */
+	private inkVisible(): void {
+		if (this.destroyed) return;
+		for (const t of this.tiles.values()) if (t.pending && this.inView(t)) this.inkTile(t);
+	}
+
 	private inkPending(): void {
 		this.inkQueued = false;
 		if (this.destroyed) return;
+		// What can be seen first; the margin above and below can wait a frame.
+		this.inkVisible();
 		const started = performance.now();
 		for (const t of this.tiles.values()) {
 			if (!t.pending) continue;
@@ -1273,6 +1297,7 @@ export class Surface {
 		this.scroller.scrollLeft = Math.max(0, docX * L.sx + side - (cx - r.left));
 		this.scroller.scrollTop = Math.max(0, L.toCss(docY) - (cy - r.top));
 		this.syncTiles();
+		this.inkVisible();
 		this.overview?.sync();
 	}
 
@@ -1686,14 +1711,14 @@ export class Surface {
 	}
 
 	/** Add strokes and cards to the notebook and leave them selected. */
-	private addHeld(strokes: Stroke[], cards: Card[], page: number | undefined): void {
+	private addHeld(strokes: Stroke[], cards: Card[], page: number | undefined, hold = true): void {
 		this.deselect();
 		const nb = this.notebook;
 		const steps: Step[] = [];
 		for (const s of strokes) this.perform(steps, { kind: 'stroke', add: true, stroke: s, index: nb.strokes.length });
 		for (const c of cards) this.perform(steps, { kind: 'card', add: true, card: c, index: nb.cards.length });
 		this.record(steps);
-		this.select(strokes, cards, page);
+		if (hold) this.select(strokes, cards, page);
 	}
 
 	/** The point of the page in the middle of the view (a little above middle: where the eye is), mm. */
@@ -1711,8 +1736,41 @@ export class Surface {
 	async insert(kind: InsertKind): Promise<void> {
 		this.toolbar.closePopover();
 		const md = await this.host.insert(kind);
-		if (!md?.trim() || this.destroyed) return;
+		if (!md || this.destroyed) return;
+		if (typeof md !== 'string') {
+			this.addSheets(md);
+			return;
+		}
+		if (!md.trim()) return;
 		this.addCard(md.trim(), kind === 'link' ? 60 : kind === 'text' ? 80 : kind === 'embed' ? 110 : 90);
+	}
+
+	/**
+	 * Lay several cards down the page, one under another from the top of the view: the pages
+	 * of a document, to be written on. In the pages layout each starts a sheet of its own if
+	 * it fits on one.
+	 */
+	private addSheets(items: Inserted[]): void {
+		if (!items.length) return;
+		const L = this.layout;
+		const top = L.toDocNear(this.scroller.scrollTop + 8);
+		const cards: Card[] = [];
+		let y = top;
+		let sheet = Math.floor(top / PAGE_H);
+		// Start on the sheet in view if its top is in view, else on the next.
+		if (L.paged && top - sheet * PAGE_H > 20) sheet++;
+		for (const item of items) {
+			const w = clamp(item.w, 10, PAGE_W);
+			const h = item.h * (w / item.w);
+			const whole = L.paged && h <= PAGE_H + 0.5;
+			if (whole) y = sheet++ * PAGE_H;
+			cards.push({ x: Math.round(((PAGE_W - w) / 2) * Q) / Q, y: Math.round(Math.max(0, y) * Q) / Q, w, md: item.md, h });
+			if (!whole) y += h + 3;
+		}
+		if (cards.length === 1 && this.host.tools.tool !== 'select') this.setTool('select');
+		// One page is left in hand to be placed. Several stay where they are put: a lasso holds one sheet's worth.
+		this.addHeld([], cards, L.paged ? Math.floor((cards[0] as Card).y / PAGE_H) : undefined, cards.length === 1);
+		this.scrollY = Math.max(0, (cards[0] as Card).y - 2);
 	}
 
 	/** Put a card in the middle of the view, selected so it can be dragged into place. */
@@ -1880,6 +1938,7 @@ export class Surface {
 		this.grow();
 		this.scroller.scrollTop = mm > 0 ? Math.round(this.layout.toCss(mm)) : 0;
 		this.syncTiles();
+		this.inkVisible();
 		this.overview?.sync();
 	}
 }

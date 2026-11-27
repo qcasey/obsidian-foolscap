@@ -431,7 +431,7 @@ export function buildSpacePopover(node: HTMLElement): () => void {
 const INSERTS: readonly { kind: InsertKind; icon: string; label: string }[] = [
 	{ kind: 'link', icon: 'link', label: 'Link to a note' },
 	{ kind: 'embed', icon: 'file-text', label: 'Embed a note' },
-	{ kind: 'image', icon: 'image', label: 'Image from the vault' },
+	{ kind: 'image', icon: 'image', label: 'Image or PDF from the vault' },
 	{ kind: 'photo', icon: 'camera', label: 'Photo or file' },
 	{ kind: 'text', icon: 'type', label: 'Text' },
 ];

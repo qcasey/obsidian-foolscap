@@ -732,6 +732,17 @@ svg.foolscap-pen-icon {
 	height: 18px;
 }
 
+/* A wide screen (an iPad on its side, a desktop window) has room to let the buttons breathe. */
+@media (orientation: landscape) and (min-width: 1000px) {
+	.foolscap-toolbar.is-header {
+		gap: 5px;
+	}
+
+	.foolscap-toolbar.is-header .foolscap-toolbar-sep {
+		margin: 0 5px;
+	}
+}
+
 /* ---- cards ---- */
 
 .foolscap-card {
@@ -763,6 +774,23 @@ svg.foolscap-pen-icon {
 .foolscap-root.is-dark-paper .foolscap-card:has(img),
 .foolscap-embed.is-dark-paper .foolscap-card:has(img) {
 	mix-blend-mode: screen;
+}
+
+/*
+ * A page of a PDF is paper, not a photograph: black on white. On night paper it is turned
+ * over to light on dark, or its white would wash out the page and the ink with it.
+ */
+.foolscap-root.is-dark-paper .foolscap-card img[alt='pdf page'],
+.foolscap-root.is-dark-paper .foolscap-card [alt='pdf page'] img,
+.foolscap-embed.is-dark-paper .foolscap-card img[alt='pdf page'],
+.foolscap-embed.is-dark-paper .foolscap-card [alt='pdf page'] img {
+	filter: invert(1) hue-rotate(180deg);
+}
+
+/* A page fills its card edge to edge. */
+.foolscap-card:has([alt='pdf page']) {
+	padding: 0;
+	border-radius: 0;
 }
 
 .foolscap-card.is-selected {

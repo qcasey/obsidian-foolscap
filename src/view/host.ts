@@ -56,6 +56,13 @@ export type ToolbarPlace = 'left' | 'right' | 'header';
 /** The kinds of card the Insert button offers. */
 export type InsertKind = 'link' | 'embed' | 'image' | 'photo' | 'text';
 
+/** One card of several inserted together: its Markdown, and its width and height on the page in mm. */
+export interface Inserted {
+	md: string;
+	w: number;
+	h: number;
+}
+
 /** The toolbar's state. Shared by every open notebook and remembered between sessions. */
 export interface ToolState {
 	tool: Tool;
@@ -181,8 +188,11 @@ export interface SurfaceHost {
 	renderCard(el: HTMLElement, md: string): () => void;
 	/** Follow a link found in a card. */
 	openLink(href: string, newTab: boolean): void;
-	/** Ask for something to insert; resolves to the card's Markdown, or null if nothing was chosen. */
-	insert(kind: InsertKind): Promise<string | null>;
+	/**
+	 * Ask for something to insert; resolves to the card's Markdown, or null if nothing was chosen.
+	 * Something that is several cards at once (the pages of a PDF) comes as a list, each with its size.
+	 */
+	insert(kind: InsertKind): Promise<string | Inserted[] | null>;
 	/** Let the card's Markdown be edited; null leaves it alone. */
 	editCard(md: string): Promise<string | null>;
 	/** What was last copied, in any notebook. */

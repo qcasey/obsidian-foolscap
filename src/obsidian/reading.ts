@@ -31,7 +31,8 @@ export class Reading {
 	private readonly timers = new Map<NotebookView, number>();
 	private readonly running = new Set<NotebookView>();
 	private pausedUntil = 0;
-	private lastError = '';
+	/** Why the last read failed, if it did: shown where the handwriting text is shown */
+	lastError = '';
 
 	constructor(private readonly plugin: FoolscapPlugin) {
 		this.reader = new Reader(() => plugin.settings, http);
@@ -105,8 +106,8 @@ export class Reading {
 		} catch (e) {
 			const message = e instanceof Error ? e.message : String(e);
 			this.pausedUntil = Date.now() + BACKOFF_MS;
-			// Say it once, not every time the pen rests.
-			if (manual || message !== this.lastError) new Notice(`Foolscap could not read the handwriting: ${message}`);
+			// Reading in the background is a favour; a network that is down is not news. Asked for by hand, it is.
+			if (manual) new Notice(`Foolscap could not read the handwriting: ${message}`);
 			this.lastError = message;
 		} finally {
 			this.running.delete(view);

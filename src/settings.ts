@@ -28,6 +28,21 @@ export interface FoolscapSettings extends ReaderSettings {
 	toolbar: ToolbarPlace;
 	/** Read changed pages on their own once the pen has rested, rather than only on command */
 	autoRead: boolean;
+	/** Show a warning sign in the toolbar of a notebook that is nearing the size a sync service will take */
+	sizeWarning: boolean;
+	/** Notebooks whose size warning has been put off, by path, and until when (ms since 1970) */
+	snoozed: Record<string, number>;
+}
+
+/** A notebook this big, in bytes, gets the warning. Obsidian Sync's Standard plan takes files up to 5 MB. */
+export const SIZE_WARNING = 4.5 * 1000 * 1000;
+
+function normalizeSnoozed(raw: unknown): Record<string, number> {
+	const out: Record<string, number> = {};
+	if (!raw || typeof raw !== 'object') return out;
+	const now = Date.now();
+	for (const [path, until] of Object.entries(raw as Record<string, unknown>)) if (typeof until === 'number' && until > now) out[path] = until;
+	return out;
 }
 
 export function normalizeSettings(raw: unknown): FoolscapSettings {
@@ -39,6 +54,8 @@ export function normalizeSettings(raw: unknown): FoolscapSettings {
 		diagnostics: r.diagnostics === true,
 		toolbar: r.toolbar === 'right' || r.toolbar === 'header' ? r.toolbar : 'left',
 		autoRead: r.autoRead !== false,
+		sizeWarning: r.sizeWarning === true,
+		snoozed: normalizeSnoozed(r.snoozed),
 		aiProvider: r.aiProvider === 'claude' ? 'claude' : 'ollama',
 		ollamaUrl: typeof r.ollamaUrl === 'string' ? r.ollamaUrl : '',
 		ollamaVisionModel: typeof r.ollamaVisionModel === 'string' && r.ollamaVisionModel ? r.ollamaVisionModel : DEFAULT_OLLAMA_MODEL,
@@ -263,6 +280,18 @@ export class FoolscapSettingTab extends PluginSettingTab {
 				t.setValue(s.autoRead).onChange((v) => {
 					s.autoRead = v;
 					save();
+				}),
+			);
+
+		new Setting(containerEl).setName('Size').setHeading();
+		new Setting(containerEl)
+			.setName('Warn when a notebook gets large')
+			.setDesc('Show a warning sign in the toolbar of a notebook that has passed 4.5 MB. Obsidian Sync takes files up to 5 MB on its Standard plan; a notebook over that is not synced. Pressing the sign says what can be done, and can put it off for a week.')
+			.addToggle((t) =>
+				t.setValue(s.sizeWarning).onChange((v) => {
+					s.sizeWarning = v;
+					save();
+					this.plugin.refreshViews();
 				}),
 			);
 

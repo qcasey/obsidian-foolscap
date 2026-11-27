@@ -21,14 +21,14 @@ import {
 import { FILE_EXT, PROTOCOL_ACTION, VIEW_TYPE } from './constants';
 import { exportPdf, exportPng, type ExportHost } from './export/export';
 import { importNoteful, type ImportReport } from './import/noteful';
-import { NEW_HEAD, PROPERTY, readBlock, writeMarkdown } from './model/markdown';
+import { hasBlock, NEW_HEAD, PROPERTY, readBlock, readMarkdown, writeMarkdown } from './model/markdown';
 import { emptyNotebook, PAGE_W, parse, type Notebook } from './model/notebook';
-import { editMarkdown, ImportModal, isPdf, pickFile, pickFiles, pickPhoto, TextModal } from './obsidian/modals';
+import { editMarkdown, ImportModal, isPdf, pickFile, pickFiles, pickPhoto, SizeModal, TextModal } from './obsidian/modals';
 import { MAX_PDF_PAGES, PDF_ALT, pdfToPictures } from './obsidian/pdf';
 import { NotebookView } from './obsidian/notebook-view';
 import { Reading } from './obsidian/reading';
 import { paperLook } from './paper/paper';
-import { FoolscapSettingTab, normalizeSettings, type FoolscapSettings } from './settings';
+import { FoolscapSettingTab, normalizeSettings, SIZE_WARNING, type FoolscapSettings } from './settings';
 import { selectTool, TOOLS, type Clip, type Inserted, type InsertKind, type SurfaceHost, type Tool } from './view/host';
 import { renderStatic } from './view/static';
 
@@ -279,7 +279,8 @@ export default class FoolscapPlugin extends Plugin {
 		const note = this.reading.reader.enabled
 			? 'Nothing has been read yet. Pages are read about a minute after you stop writing, or at once with "Read handwriting now".'
 			: 'No handwriting reader is set up. Choose one in the plugin settings to make notebooks searchable.';
-		new TextModal(this.app, nb, note).open();
+		const failed = this.reading.lastError ? ` The last try did not work: ${this.reading.lastError}` : '';
+		new TextModal(this.app, nb, note + failed).open();
 	}
 
 	// ---------------------------------------------------------------- the surface's host
@@ -328,7 +329,7 @@ export default class FoolscapPlugin extends Plugin {
 				this.settings.page = page;
 				void this.saveSettings();
 			},
-			renderCard: (el, md) => this.renderMarkdown(el, md, sourcePath(), view),
+			renderCard: (el, md) => this.renderCard(el, md, sourcePath(), view),
 			openLink: (href, newTab) => {
 				if (/^[a-z][a-z0-9+.-]*:/i.test(href)) window.open(href);
 				else void this.app.workspace.openLinkText(href, sourcePath(), newTab);
@@ -342,7 +343,79 @@ export default class FoolscapPlugin extends Plugin {
 				clip.set(c);
 			},
 			toolbar: () => ({ place: this.settings.toolbar, slot: this.settings.toolbar === 'header' ? view.headerSlot() : null }),
+			alert: () => {
+				const path = sourcePath();
+				if (!this.settings.sizeWarning || view.bytes < SIZE_WARNING || (this.settings.snoozed[path] ?? 0) > Date.now()) return null;
+				return {
+					label: 'This notebook is getting large',
+					open: () =>
+						new SizeModal(this.app, view.bytes / 1e6, view.surface?.notebook.strokes.length ?? 0, () => {
+							this.settings.snoozed[path] = Date.now() + 7 * 24 * 3600 * 1000;
+							void this.saveSettings();
+							this.refreshViews();
+						}).open(),
+				};
+			},
+			extract: (notebook) => this.extract(notebook, view),
+			scrolled: () => this.app.workspace.requestSaveLayout(),
 		};
+	}
+
+	/**
+	 * A card's Markdown, drawn. A card that is nothing but an embedded notebook is drawn here
+	 * as its ink alone, straight onto the page it sits on. The app would put it in a framed,
+	 * scrolling box with its own paper; this way a drawing kept in a notebook of its own
+	 * looks as if it had never left.
+	 */
+	private renderCard(el: HTMLElement, md: string, sourcePath: string, owner: Component): () => void {
+		const link = /^!\[\[([^\]|#]+)(?:\|[^\]]*)?\]\]$/.exec(md.trim())?.[1];
+		const file = link ? this.app.metadataCache.getFirstLinkpathDest(link, sourcePath) : null;
+		if (!link || !file || file.extension !== 'md') return this.renderMarkdown(el, md, sourcePath, owner);
+		let gone = false;
+		let dispose = (): void => undefined;
+		void this.app.vault.cachedRead(file).then((text) => {
+			if (gone) return;
+			try {
+				if (hasBlock(text)) {
+					const { notebook } = readMarkdown(text, this.settings.page);
+					// Marked the way the app marks an embed, so a tap on it opens the notebook it shows.
+					const box = el.createDiv({ cls: 'internal-embed foolscap-drawing', attr: { src: link } });
+					dispose = renderStatic(box, notebook, {
+						look: paperLook(notebook.page, el.doc.body.classList.contains('theme-dark')),
+						bare: true,
+						renderCard: (node, inner) => this.renderMarkdown(node, inner.replace(/!(\[\[[^\]]+\]\])/g, (all: string, target: string) => (/\.(png|jpe?g|gif|webp|bmp|avif|svg)(\||\]\])/i.test(all) ? all : target)), file.path, owner),
+					});
+					return;
+				}
+			} catch {
+				// Not ink that can be read: show it the app's way, which says what it is.
+			}
+			dispose = this.renderMarkdown(el, md, sourcePath, owner);
+		});
+		return () => {
+			gone = true;
+			dispose();
+			el.empty();
+		};
+	}
+
+	/** Write ink out as a notebook beside the one it came from, and say how to show it. */
+	private async extract(notebook: Notebook, view: NotebookView): Promise<string | null> {
+		const from = view.file;
+		if (!from) return null;
+		try {
+			const dir = from.parent && from.parent.path !== '/' ? `${from.parent.path}/` : '';
+			let path = '';
+			for (let n = 1; n < 1000; n++) {
+				path = normalizePath(`${dir}${from.basename} drawing ${n}.md`);
+				if (!this.app.vault.getAbstractFileByPath(path)) break;
+			}
+			const made = await this.app.vault.create(path, writeMarkdown(notebook, NEW_HEAD));
+			return `![[${this.app.metadataCache.fileToLinktext(made, from.path)}]]`;
+		} catch (e) {
+			new Notice(`Could not make the notebook: ${e instanceof Error ? e.message : String(e)}`);
+			return null;
+		}
 	}
 
 	/** Ask for the thing to insert and turn it into a card's Markdown. */

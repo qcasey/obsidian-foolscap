@@ -200,6 +200,15 @@
 	height: 20px;
 }
 
+.foolscap-tool[hidden] {
+	display: none;
+}
+
+/* The warning sign: only there when there is something to say. */
+.foolscap-tool.foolscap-alert {
+	color: var(--text-warning, #d9822b);
+}
+
 .foolscap-toolbar-sep {
 	flex: none;
 	width: 22px;
@@ -1122,6 +1131,19 @@ svg.foolscap-pen-icon {
 	overflow: hidden;
 	border-radius: 6px;
 	background: var(--foolscap-paper, #fdfae9);
+}
+
+/* A notebook shown on another's page: its ink and nothing else, laid straight on the paper there. */
+.foolscap-embed.is-bare {
+	overflow: visible;
+	border-radius: 0;
+	background: none;
+}
+
+.foolscap-card:has(.foolscap-embed.is-bare) {
+	padding: 0;
+	overflow: visible;
+	border-radius: 0;
 }
 
 .foolscap-embed.is-empty {

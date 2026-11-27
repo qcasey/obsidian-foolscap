@@ -38,6 +38,7 @@ export class Toolbar {
 	private readonly overviewBtn: HTMLElement;
 	private readonly zoomBtn: HTMLElement;
 	private readonly inkDot: HTMLElement;
+	private readonly alertBtn: HTMLElement;
 	private popover: { kind: PopoverKind; node: HTMLElement; anchor: HTMLElement; refresh: () => void } | null = null;
 	private shownPen = '';
 	private place: ToolbarPlace = 'left';
@@ -93,6 +94,11 @@ export class Toolbar {
 		});
 		this.inkDot = el(ink, 'span', 'foolscap-ink-dot');
 
+		// Only there when the host has something to say about this notebook.
+		this.alertBtn = this.button('Warning', () => host.alert?.()?.open());
+		this.alertBtn.classList.add('foolscap-alert');
+		host.icon(this.alertBtn, 'alert-triangle');
+
 		// A tap anywhere that is not the toolbar or its popover puts the popover away.
 		root.addEventListener('pointerdown', this.onRootDown, true);
 		this.refresh();
@@ -140,6 +146,9 @@ export class Toolbar {
 		setDisabled(this.redoBtn, !this.surface.canRedo);
 		this.inkDot.style.background =
 			t.marker === 'highlighter' ? inkColor(t.highlighter.color, false) : inkColor(t.color, this.root.classList.contains('is-dark-paper'));
+		const alert = this.surface.host.alert?.() ?? null;
+		this.alertBtn.hidden = !alert;
+		if (alert) this.alertBtn.setAttribute('aria-label', alert.label);
 		if (this.popover) {
 			// A tool's popover belongs to that tool; if the tool changed elsewhere, it no longer applies.
 			const kind = this.popover.kind;

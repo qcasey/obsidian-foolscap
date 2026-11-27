@@ -4,7 +4,7 @@
 // Query: ?dark=1  ?hud=1  ?mobile=1  ?layout=pages  ?paper=white|yellow|gray|black  ?ruling=…
 
 import { readMarkdown, writeMarkdown, NEW_HEAD } from '../src/model/markdown';
-import { emptyNotebook, DEFAULT_PAGE, normalizePage, parse, serialize } from '../src/model/notebook';
+import { emptyNotebook, DEFAULT_PAGE, normalizePage, parse, serialize, type Notebook } from '../src/model/notebook';
 import { exportPdf, exportPng, sheetForReading } from '../src/export/export';
 import { lookOf } from '../src/paper/paper';
 import { defaultTools, type Clip, type SurfaceHost, type ToolbarPlace } from '../src/view/host';
@@ -68,10 +68,28 @@ let saves = 0;
 const opened: string[] = [];
 let clip: Clip | null = null;
 let nextInsert: string | null = null;
+let alerting = false;
+const alerts: string[] = [];
+const extracted: Notebook[] = [];
+const rests: number[] = [];
 let nextEdit: string | null = null;
 
 /** A stand-in for the app's Markdown renderer: links, image embeds and plain words. */
 function renderCard(el: HTMLElement, md: string): () => void {
+	// A drawing moved out of the notebook: shown as the app shows it, ink alone.
+	const drawing = /^!\[\[Drawing (\d+)\]\]$/.exec(md.trim());
+	const moved = drawing ? extracted[Number(drawing[1]) - 1] : undefined;
+	if (moved) {
+		const box = document.createElement('div');
+		box.className = 'internal-embed foolscap-drawing';
+		box.setAttribute('src', `Drawing ${drawing?.[1] ?? ''}`);
+		el.append(box);
+		const dispose = renderStatic(box, moved, { look: lookOf('yellow'), bare: true, renderCard });
+		return () => {
+			dispose();
+			el.replaceChildren();
+		};
+	}
 	for (const para of md.split('\n')) {
 		const p = document.createElement('p');
 		let rest = para;
@@ -134,6 +152,12 @@ const host: SurfaceHost = {
 		clip = c;
 	},
 	toolbar: () => ({ place: (q.get('toolbar') ?? 'left') as ToolbarPlace, slot: document.getElementById('slot') }),
+	alert: () => (alerting ? { label: 'This notebook is getting large', open: () => void alerts.push('opened') } : null),
+	extract: (nb) => {
+		extracted.push(nb);
+		return Promise.resolve(`![[Drawing ${extracted.length}]]`);
+	},
+	scrolled: () => void rests.push(surface.scrollY),
 };
 
 const app = document.getElementById('app');
@@ -156,6 +180,13 @@ Object.assign(window, {
 		markdown: () => writeMarkdown(surface.notebook, NEW_HEAD),
 		loadMarkdown: (text: string) => surface.load(readMarkdown(text, DEFAULT_PAGE).notebook),
 		opened,
+		alerts,
+		extracted,
+		rests,
+		alerting: (on: boolean) => {
+			alerting = on;
+			surface.refreshTools();
+		},
 		next: (insert: string | null, edit: string | null) => {
 			nextInsert = insert;
 			nextEdit = edit;

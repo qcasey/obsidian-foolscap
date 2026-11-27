@@ -170,6 +170,44 @@ export class ImportModal extends Modal {
 	}
 }
 
+/** Why the warning sign is showing, what can be done, and a way to put it off. */
+export class SizeModal extends Modal {
+	constructor(
+		app: App,
+		private readonly megabytes: number,
+		private readonly strokes: number,
+		private readonly snooze: () => void,
+	) {
+		super(app);
+	}
+
+	onOpen(): void {
+		this.setTitle('This notebook is getting large');
+		const el = this.contentEl;
+		el.createEl('p', {
+			text: `It is ${this.megabytes.toFixed(1)} MB, holding ${this.strokes.toLocaleString()} strokes. Sync services limit how big one file can be: Obsidian Sync takes files up to 5 MB on its Standard plan (200 MB on Plus), and a file over the limit stays on this device and is not synced.`,
+		});
+		el.createEl('p', { text: 'Two things keep a notebook under it:' });
+		const list = el.createEl('ul');
+		list.createEl('li', { text: 'Start a new notebook for new writing. This one stays as it is.' });
+		list.createEl('li', {
+			text: 'Move a large drawing into a notebook of its own: circle it with the lasso and choose "Move to a notebook of its own". It still shows here, in place, but its ink is kept in the other file.',
+		});
+		new Setting(el)
+			.addButton((b) =>
+				b.setButtonText("Don't remind me for 7 days").onClick(() => {
+					this.snooze();
+					this.close();
+				}),
+			)
+			.addButton((b) => b.setButtonText('Close').setCta().onClick(() => this.close()));
+	}
+
+	onClose(): void {
+		this.contentEl.empty();
+	}
+}
+
 /** What has been read from a notebook's handwriting, sheet by sheet. To look at, and to copy from. */
 export class TextModal extends Modal {
 	constructor(

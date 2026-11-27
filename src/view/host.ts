@@ -15,7 +15,7 @@ import {
 	type PenId,
 	type PenTuning,
 } from '../ink/pens';
-import type { Card, PageSettings, Stroke } from '../model/notebook';
+import type { Card, Notebook, PageSettings, Stroke } from '../model/notebook';
 
 /** The tools that write. */
 export type Marker = 'pen' | 'highlighter';
@@ -199,4 +199,13 @@ export interface SurfaceHost {
 	clip: Clip | null;
 	/** Where the toolbar goes. `slot` is the place in the app's title bar, where there is one. */
 	toolbar(): { place: ToolbarPlace; slot: HTMLElement | null };
+	/** Something about this notebook the writer should know: shown as a warning sign in the toolbar, opened by pressing it. */
+	alert?(): { label: string; open(): void } | null;
+	/**
+	 * Keep some ink as a notebook of its own. Resolves to the Markdown of a card that shows it
+	 * (an embed of the new notebook), or null if it could not be made.
+	 */
+	extract?(notebook: Notebook): Promise<string | null>;
+	/** The view moved to another part of the notebook and has come to rest. */
+	scrolled?(): void;
 }

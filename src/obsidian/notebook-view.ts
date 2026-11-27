@@ -2,7 +2,8 @@
 // A notebook is a Markdown note with an ink block (model/markdown.ts), or an older
 // `.foolscap` file of plain JSON; this view reads and writes both.
 
-import { type Menu, TextFileView, type WorkspaceLeaf } from 'obsidian';
+import { type Menu, TextFileView, type ViewStateResult, type WorkspaceLeaf } from 'obsidian';
+import { SIZE_WARNING } from '../settings';
 import { FILE_EXT, VIEW_TYPE } from '../constants';
 import { locate, NEW_HEAD, readMarkdown, writeMarkdown } from '../model/markdown';
 import { emptyNotebook, parse, serialize, type Notebook } from '../model/notebook';
@@ -29,6 +30,8 @@ export class NotebookView extends TextFileView {
 	/** For a Markdown notebook, everything in the note above the ink. Kept as it was. */
 	private head = NEW_HEAD;
 	private slot: HTMLElement | null = null;
+	/** About how big the file is, bytes: its length as last read or written */
+	bytes = 0;
 
 	constructor(
 		leaf: WorkspaceLeaf,
@@ -85,7 +88,27 @@ export class NotebookView extends TextFileView {
 
 	getViewData(): string {
 		if (this.unreadable !== null || !this.surface) return this.unreadable ?? this.data;
-		return this.isMarkdown ? writeMarkdown(this.surface.notebook, this.head) : serialize(this.surface.notebook);
+		const text = this.isMarkdown ? writeMarkdown(this.surface.notebook, this.head) : serialize(this.surface.notebook);
+		this.sized(text.length);
+		return text;
+	}
+
+	/** Note the file's size, and bring the toolbar up to date if that changes what it should show. */
+	private sized(bytes: number): void {
+		const was = this.bytes;
+		this.bytes = bytes;
+		if (was >= SIZE_WARNING !== bytes >= SIZE_WARNING) window.setTimeout(() => this.surface?.refreshTools(), 0);
+	}
+
+	/** Where the view is in the notebook is part of the workspace, so the app puts it back after a restart. */
+	getState(): Record<string, unknown> {
+		return { ...super.getState(), scroll: Math.round(this.surface?.scrollY ?? 0) };
+	}
+
+	async setState(state: unknown, result: ViewStateResult): Promise<void> {
+		await super.setState(state, result);
+		const scroll = (state as { scroll?: unknown } | null)?.scroll;
+		if (typeof scroll === 'number' && scroll > 0 && this.surface) this.surface.scrollY = scroll;
 	}
 
 	setViewData(data: string, clear: boolean): void {
@@ -95,6 +118,7 @@ export class NotebookView extends TextFileView {
 		this.errorEl = null;
 		this.unreadable = null;
 		const keep = clear ? 0 : surface.scrollY;
+		this.sized(data.length);
 		const defaults = this.plugin.settings.page;
 		try {
 			let notebook: Notebook;

@@ -47,6 +47,7 @@ With [BRAT](https://github.com/TfTHacker/obsidian42-brat): **Add beta plugin** �
   - **Highlighter**: a chisel tip in five colours. It tints the page without covering the writing, on light paper and dark.
   - **Eraser**: removes only what is under the circle, so a letter can be cleaned up; or whole strokes, if you switch it.
   - **Lasso**: draw a loop around writing or cards to take hold of them, or tap a single one. Drag to move, drag the corner to resize; the buttons above copy, duplicate and delete. What you copy can be pasted into any notebook.
+  - **A drawing in a notebook of its own**: with ink in the lasso, *Move to a notebook of its own* takes it out of this notebook and leaves it showing in the same place, drawn from the new one. A dense drawing can be thousands of strokes; this keeps them out of the notebook's own file (see [How big a notebook gets](#how-big-a-notebook-gets)). Pick it up with the lasso to move it; tap it with a finger to open it and draw on.
   - **Space**: put the pen down in a gap and drag down to push everything below further down, or up to close the gap. On ruled paper it moves a whole line at a time. Closing stops where the writing below would meet the writing above.
   - **Insert**: a link to a note, an embedded note, an image or a PDF from the vault, a photo or a file from the device, or some text. Each is a *card*: a small block of Markdown on the page, drawn by Obsidian itself, so `[[links]]` in a card are real links and the note they point to lists the notebook under its backlinks. The pen writes straight over cards. Pick one up with the lasso to move, resize or edit it. A finger tap on a link follows it (ctrl- or cmd-click with a mouse).
   - **Writing on a PDF**: choose a PDF from either of those and each page comes in as a picture the full width of the page, one under another (in the pages layout, one to a sheet), ready to be written on: a puzzle, a form, a worksheet. The pictures are kept with your attachments. On night paper a page is shown light on dark so the ink over it stays visible.
@@ -59,11 +60,20 @@ With [BRAT](https://github.com/TfTHacker/obsidian42-brat): **Add beta plugin** �
 - **Embedding**: `![[My notebook]]` in any note shows the notebook's ink there, cropped to what is written.
 - **Export**: *Export as PDF* and *Export as PNG* in the notebook's ⋯ menu (and as commands) write a file beside the notebook. The PDF is A4 pages; each page is a 200 dpi picture, with the handwriting text (below) laid invisibly over it so the PDF can be searched.
 
+## How big a notebook gets
+
+Handwriting is a lot of points. A page of writing is around 100 KB, and a notebook you write in every day for a couple of months reaches a few megabytes. That matters if a sync service limits how big one file can be: Obsidian Sync takes files up to 5 MB on its Standard plan.
+
+- Ink is packed tightly: about three and a half characters a point, without rounding anything off.
+- Settings → Size can show a warning sign in the toolbar once a notebook passes 4.5 MB. Pressing it says what can be done; it can be put off for a week.
+- A big drawing is the usual culprit. Lasso it and move it to a notebook of its own.
+
 ## Searching your handwriting
 
 Obsidian's search cannot read ink. If you set up a reader (Settings → Handwriting text), a text copy of each page is kept inside the notebook, hidden. Search then finds your handwriting like any other text, and opening a result takes you to the page it is on.
 
 - The ink is never converted, replaced or changed. The text is only ever a hidden copy.
+- If a page cannot be read while you write (no network, say), nothing interrupts you and it is tried again later. Only *Read handwriting now* reports a failure.
 - A page is read about a minute after you stop writing on it (or only on command, if you prefer), by sending a picture of that page to the reader: an **Ollama** server of your own with a vision model, or **Claude** through the Anthropic API with your own key. With no reader set up, nothing is sent anywhere.
 - *Show handwriting text* shows what has been read. A misread word can be corrected by opening the notebook as Markdown and editing the text at the bottom; it is kept until that page's ink changes.
 - `[[My notebook#Page 3]]` links to a page.
@@ -115,8 +125,8 @@ foolscap: true
 ---
 
 ```foolscap
-<-;''-,''(:(''?''-!,&…        page settings
-|&;(.,'!{:')!+-,/,.&@…        one stroke per line
+^-;''-,''(:(''?''-!,&…        page settings
+=&;(.,'!{:')!+-,/,.&@…        one stroke per line
 >-;''-@''(:(.(!'?''--…        one card per line
 ```
 
@@ -130,7 +140,8 @@ The quick brown fox…           what was read from page 1
 ````
 
 - Everything above the ink block is yours and is kept as it is: add tags, aliases or a line of text.
-- The ink block is written in sixteen punctuation marks and nothing else, so a search for a word, a colour or a year never lands in the ink. A stroke is its ink, nib aspect and angle, then x, y, width for the first point and differences after that, in hundredths of a millimetre on a page 210 mm wide.
+- The ink block is written in sixteen punctuation marks and nothing else, so a search for a word, a colour or a year never lands in the ink. A stroke is its look (ink, nib aspect and angle, or one mark meaning "as the stroke before"), its first point, and then for each later point how far it is from where the last two said it would be, bit-packed in a Rice code (`src/model/codec.ts`). Positions and widths are whole hundredths of a millimetre on a page 210 mm wide, and nothing is rounded: what is read back is what was written.
+- Notebooks written before 0.4 packed their points more loosely. They open as they are and are repacked the next time they are saved. A notebook saved by 0.4 cannot be read by an older version of the plugin, which says so and leaves the file alone; update the plugin on every device.
 - The `%%` comment is hidden wherever the note is shown. It is rewritten from the cards on every save; the handwriting text in it is the only copy.
 - The layout is display only: switching between scroll and pages never moves ink.
 

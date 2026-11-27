@@ -14,7 +14,7 @@
 // The comment is rewritten from the cards on every save. The handwriting text in it is
 // the one copy there is, so a misread word can be corrected by editing it there.
 
-import { packStroke, packText, unpackStroke, unpackText } from './codec';
+import { packLine, packText, unpackLine, unpackText } from './codec';
 import {
 	cardData,
 	DEFAULT_PAGE,
@@ -35,6 +35,15 @@ const CLOSE = '```';
 const TEXT_START = '::::';
 const SHEET_MARK = /^:: (\d+) ::$/;
 
+/**
+ * The ink block's first line. Versions before 0.4 began it with `<` and do not know the
+ * packed strokes that follow this one. Not finding their header, they say the notebook
+ * cannot be read and leave the file alone, where otherwise they would open it empty and
+ * save it empty.
+ */
+const HEAD_MARK = '^';
+const FORMAT = 3;
+
 export const NEW_HEAD = `---\n${PROPERTY}: true\n---\n\n`;
 
 /** Card or handwriting text made safe to sit inside the comment. */
@@ -49,8 +58,12 @@ function hidden(text: string): string {
 function blockLines(nb: Notebook): string[] {
 	const hashes: Record<number, string> = {};
 	for (const [sheet, t] of Object.entries(nb.text)) hashes[Number(sheet)] = t.hash;
-	const lines = [`<${packText(JSON.stringify({ v: 2, page: nb.page, read: hashes }))}`];
-	for (const s of nb.strokes) lines.push(`|${(s.packed ??= packStroke(s))}`);
+	const lines = [`${HEAD_MARK}${packText(JSON.stringify({ v: FORMAT, page: nb.page, read: hashes }))}`];
+	let prev: Stroke | undefined;
+	for (const s of nb.strokes) {
+		lines.push(packLine(s, prev));
+		prev = s;
+	}
 	for (const c of nb.cards) lines.push(`>${packText(JSON.stringify(cardData(c)))}`);
 	return lines;
 }
@@ -136,13 +149,10 @@ export function readBlock(lines: readonly string[], defaults: PageSettings): { n
 		const line = raw.trim();
 		if (!line) continue;
 		const kind = line[0];
-		if (kind === '|') {
-			const s = unpackStroke(line, 1);
-			if (s) {
-				s.packed = line.slice(1);
-				strokes.push(s);
-			}
-		} else if (kind === '<' || kind === '>') {
+		if (kind === '|' || kind === '=') {
+			const s = unpackLine(line, strokes[strokes.length - 1]);
+			if (s) strokes.push(s);
+		} else if (kind === '<' || kind === HEAD_MARK || kind === '>') {
 			const text = unpackText(line, 1);
 			if (text === null) continue;
 			let data: unknown;
@@ -155,7 +165,9 @@ export function readBlock(lines: readonly string[], defaults: PageSettings): { n
 				const card = normalizeCard(data);
 				if (card) cards.push(card);
 			} else if (data && typeof data === 'object') {
-				const d = data as { page?: unknown; read?: unknown };
+				const d = data as { v?: unknown; page?: unknown; read?: unknown };
+				// Better to say so than to open what can be read of it and save the rest away.
+				if (typeof d.v === 'number' && d.v > FORMAT) throw new Error('it was written by a newer version of Foolscap; update the plugin on this device');
 				nb.page = normalizePage(d.page, defaults);
 				if (d.read && typeof d.read === 'object') hashes = d.read as Record<string, unknown>;
 				sawHead = true;

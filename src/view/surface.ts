@@ -39,6 +39,7 @@ import { Hud } from './hud';
 import { openInfo, type InfoKey } from './info';
 import { BAND_H, BANDS_PER_PAGE, PAGE_H, PAGE_W, PageLayout, ZOOM_MAX } from './layout';
 import { Overview } from './overview';
+import { EMBED_PAD } from './static';
 import { Toolbar } from './toolbar';
 
 interface Tile {
@@ -204,6 +205,7 @@ export class Surface {
 	private liveTimer = 0;
 	private lastPen = -1e9;
 	private syncQueued = false;
+	private restTimer = 0;
 	private inkQueued = false;
 	private paneWidth = 0;
 	/** The browser tags a pencil's touches, so native finger scrolling can stay on */
@@ -1036,6 +1038,13 @@ export class Surface {
 			this.syncTiles();
 			this.overview?.sync();
 		});
+		// Tell the host once the page has come to rest, so it can remember the place.
+		if (this.host.scrolled) {
+			this.win.clearTimeout(this.restTimer);
+			this.restTimer = this.win.setTimeout(() => {
+				if (!this.destroyed) this.host.scrolled?.();
+			}, 600);
+		}
 	};
 
 	/**
@@ -1672,6 +1681,43 @@ export class Surface {
 		this.record(steps);
 	}
 
+	/**
+	 * Move the ink the lasso holds into a notebook of its own, and leave that notebook showing
+	 * here in its place. For a big drawing: it looks the same on the page, but its thousands
+	 * of points are in another file, and this one is that much smaller.
+	 */
+	async extractSelection(): Promise<void> {
+		const sel = this.sel;
+		if (!sel || !this.host.extract || !sel.strokes.length || sel.cards.length) return;
+		const strokes = sel.strokes.slice();
+		const ink = emptyBox();
+		for (const s of strokes) joinBox(ink, s.box);
+		// The drawing is shown from a little above its ink, the full width of the page, so it lands where it was.
+		const top = Math.max(0, Math.floor((ink.minY - EMBED_PAD) * Q) / Q);
+		const notebook: Notebook = {
+			page: { ...this.notebook.page, layout: 'scroll' },
+			strokes: strokes.map((s) => copyStroke(s, 0, -Math.round(top * Q))),
+			cards: [],
+			text: {},
+		};
+		const md = await this.host.extract(notebook);
+		if (this.destroyed || this.sel !== sel) return;
+		if (!md) {
+			this.toast('Could not make the notebook');
+			return;
+		}
+		this.dropSelection();
+		const steps: Step[] = [];
+		for (const s of strokes) {
+			const index = this.notebook.strokes.indexOf(s);
+			if (index >= 0) this.perform(steps, { kind: 'stroke', add: false, stroke: s, index });
+		}
+		const card: Card = { x: 0, y: top, w: PAGE_W, md, h: ink.maxY + EMBED_PAD - top };
+		this.perform(steps, { kind: 'card', add: true, card, index: this.notebook.cards.length });
+		this.record(steps);
+		this.toast('Moved to its own notebook');
+	}
+
 	/** Copy what the lasso holds, to paste here or in any other notebook. */
 	copySelection(): void {
 		const sel = this.sel;
@@ -1837,6 +1883,7 @@ export class Surface {
 			if (sel.cards.length === 1 && !sel.strokes.length) add('pencil', 'Edit', () => void this.editSelection());
 			add('copy', 'Copy', () => this.copySelection());
 			add('files', 'Duplicate', () => this.duplicateSelection());
+			if (this.host.extract && sel.strokes.length && !sel.cards.length) add('file-output', 'Move to a notebook of its own', () => void this.extractSelection());
 			add('trash-2', 'Delete', () => this.removeSelection());
 		} else if (this.host.tools.tool === 'select' && this.canPaste) {
 			el(add('clipboard-paste', 'Paste', () => this.paste()), 'span', undefined, 'Paste');

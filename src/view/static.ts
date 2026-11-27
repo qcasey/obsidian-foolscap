@@ -132,7 +132,12 @@ export function paintCards(
 export interface StaticHost {
 	look: PaperLook;
 	renderCard(el: HTMLElement, md: string): () => void;
+	/** Ink only, on nothing: for a notebook shown on the page of another, whose paper is already there. */
+	bare?: boolean;
 }
+
+/** Paper shown above and below the ink of an embedded notebook, mm */
+export const EMBED_PAD = 6;
 
 /**
  * Show a notebook's ink in an element, cropped to what is written. Used where a
@@ -154,11 +159,12 @@ export function renderStatic(parent: HTMLElement, nb: Notebook, host: StaticHost
 		return () => wrap.remove();
 	}
 	// A little paper around the ink, and whole lines of ruling at the edges.
-	const y0 = Math.max(0, top - 6);
-	const y1 = bottom + 6;
+	const y0 = Math.max(0, top - EMBED_PAD);
+	const y1 = bottom + EMBED_PAD;
 	const inner = el(wrap, 'div', 'foolscap-embed-page');
 	wrap.style.setProperty('--foolscap-paper', host.look.fill);
 	wrap.classList.toggle('is-dark-paper', host.look.dark);
+	wrap.classList.toggle('is-bare', !!host.bare);
 
 	const bands: { node: HTMLCanvasElement; index: number; done: boolean }[] = [];
 	const paged = nb.page.layout === 'pages';
@@ -168,13 +174,21 @@ export function renderStatic(parent: HTMLElement, nb: Notebook, host: StaticHost
 		if (b.done || !width) return;
 		b.done = true;
 		const dpr = Math.min(win.devicePixelRatio || 1, 2);
-		const k = (width / PAGE_W) * dpr;
+		// Inside a card the whole embed is scaled up or down to the page. Draw for the size it is seen at, or the ink is soft.
+		const seen = b.node.offsetWidth ? b.node.getBoundingClientRect().width / b.node.offsetWidth : 1;
+		const k = (width / PAGE_W) * dpr * Math.min(4, Math.max(1, seen || 1));
 		b.node.width = Math.round(PAGE_W * k);
 		b.node.height = Math.round(BAND_H * k);
-		const ctx = b.node.getContext('2d', { alpha: false });
+		const ctx = b.node.getContext('2d', { alpha: !!host.bare });
 		if (!ctx) return;
 		const y = b.index * BAND_H;
-		paintRegion(ctx, nb, { x: 0, y, w: PAGE_W, h: BAND_H }, b.node.width / PAGE_W, host.look, {
+		const region = { x: 0, y, w: PAGE_W, h: BAND_H };
+		if (host.bare) {
+			paintInk(ctx, nb.strokes, region, b.node.width / PAGE_W, host.look.dark, false);
+			ctx.setTransform(1, 0, 0, 1, 0, 0);
+			return;
+		}
+		paintRegion(ctx, nb, region, b.node.width / PAGE_W, host.look, {
 			ruling: true,
 			sheetTop: paged ? Math.floor(y / PAGE_H) * PAGE_H : 0,
 		});

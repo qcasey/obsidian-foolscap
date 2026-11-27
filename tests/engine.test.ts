@@ -400,7 +400,7 @@ test('zooming divides the page into tiles that meet exactly', () => {
 // ------------------------------------------------------------------ 0.3: Markdown notebooks, lasso, tools
 
 import { copyStroke, inside, lassoed, polyBox, scaleStroke, shiftStroke } from '../src/ink/select';
-import { packStroke, packText, unpackStroke, unpackText } from '../src/model/codec';
+import { packLine, packPoints, packStroke, packText, unpackLine, unpackStroke, unpackText } from '../src/model/codec';
 import { hasBlock, locate, NEW_HEAD, readMarkdown, writeMarkdown } from '../src/model/markdown';
 import { inkHashes, type Notebook } from '../src/model/notebook';
 import { sameFavorite } from '../src/view/host';
@@ -440,6 +440,82 @@ test('packed ink survives a round trip and is nothing but punctuation', () => {
 	assert.equal(unpackText(packText(text)), text);
 	assert.equal(unpackStroke('|||'), null);
 	assert.equal(unpackText('abc'), null);
+});
+
+test('ink packed bit by bit comes back exactly, whatever the handwriting', () => {
+	// A small generator with a fixed seed, so a failure can be found again.
+	let seed = 12345;
+	const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+	const lines: number[][] = [];
+	for (let k = 0; k < 300; k++) {
+		const n = 1 + Math.floor(rnd() * (k % 7 === 0 ? 3 : 120));
+		// From slow careful writing to fast scrawl, with the odd wild jump and the odd negative place.
+		const pace = [2, 10, 30, 90, 400][k % 5] as number;
+		let x = Math.round((rnd() - 0.2) * 21000);
+		let y = Math.round((rnd() - 0.1) * 5_000_000);
+		let w = 10 + Math.floor(rnd() * 200);
+		let vx = 0;
+		let vy = 0;
+		const pts: number[] = [];
+		for (let i = 0; i < n; i++) {
+			pts.push(x, y, w);
+			vx += Math.round((rnd() - 0.5) * pace);
+			vy += Math.round((rnd() - 0.5) * pace);
+			x += vx;
+			y += vy;
+			if (rnd() < 0.01) x += Math.round((rnd() - 0.5) * 3_000_000);
+			if (rnd() < 0.3) w = Math.max(2, w + Math.round((rnd() - 0.5) * 9));
+		}
+		lines.push(pts);
+	}
+	let before: Stroke | undefined;
+	for (const pts of lines) {
+		const s: Stroke = { color: lines.indexOf(pts) % 9 ? 'navy' : '#11043c', aspect: 0.72, angle: 40, pts, box: boxOf(pts) };
+		const line = packLine(s, before);
+		assert.match(line, /^=[!&'()+,\-./:;?@{}]+$/);
+		const back = unpackLine(line, before);
+		assert.ok(back, 'the line reads');
+		assert.deepEqual(back.pts, pts);
+		assert.deepEqual([back.color, back.aspect, back.angle, !!back.hl], [s.color, s.aspect, s.angle, false]);
+		before = s;
+	}
+	// A stroke that looks like the one before says so in one mark; one that does not, or has none before it, spells its look out.
+	const a = stroke('navy', 20, 30);
+	const b = stroke('navy', 60, 30);
+	assert.ok(packLine(b, a).length < packLine(b, undefined).length - 5);
+	assert.equal(unpackLine(packLine(b, a), undefined), null, 'no stroke before it to take after');
+	const pink = stroke('hl-pink', 5, 12, 12, true);
+	assert.equal(packLine(b, a)[1], '!');
+	assert.notEqual(packLine(pink, a)[1], '!');
+	assert.deepEqual([unpackLine(packLine(pink, a), a)?.color, unpackLine(packLine(pink, a), a)?.hl], ['hl-pink', true]);
+	// A jump too long for the packed form falls back to the old one, and still reads.
+	const far: Stroke = { color: 'ink', aspect: 1, angle: 0, pts: [0, 0, 30, 2 ** 31, 5, 30], box: boxOf([0, 0, 30, 2 ** 31, 5, 30]) };
+	assert.equal(packPoints(far.pts), null);
+	assert.equal(packLine(far, undefined)[0], '|');
+	assert.deepEqual(unpackLine(packLine(far, undefined), undefined)?.pts, far.pts);
+	// A line cut short, or not ink at all, is refused, not half-read.
+	const whole = packLine(a, undefined);
+	assert.equal(unpackLine(whole.slice(0, whole.length - 20), undefined), null);
+	assert.equal(unpackLine('=abc', undefined), null);
+	// Real handwriting takes under three and a half marks a point; the old form took over four and a half.
+	const hand = stroke('navy', 20, 30, 400);
+	assert.ok((packPoints(hand.pts) ?? '').length < packStroke(hand).length * 0.9);
+});
+
+test('notebooks written before 0.4 still open, and are packed tighter when next saved', () => {
+	const nb = sampleNotebook();
+	const old = ['```foolscap', `<${packText(JSON.stringify({ v: 2, page: nb.page, read: {} }))}`, ...nb.strokes.map((s) => `|${packStroke(s)}`), '```', ''].join('\n');
+	const back = readMarkdown(NEW_HEAD + old, DEFAULT_PAGE);
+	assert.deepEqual(strip(back.notebook).strokes, strip(nb).strokes);
+	const now = writeMarkdown(back.notebook, back.head);
+	assert.ok(now.length < (NEW_HEAD + old).length);
+	assert.deepEqual(strip(readMarkdown(now, DEFAULT_PAGE).notebook).strokes, strip(nb).strokes);
+	// The new file has no header an older version knows, so that version refuses it and writes nothing back,
+	// where it would otherwise open the notebook empty and save it empty.
+	assert.ok(!now.split('\n').some((l) => l.startsWith('<')));
+	// And this version says so when it meets a file from a later one.
+	const later = ['```foolscap', `^${packText(JSON.stringify({ v: 99, page: nb.page }))}`, '```', ''].join('\n');
+	assert.throws(() => readMarkdown(NEW_HEAD + later, DEFAULT_PAGE), /newer version/);
 });
 
 test('a Markdown notebook round-trips, keeps the top of the note, and hides nothing searchable in the ink', () => {

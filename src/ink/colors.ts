@@ -18,7 +18,22 @@ export const INKS: readonly InkDef[] = [
 	{ id: 'gray', name: 'Gray', light: '#70706c', dark: '#96968f' },
 ];
 
-const BY_ID = new Map(INKS.map((i) => [i.id, i]));
+/**
+ * Highlighter inks. A highlight is blended with what is under it rather than painted
+ * over it: multiplied on light paper, screened on dark. Ink beneath stays crisp either
+ * way, so `light` values are bright tints and `dark` values are deep ones.
+ */
+export const HIGHLIGHTS: readonly InkDef[] = [
+	{ id: 'hl-yellow', name: 'Yellow', light: '#fff06a', dark: '#5e5400' },
+	{ id: 'hl-green', name: 'Green', light: '#b9f5a2', dark: '#1d5a1a' },
+	{ id: 'hl-pink', name: 'Pink', light: '#ffc4dd', dark: '#6b2448' },
+	{ id: 'hl-blue', name: 'Blue', light: '#b3e2ff', dark: '#164068' },
+	{ id: 'hl-orange', name: 'Orange', light: '#ffd49c', dark: '#6b3b0b' },
+];
+
+export const DEFAULT_HIGHLIGHT = 'hl-yellow';
+
+const BY_ID = new Map([...INKS, ...HIGHLIGHTS].map((i) => [i.id, i]));
 
 export const DEFAULT_INK = 'navy';
 

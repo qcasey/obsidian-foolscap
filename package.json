@@ -1,6 +1,6 @@
 {
 	"name": "obsidian-foolscap",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "Obsidian plugin: handwritten notebooks with a pen that feels right.",
 	"main": "main.js",
 	"type": "module",

@@ -15,6 +15,34 @@ export function el<K extends keyof HTMLElementTagNameMap>(
 	return node;
 }
 
+/**
+ * A button that is not a `<button>`. Obsidian and its themes style every real button
+ * (padding, minimum sizes, mobile touch targets), and those rules reach into custom
+ * controls and squeeze them. A plain element with the button role keeps the behaviour
+ * and none of the inherited styling.
+ */
+export function button(parent: HTMLElement, cls: string, label: string | null, onPress: () => void): HTMLElement {
+	const b = el(parent, 'div', cls);
+	b.setAttribute('role', 'button');
+	b.tabIndex = 0;
+	if (label) b.setAttribute('aria-label', label);
+	b.addEventListener('click', (e) => {
+		e.stopPropagation();
+		if (b.getAttribute('aria-disabled') !== 'true') onPress();
+	});
+	b.addEventListener('keydown', (e) => {
+		if (e.key !== 'Enter' && e.key !== ' ') return;
+		e.preventDefault();
+		b.click();
+	});
+	return b;
+}
+
+export function setDisabled(b: HTMLElement, disabled: boolean): void {
+	if (disabled) b.setAttribute('aria-disabled', 'true');
+	else b.removeAttribute('aria-disabled');
+}
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 export interface SvgShape {

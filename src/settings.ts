@@ -163,7 +163,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 		new Setting(containerEl).setName('Pencil').setHeading();
 
 		const squeeze = new Setting(containerEl)
-			.setName('Squeeze to switch pen and eraser')
+			.setName('Squeeze to switch to the eraser and back')
 			.addButton((b) =>
 				b.setButtonText('Copy link').onClick(() => {
 					void navigator.clipboard.writeText(SQUEEZE_URL);

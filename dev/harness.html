@@ -36,6 +36,19 @@
 				--text-faint: #6f6f6f;
 				--text-accent: #7aa8ff;
 			}
+			/* Stand-ins for the app's mobile button styling (see ?mobile=1). */
+			body.is-mobile button:not(.clickable-icon) {
+				min-height: 44px;
+				padding: 10px 22px;
+				border-radius: 8px;
+				font-size: 16px;
+			}
+			body.is-mobile .clickable-icon {
+				padding: 10px;
+			}
+			body.is-mobile svg {
+				max-width: none;
+			}
 			#app {
 				height: 100vh;
 			}

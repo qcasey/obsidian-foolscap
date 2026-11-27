@@ -7,7 +7,13 @@
 //
 // Points are integers in hundredths of a millimetre: x, y and nib width.
 
-import type { PenDef, PenTuning } from './pens';
+import type { PenTuning } from './pens';
+
+/** The part of a pen the shaper cares about. */
+export interface PenResponse {
+	speedThinning: number;
+	speedThinningNoPressure: number;
+}
 
 /** Hundredths of a millimetre per millimetre. */
 export const Q = 100;
@@ -50,7 +56,7 @@ export class Shaper {
 	private ew = 0;
 
 	constructor(
-		pen: PenDef,
+		pen: PenResponse,
 		tuning: PenTuning,
 		private readonly size: number,
 		private readonly hasPressure: boolean,

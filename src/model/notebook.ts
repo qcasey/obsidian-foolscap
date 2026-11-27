@@ -50,6 +50,8 @@ export interface Stroke {
 	aspect: number;
 	/** Pen angle, degrees */
 	angle: number;
+	/** A highlighter stroke: blended with what is under it instead of painted over it */
+	hl?: boolean;
 	/** Flat x, y, w in hundredths of a millimetre */
 	pts: number[];
 	/** Bounds in mm, nib included */
@@ -110,7 +112,7 @@ function encodeStroke(s: Stroke): string {
 	const p = s.pts;
 	const d: number[] = new Array<number>(p.length);
 	for (let i = 0; i < p.length; i++) d[i] = i < 3 ? (p[i] as number) : (p[i] as number) - (p[i - 3] as number);
-	return `{"c":${JSON.stringify(s.color)},"a":${s.aspect},"r":${s.angle},"p":[${d.join(',')}]}`;
+	return `{"c":${JSON.stringify(s.color)},"a":${s.aspect},"r":${s.angle},${s.hl ? '"h":1,' : ''}"p":[${d.join(',')}]}`;
 }
 
 function decodeStroke(raw: unknown): Stroke | null {
@@ -126,7 +128,9 @@ function decodeStroke(raw: unknown): Stroke | null {
 	}
 	const aspect = typeof r.a === 'number' && r.a > 0 && r.a <= 1 ? r.a : 1;
 	const angle = typeof r.r === 'number' && Number.isFinite(r.r) ? r.r : 0;
-	return { color: isInk(r.c) ? r.c : DEFAULT_INK, aspect, angle, pts, box: boxOf(pts) };
+	const stroke: Stroke = { color: isInk(r.c) ? r.c : DEFAULT_INK, aspect, angle, pts, box: boxOf(pts) };
+	if (r.h === 1) stroke.hl = true;
+	return stroke;
 }
 
 export function serialize(nb: Notebook): string {

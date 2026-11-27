@@ -1,0 +1,184 @@
+// "What does this slider do?" A sheet that says it in a sentence or two and shows it:
+// the same stroke drawn by the real pen at the low end, at your setting, and at the top.
+
+import { inkColor } from '../ink/colors';
+import { strokePath } from '../ink/painter';
+import { PENS, type PenTuning } from '../ink/pens';
+import { Q, Shaper } from '../ink/shaper';
+import { button, el, sizeCanvas } from './dom';
+import type { SurfaceHost } from './host';
+
+export type InfoKey = keyof PenTuning | 'lead';
+
+interface Sample {
+	x: number;
+	y: number;
+	p: number;
+}
+
+interface Topic {
+	title: string;
+	body: string[];
+	/** Slider ends, and what to call them */
+	low: number;
+	high: number;
+	lowLabel: string;
+	highLabel: string;
+	format: (v: number) => string;
+	/** The stroke that shows this setting off best, in a box w × h px */
+	stroke: (w: number, h: number) => Sample[];
+}
+
+/** A steady pseudo-random wobble, the same every time. */
+function tremor(i: number): number {
+	const s = Math.sin(i * 12.9898) * 43758.5453;
+	return (s - Math.floor(s)) * 2 - 1;
+}
+
+const wave = (w: number, h: number, press: (u: number, i: number) => number, n = 110): Sample[] => {
+	const out: Sample[] = [];
+	for (let i = 0; i <= n; i++) {
+		const u = i / n;
+		out.push({ x: 12 + (w - 24) * u, y: h / 2 - Math.sin(u * Math.PI * 2) * (h / 2 - 9), p: press(u, i) });
+	}
+	return out;
+};
+
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+
+const TOPICS: Record<keyof PenTuning, Topic> = {
+	pressure: {
+		title: 'Writing pressure',
+		body: [
+			'How hard you have to press to get the full width of the tip.',
+			'Low needs a firm hand, so ordinary writing stays thin. High reaches full width at a light touch, so the line is bolder and has less left to give when you bear down.',
+		],
+		low: 1,
+		high: 10,
+		lowLabel: 'press hard',
+		highLabel: 'light touch',
+		format: String,
+		// An ordinary, unhurried hand: never more than a third of what the pencil can sense.
+		stroke: (w, h) => wave(w, h, (u) => 0.03 + 0.2 * Math.sin(Math.PI * u)),
+	},
+	minWidth: {
+		title: 'Min width',
+		body: [
+			'How thin the line gets at the lightest touch, as a share of the tip size.',
+			'Low lets strokes begin and end in a hairline. High keeps the line close to one width however you press; at 100% pressure does nothing at all.',
+		],
+		low: 0,
+		high: 1,
+		lowLabel: 'hairlines',
+		highLabel: 'one width',
+		format: pct,
+		stroke: (w, h) => wave(w, h, (u) => 0.5 * Math.pow(Math.sin(Math.PI * u), 2)),
+	},
+	widthSmoothing: {
+		title: 'Width smoothing',
+		body: [
+			'How quickly the thickness of the line follows a change in pressure.',
+			'Low follows every flicker of force at once: lively, but it can look lumpy. High changes thickness gradually: even, but a stroke takes longer to swell and to taper.',
+		],
+		low: 0,
+		high: 1,
+		lowLabel: 'instant',
+		highLabel: 'gradual',
+		format: pct,
+		// Force that jumps between light and firm, the way a hand does on downstrokes.
+		stroke: (w, h) => wave(w, h, (_, i) => (Math.floor(i / 9) % 2 ? 0.42 : 0.07), 126),
+	},
+	motionSmoothing: {
+		title: 'Motion smoothing',
+		body: [
+			'How much the path of the line itself is steadied. This moves the ink, not its thickness.',
+			'At 0 the line goes exactly where the pencil went, shake included. Higher irons out wobble, but the ink trails the pencil slightly and tight corners round off, which matters most in small writing.',
+		],
+		low: 0,
+		high: 10,
+		lowLabel: 'exact',
+		highLabel: 'steady',
+		format: String,
+		// Quick, sharp peaks with a slight tremble: what smoothing helps and what it costs.
+		stroke: (w, h) => {
+			const out: Sample[] = [];
+			const n = 150;
+			for (let i = 0; i <= n; i++) {
+				const u = i / n;
+				const saw = Math.abs(((u * 6) % 2) - 1);
+				out.push({
+					x: 12 + (w - 24) * u + tremor(i) * 0.9,
+					y: 9 + saw * (h - 18) + tremor(i + 400) * 0.9,
+					p: 0.25,
+				});
+			}
+			return out;
+		},
+	},
+};
+
+/** Fill one demo stroke into `ctx`, in a band `h` tall starting `top` px down. */
+function demo(ctx: CanvasRenderingContext2D, topic: Topic, pen: keyof typeof PENS, tuning: PenTuning, size: number, w: number, h: number, top: number): void {
+	const def = PENS[pen];
+	// Drawn large enough to see: a fine tip is shown bigger than life, a broad one is not.
+	const scale = Math.max(5, Math.min(16, 7 / size));
+	const shaper = new Shaper(def, tuning, size, true);
+	topic.stroke(w, h).forEach((s, i) => shaper.push(s.x / scale, (s.y + top) / scale, s.p, i * (1000 / 240)));
+	shaper.finish();
+	ctx.fill(strokePath(shaper.out, def, 1, scale / Q));
+}
+
+export function openInfo(root: HTMLElement, host: SurfaceHost, key: InfoKey): () => void {
+	const wrap = el(root, 'div', 'foolscap-sheet-wrap');
+	const sheet = el(wrap, 'div', 'foolscap-sheet');
+	const close = () => wrap.remove();
+	wrap.addEventListener('pointerdown', (e) => {
+		if (e.target === wrap) close();
+	});
+
+	if (key === 'lead') {
+		el(sheet, 'div', 'foolscap-sheet-title', 'Lead the pen');
+		el(sheet, 'p', undefined, 'Every screen shows ink a moment after the pencil has moved on. This draws the tip of the line a few milliseconds ahead of the last real sample, guessing from the speed and direction of the stroke, so the ink seems to keep up.');
+		el(sheet, 'p', undefined, 'The guess is replaced by what the pencil really did on the very next sample, and it is never saved. The cost is that the tip can overshoot for an instant on sharp turns. Off shows only real ink.');
+	} else {
+		const topic = TOPICS[key];
+		const tools = host.tools;
+		const state = tools.pens[tools.pen];
+		el(sheet, 'div', 'foolscap-sheet-title', topic.title);
+		for (const line of topic.body) el(sheet, 'p', undefined, line);
+
+		const rows: { value: number; label: string }[] = [
+			{ value: topic.low, label: `${topic.format(topic.low)} · ${topic.lowLabel}` },
+			{ value: state[key], label: `${topic.format(state[key])} · yours` },
+			{ value: topic.high, label: `${topic.format(topic.high)} · ${topic.highLabel}` },
+		];
+		const figure = el(sheet, 'div', 'foolscap-demo');
+		const canvas = el(figure, 'canvas');
+		const labels = el(figure, 'div', 'foolscap-demo-labels');
+		for (const r of rows) el(labels, 'div', undefined, r.label);
+		el(sheet, 'div', 'foolscap-note', `Drawn with your ${PENS[tools.pen].name.toLowerCase()} at its current size and other settings. Only this one setting differs between the three.`);
+
+		const win = root.ownerDocument.defaultView ?? window;
+		const paint = () => {
+			const w = canvas.clientWidth;
+			// Each row: a line for its label, then the stroke beneath it.
+			const rowH = 68;
+			const labelH = 18;
+			const dpr = win.devicePixelRatio || 1;
+			if (!w) return;
+			canvas.style.height = `${rowH * rows.length}px`;
+			sizeCanvas(canvas, w, rowH * rows.length, dpr);
+			const ctx = canvas.getContext('2d');
+			if (!ctx) return;
+			ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+			ctx.clearRect(0, 0, w, rowH * rows.length);
+			ctx.fillStyle = inkColor(tools.color, root.classList.contains('is-dark-paper'));
+			rows.forEach((r, i) => demo(ctx, topic, tools.pen, { ...state, [key]: r.value }, state.size, w, rowH - labelH, i * rowH + labelH));
+		};
+		win.requestAnimationFrame(paint);
+	}
+
+	const done = button(sheet, 'foolscap-sheet-done', null, close);
+	done.textContent = 'Done';
+	return close;
+}

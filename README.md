@@ -2,16 +2,24 @@
 
 Handwritten notebooks for Obsidian, built around one question: does it feel right under an Apple Pencil?
 
-This is a first draft. It has a pen, an eraser, undo, and paper. It does not have a highlighter, lasso, images, shapes, zoom, or notebook management.
+It has three pens, a highlighter, an eraser, undo, paper, an overview strip and zoom. It does not have a lasso, images, shapes, or notebook management.
+
+## Install
+
+With [BRAT](https://github.com/TfTHacker/obsidian42-brat): **Add beta plugin** → `qcasey/obsidian-foolscap`. Works on desktop and iPad.
 
 ## Using it
 
 - **New notebook**: the ribbon icon, the `Foolscap: New notebook` command, or right-click a folder. A notebook is one `.foolscap` file.
-- **Toolbar** (left edge): pen, eraser, undo, redo, page settings, ink.
-  - Tap the pen again to choose **ballpoint, fountain or calligraphy**, a tip size, and an ink. The second tab holds the per-pen sliders: writing pressure, min width, width smoothing, motion smoothing.
-  - Tap the eraser again to set its size. It removes whole strokes.
-  - Page settings: endless scroll or pages, paper colour, ruling, line height, line thickness, margin line.
-- **Fingers scroll, the pen writes.** A mouse writes too, without pressure.
+- **Toolbar** (left edge): pen, highlighter, eraser; undo, redo; page settings, overview, zoom; ink. A tool's button selects it; pressed again it opens that tool's settings.
+  - **Pen**: ballpoint, fountain or calligraphy, a tip size, and an ink. The second tab holds the per-pen sliders: writing pressure, min width, width smoothing, motion smoothing. The (i) beside each explains it and draws the same stroke at the low end, at your setting and at the top.
+  - **Highlighter**: a chisel tip in five colours. It tints the page without covering the writing, on light paper and dark.
+  - **Eraser**: removes only what is under the circle, so a letter can be cleaned up; or whole strokes, if you switch it.
+  - **Page**: endless scroll or pages, paper colour, ruling, line height, line thickness, margin line.
+  - **Overview**: the whole notebook in miniature down the right-hand side. Drag it to move through a long notebook.
+  - **Zoom**: off by default, so a stray pinch does nothing. On, a two-finger pinch (or ctrl-scroll, or a trackpad pinch) zooms up to 5×; switching it off returns to the full page width.
+- Every slider has a − and + beside it for single steps.
+- **Fingers scroll, the pen writes.** A mouse writes too, without pressure. A hovering Pencil shows a dot where it will land.
 - **Auto paper** shows one paper on a light theme and another on a dark one (white or yellow by day; true black or grey at night). Ink is stored by name, so navy written on yellow paper becomes a pale blue on black.
 
 ## Pencil squeeze
@@ -21,7 +29,7 @@ iPadOS hands a squeeze or double-tap only to native code. Nothing reaches a plug
 1. In Shortcuts, make a shortcut with a single **Open URLs** action: `obsidian://foolscap?tool=toggle`
 2. Settings → Apple Pencil → Squeeze → **Shortcut**, and pick it.
 
-`tool=pen` and `tool=eraser` also work. The catch: that setting is system-wide, so while it is on, apps with their own squeeze handling stop receiving squeezes. The `Foolscap: Switch between pen and eraser` command does the same thing and takes a hotkey.
+A squeeze then switches to the eraser, and from the eraser back to whichever writing tool was last in hand. `tool=pen`, `tool=highlighter` and `tool=eraser` select one outright. The catch: that setting is system-wide, so while it is on, apps with their own squeeze handling stop receiving squeezes. The `Foolscap: Switch between eraser and last tool` command does the same thing and takes a hotkey.
 
 ## How the pen works
 
@@ -47,7 +55,7 @@ A pen is an elliptical nib plus a response to force and speed (`src/ink/pens.ts`
 ]}
 ```
 
-`c` ink, `a` nib aspect, `r` pen angle; `p` is x, y, width for the first point and differences after that, in hundredths of a millimetre on a page 210 mm wide. One stroke per line. The layout is display only: switching between scroll and pages never moves ink.
+`c` ink, `a` nib aspect, `r` pen angle, `"h":1` on a highlighter stroke; `p` is x, y, width for the first point and differences after that, in hundredths of a millimetre on a page 210 mm wide. One stroke per line. The layout is display only: switching between scroll and pages never moves ink.
 
 Obsidian Sync skips unknown file types unless **Sync all other types** is on.
 
@@ -62,6 +70,8 @@ npm test           # engine checks, plain Node
 npm run harness    # dev/harness.js: the notebook in a bare browser page, no Obsidian
 ```
 
+Releases: `npm version patch` (or `minor`) bumps `manifest.json` and `versions.json` and tags the commit; pushing the tag makes `.github/workflows/release.yml` build and publish the release BRAT installs from. Tags carry no `v` prefix (`.npmrc`), because the tag has to equal the manifest version.
+
 Load into a vault by symlinking the repo into `<vault>/.obsidian/plugins/foolscap`, or set `OBSIDIAN_VAULT` (env or `.env`) and run `npm run copy-to-vault` after a build. `scripts/obsidian-cdp.mjs` drives a running Obsidian over DevTools (`launch`, `reload foolscap`, `shot out.png`).
 
 `dev/harness.html` runs the real surface with a stand-in host; `?dark=1`, `?hud=1`, `?layout=pages`, `?paper=white` vary it. `node scripts/build-harness.mjs serve` watches and serves it, which is also a way to try the pen in Safari on an iPad without Obsidian.
@@ -70,8 +80,8 @@ Everything under `src/ink`, `src/model`, `src/paper` and `src/view` is free of O
 
 ## Not yet
 
-- Pinch zoom. The page is always fitted to the pane width, so a narrow pane means small writing.
-- A partial ("pixel") eraser, highlighter, lasso, shapes, images.
+- Lasso, shapes, images, text.
 - Ink embedded in or laid over markdown notes.
+- The eraser cuts a stroke along its centre line, so the edge of a very broad stroke cannot be shaved, only cut through.
 - Android and Windows pens are untested. Fingers pan there by a simple hand-rolled scroll with no momentum.
 - The settings tab uses the classic API, so its rows do not appear in settings search on Obsidian 1.13+.

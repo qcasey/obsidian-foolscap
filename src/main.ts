@@ -5,7 +5,7 @@ import { FILE_EXT, PROTOCOL_ACTION, VIEW_TYPE } from './constants';
 import { emptyNotebook, serialize } from './model/notebook';
 import { NotebookView } from './obsidian/notebook-view';
 import { FoolscapSettingTab, normalizeSettings, type FoolscapSettings } from './settings';
-import type { SurfaceHost, Tool } from './view/host';
+import { selectTool, type SurfaceHost, type Tool } from './view/host';
 
 export default class FoolscapPlugin extends Plugin {
 	settings: FoolscapSettings = normalizeSettings(null);
@@ -22,8 +22,18 @@ export default class FoolscapPlugin extends Plugin {
 
 		this.addRibbonIcon('notebook-pen', 'New notebook', () => void this.createNotebook());
 		this.addCommand({ id: 'new-notebook', name: 'New notebook', callback: () => void this.createNotebook() });
-		this.addCommand({ id: 'toggle-tool', name: 'Switch between pen and eraser', callback: () => this.setTool('toggle') });
+		this.addCommand({ id: 'toggle-tool', name: 'Switch between eraser and last tool', callback: () => this.setTool('toggle') });
 		this.addCommand({ id: 'use-pen', name: 'Use pen', callback: () => this.setTool('pen') });
+		this.addCommand({ id: 'use-highlighter', name: 'Use highlighter', callback: () => this.setTool('highlighter') });
+		this.addCommand({
+			id: 'toggle-overview',
+			name: 'Toggle overview strip',
+			callback: () => {
+				this.settings.tools.overview = !this.settings.tools.overview;
+				this.refreshViews();
+				this.persistSoon();
+			},
+		});
 		this.addCommand({ id: 'use-eraser', name: 'Use eraser', callback: () => this.setTool('eraser') });
 		this.addCommand({
 			id: 'undo',
@@ -58,7 +68,7 @@ export default class FoolscapPlugin extends Plugin {
 		// obsidian://foolscap?tool=toggle — what an Apple Pencil squeeze can reach, by way of a shortcut.
 		this.registerObsidianProtocolHandler(PROTOCOL_ACTION, (params) => {
 			const tool = params.tool;
-			this.setTool(tool === 'pen' || tool === 'eraser' ? tool : 'toggle');
+			this.setTool(tool === 'pen' || tool === 'eraser' || tool === 'highlighter' ? tool : 'toggle');
 		});
 
 		this.registerEvent(
@@ -140,8 +150,7 @@ export default class FoolscapPlugin extends Plugin {
 	}
 
 	private setTool(tool: Tool | 'toggle'): void {
-		const t = this.settings.tools;
-		t.tool = tool === 'toggle' ? (t.tool === 'pen' ? 'eraser' : 'pen') : tool;
+		selectTool(this.settings.tools, tool);
 		this.refreshViews();
 		this.persistSoon();
 	}

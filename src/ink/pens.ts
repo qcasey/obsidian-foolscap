@@ -67,6 +67,23 @@ export const PENS: Record<PenId, PenDef> = {
 	},
 };
 
+/**
+ * The highlighter: a chisel tip held upright, so a stroke along a line of writing is a
+ * flat band with square ends. It ignores force and speed.
+ */
+export const HIGHLIGHTER = {
+	aspect: 0.3,
+	angle: 90,
+	speedThinning: 0,
+	speedThinningNoPressure: 0,
+	size: 5,
+	tuning: { pressure: 10, minWidth: 1, widthSmoothing: 0, motionSmoothing: 3 },
+} as const;
+
+export const HIGHLIGHT_SIZES: readonly number[] = [3, 5, 8];
+export const HIGHLIGHT_MIN = 2;
+export const HIGHLIGHT_MAX = 14;
+
 export const SIZE_PRESETS: readonly number[] = [0.35, 0.45, 0.8, 1.9, 3.8];
 export const SIZE_MIN = 0.2;
 export const SIZE_MAX = 5;

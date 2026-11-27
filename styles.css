@@ -1,4 +1,6 @@
-/* Foolscap — handwritten notebooks. Everything is prefixed `foolscap-`. */
+/* Foolscap — handwritten notebooks. Everything is prefixed `foolscap-`.
+   Controls are plain elements with the button role, not <button>s, so the app's and
+   themes' button styling (which is heavier on mobile) cannot reshape them. */
 
 .workspace-leaf-content[data-type='foolscap-notebook'] .view-content {
 	padding: 0;
@@ -7,6 +9,7 @@
 
 .foolscap-root {
 	--foolscap-paper: #fdfae9;
+	--foolscap-overview: 92px;
 	position: relative;
 	width: 100%;
 	height: 100%;
@@ -18,8 +21,14 @@
 	-webkit-tap-highlight-color: transparent;
 }
 
-.foolscap-root.is-paged {
+.foolscap-root.is-paged,
+.foolscap-root.is-zoomed {
 	background: var(--background-secondary);
+}
+
+.foolscap-root [role='button'] {
+	box-sizing: border-box;
+	cursor: pointer;
 }
 
 /* The page. Fingers scroll it natively; the pen is kept from scrolling in script. */
@@ -33,8 +42,17 @@
 	cursor: crosshair;
 }
 
+.foolscap-root.has-overview .foolscap-scroller {
+	right: var(--foolscap-overview);
+}
+
+.foolscap-root.is-zoomed .foolscap-scroller {
+	overflow-x: auto;
+	touch-action: pan-x pan-y;
+}
+
 /* Where the browser cannot tell pen from finger, touch scrolling is done by hand. */
-.foolscap-scroller.is-manual-pan {
+.foolscap-root .foolscap-scroller.is-manual-pan {
 	touch-action: none;
 }
 
@@ -42,6 +60,9 @@
 	position: relative;
 	margin: 0 auto;
 	background: var(--foolscap-paper);
+	/* Set while a pinch is in progress: the page scaled as a picture, redrawn sharp on release. */
+	transform: var(--foolscap-live, none);
+	transform-origin: 0 0;
 }
 
 .foolscap-root.is-paged .foolscap-column {
@@ -60,22 +81,23 @@
 
 .foolscap-tile {
 	position: absolute;
-	left: 0;
-	width: 100%;
 	display: block;
 }
 
-
-.foolscap-eraser-cursor {
+.foolscap-eraser-cursor,
+.foolscap-hover-dot {
 	position: absolute;
 	top: 0;
 	left: 0;
 	display: none;
 	box-sizing: border-box;
-	border: 1.5px solid rgba(90, 90, 90, 0.85);
 	border-radius: 50%;
-	background: rgba(255, 255, 255, 0.35);
 	pointer-events: none;
+}
+
+.foolscap-eraser-cursor {
+	border: 1.5px solid rgba(90, 90, 90, 0.85);
+	background: rgba(255, 255, 255, 0.35);
 }
 
 .foolscap-root.is-dark-paper .foolscap-eraser-cursor {
@@ -83,8 +105,32 @@
 	background: rgba(255, 255, 255, 0.12);
 }
 
-.foolscap-eraser-cursor.is-visible {
+.foolscap-hover-dot {
+	opacity: 0.55;
+}
+
+.foolscap-eraser-cursor.is-visible,
+.foolscap-hover-dot.is-visible {
 	display: block;
+}
+
+/* ---- overview strip ---- */
+
+.foolscap-overview {
+	position: absolute;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	width: var(--foolscap-overview);
+	border-left: 1px solid var(--background-modifier-border);
+	touch-action: none;
+	cursor: ns-resize;
+}
+
+.foolscap-overview canvas {
+	display: block;
+	width: 100%;
+	height: 100%;
 }
 
 /* ---- toolbar ---- */
@@ -98,8 +144,12 @@
 	display: flex;
 	flex-direction: column;
 	align-items: center;
-	gap: 4px;
+	gap: 3px;
+	box-sizing: border-box;
+	max-height: calc(100% - 16px);
 	padding: 6px;
+	overflow-y: auto;
+	scrollbar-width: none;
 	border: 1px solid var(--background-modifier-border);
 	border-radius: 16px;
 	background: var(--background-primary);
@@ -107,69 +157,69 @@
 	touch-action: manipulation;
 }
 
-.foolscap-toolbar .foolscap-tool {
+.foolscap-tool {
 	display: flex;
+	flex: none;
 	align-items: center;
 	justify-content: center;
 	width: 40px;
 	height: 40px;
-	padding: 0;
-	border: 0;
 	border-radius: 11px;
-	background: transparent;
-	box-shadow: none;
 	color: var(--text-muted);
-	cursor: pointer;
 }
 
-.foolscap-toolbar .foolscap-tool:hover {
+.foolscap-tool:hover {
 	background: var(--background-modifier-hover);
 	color: var(--text-normal);
 }
 
-.foolscap-toolbar .foolscap-tool.is-active {
+.foolscap-tool.is-active {
 	background: var(--interactive-accent);
 	color: var(--text-on-accent);
 }
 
-.foolscap-toolbar .foolscap-tool.is-open {
+.foolscap-tool.is-open {
 	background: var(--background-modifier-hover);
 	color: var(--text-normal);
 }
 
-.foolscap-toolbar .foolscap-tool:disabled {
+/* A switch that is on, as opposed to the tool in hand. */
+.foolscap-tool.is-on {
+	background: var(--background-modifier-hover);
+	color: var(--interactive-accent);
+}
+
+.foolscap-tool[aria-disabled='true'] {
 	opacity: 0.35;
 	cursor: default;
 }
 
-.foolscap-toolbar .foolscap-tool svg {
+.foolscap-tool svg {
+	flex: none;
 	width: 20px;
 	height: 20px;
 }
 
 .foolscap-toolbar-sep {
+	flex: none;
 	width: 22px;
 	height: 1px;
 	margin: 2px 0;
 	background: var(--background-modifier-border);
 }
 
-.foolscap-pen-icon {
-	width: 22px;
-	height: 22px;
+svg.foolscap-pen-icon {
+	flex: none;
+	width: 26px;
+	height: 26px;
 	fill: currentColor;
 	stroke: none;
-}
-
-.foolscap-toolbar .foolscap-tool svg.foolscap-pen-icon {
-	width: 24px;
-	height: 24px;
 }
 
 .foolscap-pen-icon .is-cut {
 	fill: none;
 	stroke: var(--background-primary);
-	stroke-width: 1.1;
+	stroke-width: 1.2;
 	stroke-linecap: round;
 }
 
@@ -179,6 +229,7 @@
 }
 
 .foolscap-ink-dot {
+	flex: none;
 	width: 22px;
 	height: 22px;
 	border-radius: 50%;
@@ -193,31 +244,57 @@
 	position: absolute;
 	z-index: 6;
 	box-sizing: border-box;
-	width: 300px;
+	width: 312px;
 	max-width: calc(100% - 84px);
 	padding: 14px 16px 16px;
+	overflow-x: hidden;
 	overflow-y: auto;
 	border: 1px solid var(--background-modifier-border);
 	border-radius: 18px;
 	background: var(--background-primary);
 	box-shadow: 0 10px 40px rgba(0, 0, 0, 0.22);
 	color: var(--text-normal);
-	font-size: var(--font-ui-small, 13px);
+	font-size: 13px;
+	line-height: 1.3;
 	touch-action: manipulation;
 }
 
-.foolscap-popover-title {
+.foolscap-popover-title,
+.foolscap-sheet-title {
 	margin-bottom: 12px;
-	font-size: var(--font-ui-medium, 15px);
+	font-size: 15px;
 	font-weight: 600;
 	text-align: center;
 }
 
 .foolscap-heading {
+	display: flex;
+	align-items: center;
+	gap: 6px;
 	margin: 14px 0 6px;
 	color: var(--text-muted);
-	font-size: var(--font-ui-small, 13px);
 	font-weight: 500;
+}
+
+.foolscap-info {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 22px;
+	height: 22px;
+	margin: -4px 0;
+	border-radius: 50%;
+	color: var(--text-faint);
+}
+
+.foolscap-info:hover {
+	color: var(--text-accent);
+}
+
+.foolscap-info svg {
+	width: 15px;
+	height: 15px;
 }
 
 .foolscap-preview {
@@ -234,31 +311,28 @@
 	gap: 12px;
 }
 
-.foolscap-popover .foolscap-pen {
+.foolscap-pen {
 	display: flex;
+	flex: none;
 	align-items: center;
 	justify-content: center;
-	width: 52px;
-	height: 52px;
-	padding: 0;
-	border: 0;
+	width: 56px;
+	height: 56px;
 	border-radius: 50%;
 	background: var(--background-modifier-hover);
-	box-shadow: none;
 	color: var(--text-normal);
-	cursor: pointer;
 }
 
-.foolscap-popover .foolscap-pen .foolscap-pen-icon {
-	width: 36px;
-	height: 36px;
+.foolscap-pen svg.foolscap-pen-icon {
+	width: 40px;
+	height: 40px;
 }
 
-.foolscap-popover .foolscap-pen .foolscap-pen-icon .is-cut {
-	stroke: var(--background-modifier-hover);
+.foolscap-pen .foolscap-pen-icon .is-cut {
+	stroke: var(--background-secondary);
 }
 
-.foolscap-popover .foolscap-pen.is-active {
+.foolscap-pen.is-active {
 	background: var(--interactive-accent);
 	color: var(--text-on-accent);
 	box-shadow:
@@ -266,33 +340,25 @@
 		0 0 0 4px var(--interactive-accent);
 }
 
-.foolscap-popover .foolscap-pen.is-active .foolscap-pen-icon .is-cut {
-	stroke: var(--interactive-accent);
-}
-
 .foolscap-sizes {
 	display: flex;
-	justify-content: space-between;
 	gap: 2px;
 }
 
-.foolscap-popover .foolscap-size {
+.foolscap-size {
 	display: flex;
-	flex: 1;
+	flex: 1 1 0;
 	flex-direction: column;
 	align-items: center;
 	gap: 2px;
-	height: auto;
+	min-width: 0;
 	padding: 6px 0 5px;
 	border: 1.5px solid transparent;
 	border-radius: 9px;
-	background: transparent;
-	box-shadow: none;
 	color: var(--text-normal);
-	cursor: pointer;
 }
 
-.foolscap-popover .foolscap-size.is-active {
+.foolscap-size.is-active {
 	border-color: var(--interactive-accent);
 	background: var(--background-modifier-hover);
 }
@@ -316,18 +382,40 @@
 .foolscap-slider {
 	display: flex;
 	align-items: center;
-	gap: 12px;
-	margin-top: 8px;
+	gap: 4px;
+	margin-top: 6px;
 }
 
-.foolscap-slider input[type='range'] {
-	flex: 1;
+.foolscap-slider .foolscap-range {
+	flex: 1 1 0;
+	width: auto;
 	min-width: 0;
 	margin: 0;
 }
 
+/* The − and + either side of a slider: there when wanted, quiet otherwise. */
+.foolscap-step {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 26px;
+	height: 26px;
+	border-radius: 7px;
+	color: var(--text-faint);
+	font-size: 17px;
+	line-height: 1;
+}
+
+.foolscap-step:hover,
+.foolscap-step:active {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
 .foolscap-slider-value {
-	width: 58px;
+	flex: none;
+	width: 56px;
 	color: var(--text-muted);
 	font-variant-numeric: tabular-nums;
 	text-align: right;
@@ -340,17 +428,15 @@
 	gap: 10px;
 }
 
-.foolscap-popover .foolscap-ink {
+.foolscap-ink {
+	flex: none;
 	width: 28px;
 	height: 28px;
-	padding: 0;
-	border: 0;
 	border-radius: 50%;
 	box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.35);
-	cursor: pointer;
 }
 
-.foolscap-popover .foolscap-ink.is-active {
+.foolscap-ink.is-active {
 	box-shadow:
 		0 0 0 2px var(--background-primary),
 		0 0 0 4px var(--interactive-accent);
@@ -369,26 +455,22 @@
 	margin-top: 18px;
 }
 
-.foolscap-popover .foolscap-tab,
-.foolscap-popover .foolscap-segment {
+.foolscap-tab,
+.foolscap-segment {
 	display: flex;
-	flex: 1;
+	flex: 1 1 0;
 	align-items: center;
 	justify-content: center;
+	min-width: 0;
 	height: 30px;
-	padding: 0 6px;
-	border: 0;
+	padding: 0 4px;
 	border-radius: 8px;
-	background: transparent;
-	box-shadow: none;
 	color: var(--text-muted);
-	font-size: inherit;
 	white-space: nowrap;
-	cursor: pointer;
 }
 
-.foolscap-popover .foolscap-tab.is-active,
-.foolscap-popover .foolscap-segment.is-active {
+.foolscap-tab.is-active,
+.foolscap-segment.is-active {
 	background: var(--background-primary);
 	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
 	color: var(--text-normal);
@@ -401,27 +483,23 @@
 
 .foolscap-papers {
 	display: flex;
-	justify-content: space-between;
 	gap: 4px;
 }
 
-.foolscap-popover .foolscap-paper {
+.foolscap-paper {
 	display: flex;
-	flex: 1;
+	flex: 1 1 0;
 	flex-direction: column;
 	align-items: center;
 	gap: 5px;
-	height: auto;
+	min-width: 0;
 	padding: 6px 0 5px;
 	border: 1.5px solid transparent;
 	border-radius: 9px;
-	background: transparent;
-	box-shadow: none;
 	color: var(--text-normal);
-	cursor: pointer;
 }
 
-.foolscap-popover .foolscap-paper.is-active {
+.foolscap-paper.is-active {
 	border-color: var(--interactive-accent);
 	background: var(--background-modifier-hover);
 }
@@ -455,12 +533,14 @@
 }
 
 .foolscap-auto-label {
+	flex: none;
 	width: 56px;
 	color: var(--text-muted);
 }
 
 .foolscap-auto-row .foolscap-segmented {
-	flex: 1;
+	flex: 1 1 0;
+	min-width: 0;
 }
 
 .foolscap-note {
@@ -477,22 +557,90 @@
 	margin-top: 14px;
 }
 
-.foolscap-popover .foolscap-link {
-	display: block;
-	height: auto;
+.foolscap-link {
+	display: inline-block;
 	margin-top: 16px;
-	padding: 0;
-	border: 0;
-	background: transparent;
-	box-shadow: none;
 	color: var(--text-accent);
-	font-size: inherit;
-	cursor: pointer;
 }
 
-.foolscap-popover .foolscap-link:disabled {
-	color: var(--text-muted);
-	cursor: default;
+/* ---- the "what does this do" sheet ---- */
+
+.foolscap-sheet-wrap {
+	position: absolute;
+	inset: 0;
+	z-index: 8;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 16px;
+	background: rgba(0, 0, 0, 0.28);
+}
+
+.foolscap-sheet {
+	box-sizing: border-box;
+	width: 440px;
+	max-width: 100%;
+	max-height: 100%;
+	padding: 18px 20px;
+	overflow-y: auto;
+	border-radius: 18px;
+	background: var(--background-primary);
+	box-shadow: 0 16px 60px rgba(0, 0, 0, 0.3);
+	color: var(--text-normal);
+	font-size: 14px;
+	line-height: 1.45;
+}
+
+.foolscap-sheet p {
+	margin: 0 0 10px;
+}
+
+.foolscap-demo {
+	position: relative;
+	margin-top: 14px;
+	border-radius: 10px;
+	background: var(--foolscap-paper);
+	box-shadow: inset 0 0 0 1px var(--background-modifier-border);
+}
+
+.foolscap-demo canvas {
+	display: block;
+	width: 100%;
+}
+
+.foolscap-demo-labels {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	flex-direction: column;
+	pointer-events: none;
+}
+
+.foolscap-demo-labels div {
+	flex: 1 1 0;
+	padding: 4px 8px;
+	color: rgba(90, 90, 90, 0.95);
+	font-size: 11px;
+}
+
+.foolscap-demo-labels div + div {
+	border-top: 1px dashed rgba(128, 128, 128, 0.35);
+}
+
+.foolscap-root.is-dark-paper .foolscap-demo-labels div {
+	color: rgba(200, 200, 200, 0.9);
+}
+
+.foolscap-sheet-done {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	height: 36px;
+	margin-top: 16px;
+	border-radius: 10px;
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+	font-weight: 500;
 }
 
 /* ---- diagnostics and messages ---- */
@@ -511,6 +659,10 @@
 	line-height: 1.45;
 	white-space: pre;
 	pointer-events: none;
+}
+
+.foolscap-root.has-overview .foolscap-hud {
+	right: calc(var(--foolscap-overview) + 8px);
 }
 
 .foolscap-error {

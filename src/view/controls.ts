@@ -1,9 +1,15 @@
 // The handful of controls the popovers are built from.
 
-import { el } from './dom';
+import { button, el } from './dom';
 
-export function heading(parent: HTMLElement, text: string): HTMLElement {
-	return el(parent, 'div', 'foolscap-heading', text);
+export function heading(parent: HTMLElement, text: string, info?: { icon: (el: HTMLElement) => void; open: () => void }): HTMLElement {
+	const h = el(parent, 'div', 'foolscap-heading');
+	el(h, 'span', undefined, text);
+	if (info) {
+		const b = button(h, 'foolscap-info', `About ${text.toLowerCase()}`, info.open);
+		info.icon(b);
+	}
+	return h;
 }
 
 export interface SliderOptions {
@@ -14,35 +20,51 @@ export interface SliderOptions {
 	value: number;
 	format: (v: number) => string;
 	onInput: (v: number) => void;
+	/** Adds an (i) beside the label */
+	info?: { icon: (el: HTMLElement) => void; open: () => void };
 }
 
 export interface SliderHandle {
 	set(v: number): void;
 }
 
-/** A labelled slider with its value shown at the right, as in the pen settings sheet. */
+/**
+ * A labelled slider with its value at the right, and a − and + either side of the
+ * track for the last small step a thumb is too coarse for.
+ */
 export function slider(parent: HTMLElement, o: SliderOptions): SliderHandle {
-	if (o.label) heading(parent, o.label);
+	if (o.label) heading(parent, o.label, o.info);
 	const row = el(parent, 'div', 'foolscap-slider');
-	const input = el(row, 'input');
+	const decimals = (String(o.step).split('.')[1] ?? '').length;
+	const snap = (v: number) => Number(Math.min(o.max, Math.max(o.min, v)).toFixed(decimals));
+
+	const nudge = (dir: number) => {
+		const v = snap(Number(input.value) + dir * o.step);
+		if (v === Number(input.value)) return;
+		show(v);
+		o.onInput(v);
+	};
+	button(row, 'foolscap-step', `Decrease ${o.label.toLowerCase()}`.trim(), () => nudge(-1)).textContent = '−';
+	const input = el(row, 'input', 'foolscap-range');
 	input.type = 'range';
 	input.min = String(o.min);
 	input.max = String(o.max);
 	input.step = String(o.step);
 	input.value = String(o.value);
 	if (o.label) input.setAttribute('aria-label', o.label);
+	button(row, 'foolscap-step', `Increase ${o.label.toLowerCase()}`.trim(), () => nudge(1)).textContent = '+';
 	const out = el(row, 'span', 'foolscap-slider-value', o.format(o.value));
+
+	const show = (v: number) => {
+		input.value = String(v);
+		out.textContent = o.format(v);
+	};
 	input.addEventListener('input', () => {
 		const v = Number(input.value);
 		out.textContent = o.format(v);
 		o.onInput(v);
 	});
-	return {
-		set(v: number) {
-			input.value = String(v);
-			out.textContent = o.format(v);
-		},
-	};
+	return { set: show };
 }
 
 export interface Choice<T extends string> {
@@ -59,12 +81,11 @@ export function segmented<T extends string>(
 ): void {
 	const row = el(parent, 'div', 'foolscap-segmented');
 	for (const c of choices) {
-		const b = el(row, 'button', 'foolscap-segment', c.label);
-		b.type = 'button';
-		if (c.id === value) b.classList.add('is-active');
-		b.addEventListener('click', () => {
+		const b = button(row, 'foolscap-segment', null, () => {
 			for (const other of Array.from(row.children)) other.classList.toggle('is-active', other === b);
 			onPick(c.id);
 		});
+		b.textContent = c.label;
+		if (c.id === value) b.classList.add('is-active');
 	}
 }

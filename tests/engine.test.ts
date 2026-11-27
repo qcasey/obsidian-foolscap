@@ -4,11 +4,13 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { cut, touches } from '../src/ink/erase';
 import { StrokePainter, Sweep } from '../src/ink/painter';
 import { PEN_IDS, PENS } from '../src/ink/pens';
 import { Q, Shaper } from '../src/ink/shaper';
 import { DEFAULT_PAGE, emptyNotebook, parse, serialize, boxOf, type Stroke } from '../src/model/notebook';
-import { PAGE_H, PageLayout } from '../src/view/layout';
+import { defaultTools, normalizeTools, selectTool } from '../src/view/host';
+import { PAGE_H, PAGE_W, PageLayout } from '../src/view/layout';
 
 interface Sample {
 	x: number;
@@ -197,7 +199,98 @@ test('page geometry maps both ways in both layouts', () => {
 		if (paged) {
 			assert.equal(L.toDoc(L.pageTop(1) - 2), null, 'the gap between sheets is not paper');
 			assert.equal(L.toDoc(L.pageTop(1) - 2, 0), PAGE_H, 'a stroke is held on its own sheet');
-			assert.deepEqual(L.tilesIn(0, L.pageTop(1) + 1, 99), [0, 3]);
+			assert.deepEqual(L.rowsIn(0, L.pageTop(1) + 1, 99), [0, 3]);
+		}
+	}
+});
+
+/** A straight horizontal stroke from x = 0 to 100 mm at y = 10 mm, 0.4 mm wide, a point every millimetre. */
+function ruleStroke(): number[] {
+	const pts: number[] = [];
+	for (let x = 0; x <= 100; x++) pts.push(x * Q, 10 * Q, 40);
+	return pts;
+}
+
+test('the precise eraser removes only what is under it', () => {
+	const pts = ruleStroke();
+	const r = 3 * Q;
+	assert.equal(cut(pts, 50 * Q, 40 * Q, r), null, 'a miss leaves the stroke alone');
+	assert.equal(touches(pts, 50 * Q, 40 * Q, r), false);
+
+	const pieces = cut(pts, 50 * Q, 10 * Q, r);
+	assert.ok(pieces);
+	assert.equal(pieces.length, 2, 'cut through the middle: two pieces');
+	const [left, right] = pieces as [number[], number[]];
+	// Each piece ends on the edge of the eraser (its radius plus a quarter of the line's width).
+	const reach = r + 10;
+	assert.equal(left[0], 0);
+	assert.ok(Math.abs(left[left.length - 3]! - (50 * Q - reach)) <= 1);
+	assert.ok(Math.abs(right[0]! - (50 * Q + reach)) <= 1);
+	assert.equal(right[right.length - 3], 100 * Q);
+	// Nothing survives inside the circle, and nothing outside it was lost.
+	for (const p of pieces) for (let i = 0; i < p.length; i += 3) assert.ok(Math.abs(p[i]! - 50 * Q) >= reach - 1);
+	assert.equal(left.length / 3 + right.length / 3, 101 - 7 + 2, 'points under the eraser gone, two new ends added');
+});
+
+test('the eraser at an end trims it, and over a dot removes it', () => {
+	const pts = ruleStroke();
+	const trimmed = cut(pts, 0, 10 * Q, 3 * Q);
+	assert.equal(trimmed?.length, 1);
+	assert.ok(trimmed![0]![0]! > 3 * Q, 'the start moved to the edge of the eraser');
+	assert.deepEqual(cut([500, 500, 40, 500, 500, 40], 510, 500, 300), [], 'a tap dot under the eraser is gone');
+	assert.equal(cut([500, 500, 40, 500, 500, 40], 5000, 500, 300), null);
+	// A whole short stroke under the eraser leaves no crumbs.
+	assert.deepEqual(cut([0, 0, 40, 100, 0, 40, 200, 0, 40], 100, 0, 600), []);
+});
+
+test('a line crossing the eraser twice is cut twice', () => {
+	// Out along y = 10, back along y = 12: a hairpin.
+	const pts: number[] = [];
+	for (let x = 0; x <= 60; x++) pts.push(x * Q, 10 * Q, 40);
+	for (let x = 60; x >= 0; x--) pts.push(x * Q, 12 * Q, 40);
+	const pieces = cut(pts, 30 * Q, 11 * Q, 2 * Q);
+	assert.equal(pieces?.length, 3);
+});
+
+test('a squeeze goes to the eraser and back to the tool that was in hand', () => {
+	const t = defaultTools();
+	selectTool(t, 'highlighter');
+	selectTool(t, 'toggle');
+	assert.equal(t.tool, 'eraser');
+	selectTool(t, 'toggle');
+	assert.equal(t.tool, 'highlighter');
+	selectTool(t, 'pen');
+	selectTool(t, 'eraser');
+	selectTool(t, 'toggle');
+	assert.equal(t.tool, 'pen');
+	// Settings saved by 0.1 had no highlighter, eraser mode or overview; they load with defaults.
+	const old = normalizeTools({ tool: 'eraser', pen: 'calligraphy', color: 'red', eraser: 2, lead: 0 });
+	assert.deepEqual([old.tool, old.last, old.pen, old.eraserMode, old.overview, old.highlighter.size], ['eraser', 'pen', 'calligraphy', 'precise', false, 5]);
+});
+
+test('a highlight is still a highlight after a round trip, and old files still load', () => {
+	const nb = emptyNotebook(DEFAULT_PAGE);
+	const pts = ruleStroke();
+	nb.strokes.push({ color: 'hl-yellow', aspect: 0.3, angle: 90, hl: true, pts, box: boxOf(pts) }, { color: 'navy', aspect: 1, angle: 0, pts, box: boxOf(pts) });
+	const back = parse(serialize(nb), DEFAULT_PAGE);
+	assert.deepEqual(back.strokes.map((s) => [s.color, s.hl === true]), [['hl-yellow', true], ['navy', false]]);
+	const v1 = parse('{"format":"foolscap","version":1,"page":{},"strokes":[{"c":"navy","a":0.72,"r":40,"p":[100,100,40,5,5,0]}]}', DEFAULT_PAGE);
+	assert.equal(v1.strokes[0]?.hl, undefined);
+});
+
+test('zooming divides the page into tiles that meet exactly', () => {
+	for (const zoom of [1, 1.4, 2, 2.7, 5]) {
+		for (const paged of [false, true]) {
+			const L = new PageLayout();
+			L.configure(1011, paged, zoom);
+			assert.equal(L.div, Math.ceil(zoom));
+			assert.equal(L.width, L.tileW * L.div, 'tiles span the column with no remainder');
+			assert.ok(Math.abs(L.width / (paged ? 979 : 1011) - zoom) < 0.01, `column is ${zoom}x the pane`);
+			assert.ok(Math.abs(L.tw * L.div - PAGE_W) < 1e-9);
+			// Tile rows stack without gaps inside a page.
+			assert.equal(L.rowTop(1) - L.rowTop(0), L.tileH);
+			const back = L.toDoc(L.toCss(123.4));
+			assert.ok(back !== null && Math.abs(back - 123.4) < 1e-6);
 		}
 	}
 });

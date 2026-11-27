@@ -1,8 +1,19 @@
-// The three popovers: pen, eraser and page. Each builder fills a container and returns
-// a function that redraws whatever depends on state that can change from outside.
+// The popovers: pen, highlighter, eraser and page. Each builder fills a container and
+// returns a function that redraws whatever depends on state that can change from outside.
 
-import { INKS, inkColor } from '../ink/colors';
-import { PEN_IDS, PENS, SIZE_MAX, SIZE_MIN, SIZE_PRESETS, type PenId } from '../ink/pens';
+import { HIGHLIGHTS, INKS, inkColor } from '../ink/colors';
+import {
+	HIGHLIGHT_MAX,
+	HIGHLIGHT_MIN,
+	HIGHLIGHT_SIZES,
+	PEN_IDS,
+	PENS,
+	SIZE_MAX,
+	SIZE_MIN,
+	SIZE_PRESETS,
+	type PenId,
+	type PenTuning,
+} from '../ink/pens';
 import { samplePath } from '../ink/sample';
 import {
 	LINE_WIDTH_MAX,
@@ -16,22 +27,61 @@ import {
 } from '../model/notebook';
 import { lookOf } from '../paper/paper';
 import { heading, segmented, slider, type SliderHandle } from './controls';
-import { el, sizeCanvas, svgIcon } from './dom';
+import { button, el, sizeCanvas, svgIcon } from './dom';
 import { PEN_ICONS } from './icons';
+import type { InfoKey } from './info';
 import type { Surface } from './surface';
 
 const mm = (v: number) => `${Number(v.toFixed(2))} mm`;
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
+const onDarkPaper = (node: HTMLElement) => node.closest('.foolscap-root')?.classList.contains('is-dark-paper') ?? false;
+
+/** A row of round colour swatches. */
+function swatches(
+	parent: HTMLElement,
+	inks: readonly { id: string; name: string }[],
+	current: string,
+	color: (id: string) => string,
+	onPick: (id: string) => void,
+): void {
+	const row = el(parent, 'div', 'foolscap-inks');
+	for (const ink of inks) {
+		const b = button(row, 'foolscap-ink', ink.name, () => {
+			Array.from(row.children).forEach((c) => c.classList.toggle('is-active', c === b));
+			onPick(ink.id);
+		});
+		b.style.background = color(ink.id);
+		b.classList.toggle('is-active', ink.id === current);
+	}
+}
+
+/** A row of preset tip sizes, each shown as a dot. */
+function sizeRow(parent: HTMLElement, presets: readonly number[], dotScale: number, current: () => number, onPick: (s: number) => void): () => void {
+	const row = el(parent, 'div', 'foolscap-sizes');
+	const mark = () => Array.from(row.children).forEach((c, i) => c.classList.toggle('is-active', presets[i] === current()));
+	for (const s of presets) {
+		const b = button(row, 'foolscap-size', `${s} mm`, () => {
+			onPick(s);
+			mark();
+		});
+		const dot = el(el(b, 'span', 'foolscap-size-dot-box'), 'span', 'foolscap-size-dot');
+		const d = Math.max(2.5, Math.min(20, s * dotScale));
+		dot.style.width = dot.style.height = `${d}px`;
+		el(b, 'span', 'foolscap-size-label', `${s}mm`);
+	}
+	mark();
+	return mark;
+}
+
 export function buildPenPopover(node: HTMLElement, surface: Surface): () => void {
 	const host = surface.host;
 	const tools = host.tools;
 	const changed = () => host.toolsChanged();
+	const win = node.ownerDocument.defaultView ?? window;
 	let tab: 'pen' | 'tune' = 'pen';
 	let preview: HTMLCanvasElement | null = null;
-	let sizeSlider: SliderHandle | null = null;
-	let shown = { pen: tools.pen, size: 0, color: '' };
-	const win = node.ownerDocument.defaultView ?? window;
+	let shownPen = tools.pen;
 
 	const drawPreview = () => {
 		if (!preview) return;
@@ -46,52 +96,37 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 		const scale = Math.min(14, (h * 0.5) / state.size);
 		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 		ctx.clearRect(0, 0, w, h);
-		ctx.fillStyle = inkColor(tools.color, node.closest('.foolscap-root')?.classList.contains('is-dark-paper') ?? false);
+		ctx.fillStyle = inkColor(tools.color, onDarkPaper(node));
 		ctx.fill(samplePath(tools.pen, state, state.size, w, h, scale));
 	};
 
 	const render = () => {
 		node.replaceChildren();
 		const state = tools.pens[tools.pen];
-		shown = { pen: tools.pen, size: state.size, color: tools.color };
+		shownPen = tools.pen;
 		el(node, 'div', 'foolscap-popover-title', tab === 'pen' ? PENS[tools.pen].name : `${PENS[tools.pen].name} settings`);
-
 		preview = el(node, 'canvas', 'foolscap-preview');
 
 		if (tab === 'pen') {
 			heading(node, 'Pen');
 			const pens = el(node, 'div', 'foolscap-pens');
 			for (const id of PEN_IDS) {
-				const b = el(pens, 'button', 'foolscap-pen');
-				b.type = 'button';
-				b.setAttribute('aria-label', PENS[id].name);
+				const b = button(pens, 'foolscap-pen', PENS[id].name, () => pickPen(id));
 				b.classList.toggle('is-active', id === tools.pen);
 				svgIcon(b, PEN_ICONS[id], 'foolscap-pen-icon');
-				b.addEventListener('click', () => pickPen(id));
 			}
 
 			heading(node, 'Size');
-			const sizes = el(node, 'div', 'foolscap-sizes');
-			const markSizes = () => {
-				const cur = tools.pens[tools.pen].size;
-				Array.from(sizes.children).forEach((c, i) => c.classList.toggle('is-active', SIZE_PRESETS[i] === cur));
+			let sizeSlider: SliderHandle | null = null;
+			const setSize = (s: number) => {
+				tools.pens[tools.pen].size = s;
+				drawPreview();
+				changed();
 			};
-			for (const s of SIZE_PRESETS) {
-				const b = el(sizes, 'button', 'foolscap-size');
-				b.type = 'button';
-				const dot = el(el(b, 'span', 'foolscap-size-dot-box'), 'span', 'foolscap-size-dot');
-				const d = Math.max(2.5, Math.min(20, s * 5.2));
-				dot.style.width = dot.style.height = `${d}px`;
-				el(b, 'span', 'foolscap-size-label', `${s}mm`);
-				b.addEventListener('click', () => {
-					tools.pens[tools.pen].size = s;
-					sizeSlider?.set(s);
-					markSizes();
-					drawPreview();
-					changed();
-				});
-			}
-			markSizes();
+			const markSizes = sizeRow(node, SIZE_PRESETS, 5.2, () => tools.pens[tools.pen].size, (s) => {
+				sizeSlider?.set(s);
+				setSize(s);
+			});
 			sizeSlider = slider(node, {
 				label: '',
 				min: SIZE_MIN,
@@ -100,38 +135,21 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 				value: state.size,
 				format: mm,
 				onInput: (v) => {
-					tools.pens[tools.pen].size = v;
+					setSize(v);
 					markSizes();
-					drawPreview();
-					changed();
 				},
 			});
 
 			heading(node, 'Ink');
-			const inks = el(node, 'div', 'foolscap-inks');
-			const dark = node.closest('.foolscap-root')?.classList.contains('is-dark-paper') ?? false;
-			for (const ink of INKS) {
-				const b = el(inks, 'button', 'foolscap-ink');
-				b.type = 'button';
-				b.setAttribute('aria-label', ink.name);
-				b.style.background = inkColor(ink.id, dark);
-				b.classList.toggle('is-active', ink.id === tools.color);
-				b.addEventListener('click', () => {
-					tools.color = ink.id;
-					Array.from(inks.children).forEach((c) => c.classList.toggle('is-active', c === b));
-					drawPreview();
-					changed();
-				});
-			}
+			const dark = onDarkPaper(node);
+			swatches(node, INKS, tools.color, (id) => inkColor(id, dark), (id) => {
+				tools.color = id;
+				drawPreview();
+				changed();
+			});
 		} else {
-			const tune = <K extends 'pressure' | 'minWidth' | 'widthSmoothing' | 'motionSmoothing'>(
-				key: K,
-				label: string,
-				min: number,
-				max: number,
-				step: number,
-				format: (v: number) => string,
-			) =>
+			const info = (key: InfoKey) => ({ icon: (b: HTMLElement) => host.icon(b, 'info'), open: () => surface.showInfo(key) });
+			const tune = (key: keyof PenTuning, label: string, min: number, max: number, step: number, format: (v: number) => string) =>
 				slider(node, {
 					label,
 					min,
@@ -139,6 +157,7 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 					step,
 					value: state[key],
 					format,
+					info: info(key),
 					onInput: (v) => {
 						tools.pens[tools.pen][key] = v;
 						drawPreview();
@@ -156,34 +175,30 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 				step: 2,
 				value: tools.lead,
 				format: (v) => (v > 0 ? `${v} ms` : 'Off'),
+				info: info('lead'),
 				onInput: (v) => {
 					tools.lead = v;
 					changed();
 				},
 			});
-			el(node, 'div', 'foolscap-note', 'Draws the tip slightly ahead of the pen to hide screen delay. Off shows only real ink.');
-			const reset = el(node, 'button', 'foolscap-link', 'Reset settings');
-			reset.type = 'button';
-			reset.addEventListener('click', () => {
+			const reset = button(node, 'foolscap-link', null, () => {
 				Object.assign(tools.pens[tools.pen], PENS[tools.pen].tuning);
 				tools.lead = 0;
 				changed();
 				render();
 			});
+			reset.textContent = 'Reset settings';
 		}
 
 		const tabs = el(node, 'div', 'foolscap-tabs');
 		const mk = (id: 'pen' | 'tune', icon: string, label: string) => {
-			const b = el(tabs, 'button', 'foolscap-tab');
-			b.type = 'button';
-			b.setAttribute('aria-label', label);
-			host.icon(b, icon);
-			b.classList.toggle('is-active', tab === id);
-			b.addEventListener('click', () => {
+			const b = button(tabs, 'foolscap-tab', label, () => {
 				if (tab === id) return;
 				tab = id;
 				render();
 			});
+			host.icon(b, icon);
+			b.classList.toggle('is-active', tab === id);
 		};
 		mk('pen', 'pencil', 'Pen');
 		mk('tune', 'sliders-horizontal', 'Settings');
@@ -202,14 +217,63 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 	return () => {
 		// Changes made here have already been drawn. Rebuild only when the pen was switched
 		// from somewhere else (another notebook, a command), never under a slider mid-drag.
-		if (tools.pen !== shown.pen) render();
+		if (tools.pen !== shownPen) render();
 		else drawPreview();
 	};
+}
+
+export function buildHighlighterPopover(node: HTMLElement, surface: Surface): () => void {
+	const host = surface.host;
+	const h = host.tools.highlighter;
+	const changed = () => host.toolsChanged();
+	el(node, 'div', 'foolscap-popover-title', 'Highlighter');
+
+	heading(node, 'Size');
+	let handle: SliderHandle | null = null;
+	const mark = sizeRow(node, HIGHLIGHT_SIZES, 2.2, () => h.size, (s) => {
+		h.size = s;
+		handle?.set(s);
+		changed();
+	});
+	handle = slider(node, {
+		label: '',
+		min: HIGHLIGHT_MIN,
+		max: HIGHLIGHT_MAX,
+		step: 0.5,
+		value: h.size,
+		format: mm,
+		onInput: (v) => {
+			h.size = v;
+			mark();
+			changed();
+		},
+	});
+
+	heading(node, 'Color');
+	swatches(node, HIGHLIGHTS, h.color, (id) => inkColor(id, false), (id) => {
+		h.color = id;
+		changed();
+	});
+	el(node, 'div', 'foolscap-note', 'Tints the page without covering what is written on it.');
+	return () => undefined;
 }
 
 export function buildEraserPopover(node: HTMLElement, surface: Surface): () => void {
 	const host = surface.host;
 	el(node, 'div', 'foolscap-popover-title', 'Eraser');
+	heading(node, 'Erases');
+	segmented(
+		node,
+		[
+			{ id: 'precise', label: 'Under the eraser' },
+			{ id: 'stroke', label: 'Whole strokes' },
+		],
+		host.tools.eraserMode,
+		(mode) => {
+			host.tools.eraserMode = mode;
+			host.toolsChanged();
+		},
+	);
 	const handle = slider(node, {
 		label: 'Size',
 		min: 1,
@@ -222,7 +286,6 @@ export function buildEraserPopover(node: HTMLElement, surface: Surface): () => v
 			host.toolsChanged();
 		},
 	});
-	el(node, 'div', 'foolscap-note', 'Erases whole strokes.');
 	return () => handle.set(host.tools.eraser * 2);
 }
 
@@ -249,23 +312,20 @@ export function buildPagePopover(node: HTMLElement, surface: Surface): () => voi
 
 		heading(node, 'Paper');
 		const papers = el(node, 'div', 'foolscap-papers');
-		const chip = (parent: HTMLElement, label: string, active: boolean, fill: string, onPick: () => void) => {
-			const b = el(parent, 'button', 'foolscap-paper');
-			b.type = 'button';
+		const chip = (label: string, active: boolean, fill: string, onPick: () => void) => {
+			const b = button(papers, 'foolscap-paper', label, onPick);
 			b.classList.toggle('is-active', active);
-			const sw = el(b, 'span', 'foolscap-paper-swatch');
-			sw.style.background = fill;
+			el(b, 'span', 'foolscap-paper-swatch').style.background = fill;
 			el(b, 'span', 'foolscap-paper-label', label);
-			b.addEventListener('click', onPick);
 		};
 		const pickPaper = (paper: PaperMode) => () => {
 			surface.setPage({ paper });
 			render();
 		};
 		const split = (a: PaperColor, b: PaperColor) => `linear-gradient(135deg, ${lookOf(a).fill} 50%, ${lookOf(b).fill} 50%)`;
-		chip(papers, 'Auto', page.paper === 'dynamic', split(page.day, page.night), pickPaper('dynamic'));
+		chip('Auto', page.paper === 'dynamic', split(page.day, page.night), pickPaper('dynamic'));
 		for (const c of ['white', 'yellow', 'gray', 'black'] as const) {
-			chip(papers, PAPER_NAMES[c], page.paper === c, lookOf(c).fill, pickPaper(c));
+			chip(PAPER_NAMES[c], page.paper === c, lookOf(c).fill, pickPaper(c));
 		}
 		if (page.paper === 'dynamic') {
 			const auto = el(node, 'div', 'foolscap-auto');
@@ -332,13 +392,11 @@ export function buildPagePopover(node: HTMLElement, surface: Surface): () => voi
 			box.addEventListener('change', () => surface.setPage({ margin: box.checked }));
 		}
 
-		const keep = el(node, 'button', 'foolscap-link', 'Use for new notebooks');
-		keep.type = 'button';
-		keep.addEventListener('click', () => {
+		const keep = button(node, 'foolscap-link', null, () => {
 			host.saveDefaultPage({ ...surface.notebook.page });
 			keep.textContent = 'Saved as the default';
-			keep.disabled = true;
 		});
+		keep.textContent = 'Use for new notebooks';
 	};
 
 	render();

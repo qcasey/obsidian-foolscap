@@ -1,24 +1,25 @@
-// Pen tips, drawn nib-up. Everything else on the toolbar uses the host's icon set.
+// Pen tips, drawn nib-up and filling the box. Everything else on the toolbar uses the
+// host's icon set.
 
 import type { PenId } from '../ink/pens';
 import type { SvgShape } from './dom';
 
-const BARREL = 'M9.4 16.6h5.2V21a1 1 0 0 1-1 1h-3.2a1 1 0 0 1-1-1z';
+const BARREL = 'M8 18.3h8V21a1.2 1.2 0 0 1-1.2 1.2H9.2A1.2 1.2 0 0 1 8 21z';
 
 export const PEN_ICONS: Record<PenId, readonly SvgShape[]> = {
 	ballpoint: [
-		{ d: 'M10.1 10.4 11.3 3.9a.72.72 0 0 1 1.4 0l1.2 6.5z' },
-		{ d: 'M9.4 11.6h5.2V21a1 1 0 0 1-1 1h-3.2a1 1 0 0 1-1-1z' },
+		{ d: 'M8.6 10.6 10.9 2.9a1.15 1.15 0 0 1 2.2 0l2.3 7.7z' },
+		{ d: 'M7.6 12h8.8V21a1.2 1.2 0 0 1-1.2 1.2H8.8A1.2 1.2 0 0 1 7.6 21z' },
 	],
 	fountain: [
-		{ d: 'M12 2.2c.5 0 .8.4 1 .9l2.7 6.9c.6 1.9.2 3.9-1.1 5.4H9.4c-1.3-1.5-1.7-3.5-1.1-5.4L11 3.1c.2-.5.5-.9 1-.9z' },
-		{ d: 'M12 3.4v6.2', cut: true },
-		{ d: 'M12 9.6a1 1 0 1 0 0 2 1 1 0 0 0 0-2z', cut: true },
+		{ d: 'M12 1.4c.7 0 1.1.5 1.4 1.2l3.9 8c.9 2.5.3 4.8-1.5 6.4H8.2c-1.8-1.6-2.4-3.9-1.5-6.4l3.9-8c.3-.7.7-1.2 1.4-1.2z' },
+		{ d: 'M12 3.4v6.4', cut: true },
+		{ d: 'M12 9.9a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5z', cut: true },
 		{ d: BARREL },
 	],
 	calligraphy: [
-		{ d: 'M7.8 4.6 16.2 2.4V10c0 2-.5 3.9-1.7 5.4H9.5C8.3 13.9 7.8 12 7.8 10z' },
-		{ d: 'M12 4v6.4', cut: true },
+		{ d: 'M6.2 5.2 17.8 1.8v8.6c0 2.5-.6 4.7-2 6.6H8.2c-1.4-1.9-2-4.1-2-6.6z' },
+		{ d: 'M12 4.4v6.6', cut: true },
 		{ d: BARREL },
 	],
 };

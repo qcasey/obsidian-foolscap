@@ -2,6 +2,7 @@
 // card's Markdown, and look at the text read from the handwriting.
 
 import { type App, FuzzySuggestModal, Modal, Setting, type TFile } from 'obsidian';
+import type { ImportReport } from '../import/noteful';
 import type { Notebook } from '../model/notebook';
 
 const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'avif', 'svg'];
@@ -106,6 +107,65 @@ class CardEditor extends Modal {
 
 export function editMarkdown(app: App, initial: string): Promise<string | null> {
 	return new Promise((resolve) => new CardEditor(app, initial, resolve).open());
+}
+
+/** Ask the system for files of any kind (a file's type is checked by what is in it, not its name). */
+export function pickFiles(doc: Document): Promise<File[]> {
+	return new Promise((resolve) => {
+		const input = doc.body.createEl('input', { type: 'file', attr: { multiple: '' } });
+		input.hide();
+		const done = (files: File[]) => {
+			input.remove();
+			resolve(files);
+		};
+		input.addEventListener('change', () => done(Array.from(input.files ?? [])));
+		input.addEventListener('cancel', () => done([]));
+		input.click();
+	});
+}
+
+/** What an import did, notebook by notebook, including anything it had to leave behind. */
+export class ImportModal extends Modal {
+	constructor(
+		app: App,
+		private readonly results: { name: string; report: ImportReport | null; error?: string; path?: string }[],
+		private readonly show: (path: string) => void,
+	) {
+		super(app);
+	}
+
+	onOpen(): void {
+		this.setTitle('Imported from Noteful');
+		const el = this.contentEl.createDiv({ cls: 'foolscap-import' });
+		for (const r of this.results) {
+			const row = el.createDiv({ cls: 'foolscap-import-row' });
+			const path = r.path;
+			if (path) {
+				const link = row.createEl('a', { text: r.name, cls: 'foolscap-import-name' });
+				link.addEventListener('click', () => {
+					this.close();
+					this.show(path);
+				});
+			} else {
+				row.createDiv({ text: r.name, cls: 'foolscap-import-name' });
+			}
+			if (!r.report) {
+				row.createDiv({ text: `Not imported: ${r.error ?? 'unknown problem'}`, cls: 'foolscap-import-problem' });
+				continue;
+			}
+			const n = r.report;
+			const bits = [`${n.pages} page${n.pages === 1 ? '' : 's'}`, `${n.strokes.toLocaleString()} strokes`];
+			if (n.highlights) bits.push(`${n.highlights} highlights`);
+			if (n.erased) bits.push(`${n.erased} partly erased strokes kept as erased`);
+			row.createDiv({ text: bits.join(' · '), cls: 'foolscap-import-detail' });
+			for (const s of n.skipped) row.createDiv({ text: `Left out: ${s}.`, cls: 'foolscap-import-problem' });
+		}
+		el.createEl('p', { text: 'Nothing was changed in Noteful. Keep the originals until you have looked these over.', cls: 'foolscap-import-detail' });
+	}
+
+	onClose(): void {
+		this.contentEl.empty();
+	}
 }
 
 /** What has been read from a notebook's handwriting, sheet by sheet. To look at, and to copy from. */

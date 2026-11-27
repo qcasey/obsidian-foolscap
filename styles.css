@@ -1151,3 +1151,23 @@ svg.foolscap-pen-icon {
 .internal-embed:has(.foolscap-embed) .metadata-container {
 	display: none;
 }
+
+/* ---- import report ---- */
+
+.foolscap-import-row {
+	margin-bottom: 12px;
+}
+
+.foolscap-import-name {
+	font-weight: 600;
+}
+
+.foolscap-import-detail {
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.foolscap-import-problem {
+	color: var(--text-warning, var(--text-accent));
+	font-size: var(--font-ui-small);
+}

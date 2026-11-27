@@ -20,9 +20,10 @@ import {
 } from 'obsidian';
 import { FILE_EXT, PROTOCOL_ACTION, VIEW_TYPE } from './constants';
 import { exportPdf, exportPng, type ExportHost } from './export/export';
+import { importNoteful, type ImportReport } from './import/noteful';
 import { NEW_HEAD, PROPERTY, readBlock, writeMarkdown } from './model/markdown';
 import { emptyNotebook, parse, type Notebook } from './model/notebook';
-import { editMarkdown, pickFile, pickPhoto, TextModal } from './obsidian/modals';
+import { editMarkdown, ImportModal, pickFile, pickFiles, pickPhoto, TextModal } from './obsidian/modals';
 import { NotebookView } from './obsidian/notebook-view';
 import { Reading } from './obsidian/reading';
 import { paperLook } from './paper/paper';
@@ -144,6 +145,7 @@ export default class FoolscapPlugin extends Plugin {
 				return true;
 			},
 		});
+		this.addCommand({ id: 'import-noteful', name: 'Import notebooks from Noteful', callback: () => void this.importFromNoteful() });
 		this.addCommand({ id: 'convert-all', name: 'Convert all old-format notebooks to Markdown notebooks', callback: () => void this.convertAll() });
 		this.addCommand({
 			id: 'toggle-diagnostics',
@@ -435,6 +437,36 @@ export default class FoolscapPlugin extends Plugin {
 			new Notice(`Could not convert ${file.name}: ${e instanceof Error ? e.message : String(e)}`);
 			return null;
 		}
+	}
+
+	/**
+	 * Pick exported `.noteful` files and make a notebook from each. Done once, so it lives
+	 * in the command palette and the settings tab rather than on the toolbar.
+	 */
+	async importFromNoteful(): Promise<void> {
+		const files = await pickFiles(activeDocument);
+		if (!files.length) return;
+		const notice = new Notice(`Importing ${files.length} file${files.length === 1 ? '' : 's'}…`, 0);
+		const results: { name: string; report: ImportReport | null; error?: string; path?: string }[] = [];
+		const dir = this.settings.folder || this.app.fileManager.getNewFileParent('').path;
+		try {
+			if (dir && dir !== '/' && !this.app.vault.getAbstractFileByPath(dir)) await this.app.vault.createFolder(dir);
+		} catch {
+			// Created meanwhile, or not creatable: the write below will say which.
+		}
+		for (const file of files) {
+			// Named for the file, which Noteful has already made safe to be a file name.
+			const name = file.name.replace(/\.noteful$/i, '').replace(/[\\/:*?"<>|#^[\]]/g, '-').trim() || 'Noteful notebook';
+			try {
+				const { notebook, report } = importNoteful(new Uint8Array(await file.arrayBuffer()), this.settings.page);
+				const made = await this.app.vault.create(this.freePath(dir, name, 'md'), writeMarkdown(notebook, NEW_HEAD));
+				results.push({ name: made.basename, report, path: made.path });
+			} catch (e) {
+				results.push({ name, report: null, error: e instanceof Error ? e.message : String(e) });
+			}
+		}
+		notice.hide();
+		new ImportModal(this.app, results, (path) => void this.app.workspace.getLeaf(true).setViewState({ type: VIEW_TYPE, state: { file: path }, active: true })).open();
 	}
 
 	private async convertAll(): Promise<void> {

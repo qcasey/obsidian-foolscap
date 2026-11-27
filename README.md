@@ -23,7 +23,7 @@ With [BRAT](https://github.com/TfTHacker/obsidian42-brat): **Add beta plugin** �
   - **Zoom**: off by default, so a stray pinch does nothing. On, a two-finger pinch (or ctrl-scroll, or a trackpad pinch) zooms up to 5×; "Fit" appears when you are back at the full page width.
 - Every slider has a − and + beside it for single steps.
 - **Fingers scroll, the pen writes.** A mouse writes too, without pressure. A hovering Pencil shows the nib where it will land, at the nib's own shape and angle.
-- **Auto paper** shows one paper on a light theme and another on a dark one (white or yellow by day; true black or grey at night). Ink is stored by name, so navy written on yellow paper becomes a pale blue on black. Colours of your own are stored as they are and do not change with the paper.
+- **Auto paper** shows one paper on a light theme and another on a dark one (white or yellow by day; true black or grey at night). Ink is stored by name, so navy written on yellow paper becomes a pale blue on black. A colour of your own keeps its one value by day; on night paper a dark one is shown at the opposite lightness so it stays readable.
 - **Embedding**: `![[My notebook]]` in any note shows the notebook's ink there, cropped to what is written.
 - **Export**: *Export as PDF* and *Export as PNG* in the notebook's ⋯ menu (and as commands) write a file beside the notebook. The PDF is A4 pages; each page is a 200 dpi picture, with the handwriting text (below) laid invisibly over it so the PDF can be searched.
 
@@ -35,6 +35,18 @@ Obsidian's search cannot read ink. If you set up a reader (Settings → Handwrit
 - A page is read about a minute after you stop writing on it (or only on command, if you prefer), by sending a picture of that page to the reader: an **Ollama** server of your own with a vision model, or **Claude** through the Anthropic API with your own key. With no reader set up, nothing is sent anywhere.
 - *Show handwriting text* shows what has been read. A misread word can be corrected by opening the notebook as Markdown and editing the text at the bottom; it is kept until that page's ink changes.
 - `[[My notebook#Page 3]]` links to a page.
+
+## Importing from Noteful
+
+*Foolscap: Import notebooks from Noteful* (command palette, or Settings → Import) takes notebooks exported from Noteful in its own `.noteful` format and makes a notebook from each. In Noteful, export a notebook, or everything at once, as "Noteful format".
+
+- Strokes are brought across as they were captured: every point, the width of the line at every point, the colour, and the parts you had erased stay erased. Checked against Noteful's own PDF export, the ink lands in the same place at the same weight.
+- Each Noteful page is fitted to the width of the page, so writing is the size on screen it was in Noteful, and the pages follow one another down one endless sheet.
+- The notebook takes its ruling from the paper most of its pages used. Pages that used a different ruling keep their writing, but it will not sit on the lines.
+- The cover is left out unless something is written on it. Typed text, pictures and shapes are not imported; the report after an import says how many there were, and anything else it could not read.
+- Nothing is changed in Noteful.
+
+The format is undocumented and was worked out from exported notebooks (Noteful 1.5), so a later version of the app may write something this does not know. It says so rather than guessing.
 
 ## Pencil squeeze
 

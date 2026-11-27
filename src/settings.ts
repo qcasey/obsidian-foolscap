@@ -266,6 +266,12 @@ export class FoolscapSettingTab extends PluginSettingTab {
 				}),
 			);
 
+		new Setting(containerEl).setName('Import').setHeading();
+		new Setting(containerEl)
+			.setName('Import from Noteful')
+			.setDesc('Choose notebooks exported from Noteful (its own .noteful format) and a notebook is made from each, with its pages in order down one sheet. Nothing is changed in Noteful.')
+			.addButton((b) => b.setButtonText('Choose files').onClick(() => void this.plugin.importFromNoteful()));
+
 		new Setting(containerEl).setName('Pencil').setHeading();
 
 		const squeeze = new Setting(containerEl)

@@ -492,3 +492,183 @@ test('the reader asks each backend the way it expects, and reads the answer', as
 	reply = { status: 401, json: { error: { message: 'bad key' } } };
 	await assert.rejects(claude.read('BBBB'), /API key/);
 });
+
+// ------------------------------------------------------------------ importing from Noteful
+
+import { inkColor } from '../src/ink/colors';
+import { importNoteful, unerased } from '../src/import/noteful';
+
+/** Builds a file in Noteful's export format, as far as the importer reads it. */
+class NotefulFile {
+	static cat(...parts: (Uint8Array | number[])[]): Uint8Array {
+		const all = parts.map((p) => (p instanceof Uint8Array ? p : new Uint8Array(p)));
+		const out = new Uint8Array(all.reduce((n, p) => n + p.length, 0));
+		let at = 0;
+		for (const p of all) {
+			out.set(p, at);
+			at += p.length;
+		}
+		return out;
+	}
+	static num(bytes: number, write: (v: DataView) => void): Uint8Array {
+		const b = new Uint8Array(bytes);
+		write(new DataView(b.buffer));
+		return b;
+	}
+	static u16 = (n: number) => NotefulFile.num(2, (v) => v.setUint16(0, n));
+	static u32 = (n: number) => NotefulFile.num(4, (v) => v.setUint32(0, n));
+	static u64 = (n: number) => NotefulFile.num(8, (v) => v.setBigUint64(0, BigInt(n)));
+	static f32 = (n: number) => NotefulFile.num(4, (v) => v.setFloat32(0, n));
+	static f64 = (n: number) => NotefulFile.num(8, (v) => v.setFloat64(0, n));
+	static str(s: string): Uint8Array {
+		const b = new TextEncoder().encode(s);
+		return NotefulFile.cat(NotefulFile.u32(b.length), b);
+	}
+	static field = (id: number, type: number, ...payload: (Uint8Array | number[])[]) => NotefulFile.cat(NotefulFile.u16(id), NotefulFile.u16(type), ...payload);
+	static text = (id: number, s: string) => NotefulFile.field(id, 0x0005, NotefulFile.str(s));
+	static group = (id: number, ...fields: Uint8Array[]) => {
+		const body = NotefulFile.cat(...fields);
+		return NotefulFile.field(id, 0x0007, NotefulFile.u32(body.length), body);
+	};
+	static texts = (id: number, list: string[]) => NotefulFile.field(id, 0x0405, NotefulFile.u32(list.length), ...list.map(NotefulFile.str));
+	static ints = (id: number, list: number[]) => NotefulFile.field(id, 0x0402, NotefulFile.u32(list.length), ...list.map(NotefulFile.u64));
+	static groups = (id: number, list: Uint8Array[]) => NotefulFile.field(id, 0x0407, NotefulFile.u32(list.length), ...list.map((g) => NotefulFile.cat(NotefulFile.u32(g.length), g)));
+
+	static pen(r: number, g: number, b: number, highlighter = false): Uint8Array {
+		return NotefulFile.cat([0xf1, 2], NotefulFile.f64(r), NotefulFile.f64(g), NotefulFile.f64(b), NotefulFile.f64(1), NotefulFile.u16(highlighter ? 1 : 0), new Uint8Array(8));
+	}
+
+	/** A stroke of x, y, half-width triples. `packed` writes it within its bounds, 16 bits a number, as Noteful does for all but the shortest. */
+	static stroke(pts: number[], o: { pressure?: boolean; mask?: number[]; size?: number } = {}): Uint8Array {
+		const pressure = o.pressure !== false;
+		const n = pts.length / 3;
+		const head = NotefulFile.cat([0xf1, 1], new Uint8Array(8), NotefulFile.u16((pressure ? 1 : 0) | (o.mask ? 2 : 0)), new Uint8Array(24), NotefulFile.u32(0), NotefulFile.f64(o.size ?? 1.2), NotefulFile.u64(n));
+		const mask = o.mask ? NotefulFile.cat(NotefulFile.u64(o.mask.length / 2), ...o.mask.map(NotefulFile.f32)) : new Uint8Array(0);
+		const col = (k: number) => pts.filter((_, i) => i % 3 === k);
+		const chans = pressure ? [0, 1, 2] : [0, 1];
+		if (n < 4) return NotefulFile.cat(head, mask, ...Array.from({ length: n }, (_, i) => NotefulFile.cat(...chans.map((k) => NotefulFile.f32(pts[i * 3 + k] as number)))));
+		const lo = chans.map((k) => Math.min(...col(k)));
+		const range = chans.map((k, j) => Math.max(...col(k)) - (lo[j] as number) || 1);
+		const bounds = chans.map((_, j) => NotefulFile.cat(NotefulFile.f32(lo[j] as number), NotefulFile.f32(range[j] as number)));
+		const data = Array.from({ length: n }, (_, i) => NotefulFile.cat(...chans.map((k, j) => NotefulFile.u16(Math.round((((pts[i * 3 + k] as number) - (lo[j] as number)) / (range[j] as number)) * 65535)))));
+		return NotefulFile.cat(head, mask, ...bounds, ...data);
+	}
+
+	static build(title: string, pages: { key: string; ink?: Uint8Array[]; cover?: boolean; lh?: number; w?: number; h?: number; things?: number }[]): Uint8Array {
+		const parts: { id: string; bytes: Uint8Array }[] = [];
+		parts.push({ id: 'n:DOC', bytes: NotefulFile.cat(NotefulFile.text(1, 'DOC'), NotefulFile.field(3, 0x0805, NotefulFile.str(title), new Uint8Array(8))) });
+		const inks: string[] = [];
+		const structs = pages.map((p, i) => {
+			const inkId = p.ink ? `INK${i}` : '';
+			if (p.ink) {
+				inks.push(inkId);
+				const blob = NotefulFile.cat(...p.ink);
+				const things = NotefulFile.group(5, NotefulFile.texts(1, []), NotefulFile.groups(0, Array.from({ length: p.things ?? 0 }, () => NotefulFile.field(1, 0x0421, [1, 2, 3]))));
+				parts.push({ id: inkId, bytes: NotefulFile.cat(NotefulFile.field(1, 0x0002, NotefulFile.u64(288)), NotefulFile.field(2, 0x0006, NotefulFile.u32(blob.length), blob), NotefulFile.ints(3, []), things) });
+			}
+			const size = NotefulFile.field(0, 0x0011, new Uint8Array(6), NotefulFile.f64(p.w ?? 1450), NotefulFile.f64(p.h ?? 1122));
+			const paper = JSON.stringify({ lh: p.lh ?? 28, lw: 0.5, name: 'Ruled', pc: 0xfefcee });
+			const setup = NotefulFile.cat(size, NotefulFile.text(5, p.cover ? 'cb.cover' : 'cb.simpleline'), NotefulFile.text(6, paper));
+			return NotefulFile.cat(
+				NotefulFile.text(1, `PAGE${i}`),
+				NotefulFile.group(2, NotefulFile.text(0, inkId)),
+				NotefulFile.field(4, 0x0807, NotefulFile.u32(setup.length), setup, new Uint8Array(8)),
+				NotefulFile.field(5, 0x0805, NotefulFile.str(p.key), new Uint8Array(8)),
+			);
+		});
+		parts.push({ id: 'd:DOC', bytes: NotefulFile.cat(NotefulFile.text(1, 'DOC'), NotefulFile.group(2, NotefulFile.texts(1, pages.map((_, i) => `PAGE${i}`)), NotefulFile.groups(0, structs))) });
+		let at = 4;
+		const offsets = parts.map((p) => {
+			const o = at;
+			at += p.bytes.length;
+			return o;
+		});
+		const dir = NotefulFile.cat(NotefulFile.texts(2, ['DOC']), NotefulFile.texts(4, inks), NotefulFile.texts(10, parts.map((p) => p.id)), NotefulFile.ints(11, offsets), NotefulFile.ints(12, parts.map((p) => p.bytes.length)));
+		const magic = NotefulFile.u32(0xaabbccde);
+		return NotefulFile.cat(magic, ...parts.map((p) => p.bytes), dir, magic, NotefulFile.u64(at), NotefulFile.u32(dir.length));
+	}
+}
+
+test('a Noteful export imports: pages in order, ink where it was, at the width it had', () => {
+	const N = NotefulFile;
+	// A page 1450 units wide becomes 210 mm, so 100 units is 14.48 mm.
+	const k = 210 / 1450;
+	const curve = [100, 200, 0.8, 110, 205, 0.9, 125, 215, 1.0, 140, 230, 0.7, 150, 250, 0.5];
+	const file = N.build('My notes', [
+		{ key: '+Fb', ink: [N.pen(17 / 255, 4 / 255, 60 / 255), N.stroke([300, 50, 1, 310, 60, 1, 320, 50, 1, 330, 60, 1, 340, 50, 1])] },
+		{ key: '+E0', cover: true, w: 1122, h: 1450 },
+		{ key: '+Fa', ink: [N.pen(17 / 255, 4 / 255, 60 / 255), N.stroke(curve), N.stroke([500, 500, 0.6, 501, 501, 0.6]), N.stroke([10, 10, 0, 20, 20, 0, 30, 10, 0, 40, 20, 0, 50, 10, 0], { pressure: false, size: 1.2 })] },
+		{ key: '+Fz' },
+	]);
+	const { notebook, report } = importNoteful(file, DEFAULT_PAGE);
+	assert.equal(report.title, 'My notes');
+	assert.equal(report.pages, 2, 'the bare cover and the empty last page are left out');
+	assert.equal(report.strokes, 4);
+	assert.deepEqual(report.skipped, []);
+
+	const [a, dot, flat, second] = notebook.strokes;
+	assert.ok(a && dot && flat && second);
+	assert.equal(a.color, '#11043c');
+	// Points land where they were, to the precision Noteful keeps (16 bits across the stroke).
+	for (let i = 0; i < curve.length; i += 3) {
+		assert.ok(Math.abs((a.pts[i] as number) / Q - (curve[i] as number) * k) < 0.02);
+		assert.ok(Math.abs((a.pts[i + 1] as number) / Q - (curve[i + 1] as number) * k) < 0.02);
+		// The third number is a half-width: the line is twice that wide.
+		assert.ok(Math.abs((a.pts[i + 2] as number) / Q - (curve[i + 2] as number) * 2 * k) < 0.011);
+	}
+	assert.equal(dot.pts.length, 6, 'a two-point dot survives');
+	// A pen without pressure draws at its size, which Noteful gives in points: 1.2 pt is 2.2 units.
+	assert.ok(Math.abs((flat.pts[2] as number) / Q - 1.2 * (132 / 72) * k) < 0.011);
+
+	// The page keyed +Fb comes second, a whole number of lines further down.
+	assert.equal(notebook.page.ruling, 'ruled');
+	assert.ok(Math.abs(notebook.page.spacing - 28 * (132 / 72) * k) < 0.001);
+	const top = (second.pts[1] as number) / Q - 50 * k;
+	assert.ok(top > 1122 * k, 'below the whole of the first page');
+	assert.ok(Math.abs(top / notebook.page.spacing - Math.round(top / notebook.page.spacing)) < 0.01);
+	assert.equal(notebook.page.layout, 'scroll');
+	assert.equal(notebook.page.day, 'yellow');
+	assert.equal(notebook.page.margin, false);
+});
+
+test('Noteful: erased parts stay erased, highlights stay highlights, and what cannot be read is reported', () => {
+	const N = NotefulFile;
+	// Five points, four segments. The middle of the stroke was rubbed out: from a third of the way along the second segment to two thirds along the third.
+	const line = [0, 0, 1, 30, 0, 1, 60, 0, 1, 90, 0, 1, 120, 0, 1];
+	const mask = [0, 0, 1, 2 / 3, 2 / 3, 1, 0, 0];
+	const pieces = unerased(line, mask);
+	assert.equal(pieces.length, 2);
+	assert.deepEqual(pieces[0]?.filter((_, i) => i % 3 === 0).map(Math.round), [0, 30, 40]);
+	assert.deepEqual(pieces[1]?.filter((_, i) => i % 3 === 0).map(Math.round), [80, 90, 120]);
+	assert.deepEqual(unerased(line, [0, 0, 0, 0, 0, 0, 0, 0]).length, 1, 'nothing erased: one whole stroke');
+	assert.deepEqual(unerased(line, [1, 1, 1, 1, 1, 1, 1, 1]), [], 'all erased: nothing');
+
+	const file = N.build('Mixed', [
+		{ key: 'a', cover: true, w: 1122, h: 1450, ink: [N.pen(0, 0, 0), N.stroke([5, 5, 2, 6, 6, 2, 7, 7, 2])] },
+		{ key: 'b', lh: 16, things: 2, ink: [N.pen(0, 0, 0), N.stroke(line, { mask }), N.pen(1, 0.97, 0.41, true), N.stroke([0, 9, 6, 50, 9, 6, 100, 9, 6, 150, 9, 6, 200, 9, 6], { pressure: false, size: 12 })] },
+		{ key: 'c', lh: 28, ink: [N.pen(0, 0, 0), N.stroke([1, 1, 1, 2, 2, 1]), new Uint8Array([0xf1, 9, 0, 0])] },
+	]);
+	const { notebook, report } = importNoteful(file, DEFAULT_PAGE);
+	assert.equal(report.pages, 3, 'a cover with writing on it is kept');
+	assert.equal(report.erased, 1);
+	assert.equal(report.highlights, 1);
+	assert.equal(notebook.strokes.filter((s) => s.hl)[0]?.color, 'hl-yellow');
+	assert.equal(report.strokes, 5, 'cover stroke, two pieces of the erased one, the highlight, and the stroke before the unknown record');
+	assert.equal(report.skipped.length, 3);
+	assert.ok(report.skipped.some((s) => s.includes('2 things')));
+	assert.ok(report.skipped.some((s) => s.includes('ruling')));
+	assert.ok(report.skipped.some((s) => s.includes('not a pen stroke')));
+
+	assert.throws(() => importNoteful(new TextEncoder().encode('{"not":"noteful"} and some more padding'), DEFAULT_PAGE), /not a Noteful notebook/);
+	// A file cut short has lost its contents list.
+	assert.throws(() => importNoteful(file.slice(0, file.length - 40), DEFAULT_PAGE));
+});
+
+test('a dark ink of your own turns light on night paper, and stays itself by day', () => {
+	assert.equal(inkColor('#11043c', false), '#11043c');
+	const night = inkColor('#11043c', true);
+	const lum = (h: string) => [1, 3, 5].reduce((n, i) => n + parseInt(h.slice(i, i + 2), 16), 0) / 3;
+	assert.ok(lum(night) > 180, `${night} should be light`);
+	assert.equal(inkColor('#ffe680', true), '#ffe680', 'already light: left alone');
+	assert.equal(inkColor('navy', true), '#aeb8ff');
+});

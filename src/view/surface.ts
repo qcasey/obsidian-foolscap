@@ -1033,6 +1033,7 @@ export class Surface {
 			const t: (Touch & { touchType?: string }) | undefined = touches[i];
 			if (!t) continue;
 			if (t.touchType !== 'stylus') stylus = false;
+			else this.hud?.position('touch', t.clientX, t.clientY);
 			if (Math.max(t.radiusX || 0, t.radiusY || 0) >= PALM_RADIUS) palm = true;
 		}
 		if (stylus) {
@@ -1101,6 +1102,7 @@ export class Surface {
 
 		if (this.hud) {
 			this.hud.sample(parent);
+			for (const s of samples) this.hud.position('pointer', s.clientX, s.clientY, s.timeStamp);
 			this.hud.event(samples.length, performance.now() - started);
 		}
 	}

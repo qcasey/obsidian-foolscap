@@ -5,9 +5,13 @@
 // A piece is final the moment the next point arrives, so the painter only ever appends
 // placements. It never returns to one it has already made.
 //
-// Geometry is the sweep of the nib: at every placement the nib's ellipse, plus the convex
-// hull joining it to the one before. All shapes wind the same way, so filling them as one
-// path with the non-zero rule gives their exact union and a single clean antialiased edge.
+// Geometry is the sweep of the nib: the area the nib's ellipse covers as it moves from
+// each placement to the next. It is traced as one outline: out along one side of the
+// line, round the far end, back along the other. One outline and not a pile of ellipses
+// and the quadrilaterals between them, because browsers disagree about a pile. Chrome
+// works out the union of overlapping shapes in a path and antialiases its edge once.
+// Safari, and so the iPad, adds up each shape's share of a pixel, and where many shapes
+// share an edge the edge pixels fill up: the line comes out heavier and its edge hard.
 
 const TAU = Math.PI * 2;
 
@@ -54,6 +58,9 @@ export function nibsBox(nibs: ArrayLike<number>, from: number, to: number, box: 
 	}
 }
 
+/** A join turning less than this (radians) is drawn as a straight chord: the arc it replaces bulges by under 1% of the nib. */
+const CHORD = 0.25;
+
 /** Turns nib placements into path geometry for one nib shape. */
 export class Sweep {
 	private readonly round: boolean;
@@ -62,100 +69,180 @@ export class Sweep {
 	private readonly cos: number;
 	private readonly sin: number;
 
+	/** The run being outlined, in page units: x, y, r … */
+	private chain: number[] = [];
+	/** Per segment of the chain: direction angle and half-spread of the tangent points, in nib space */
+	private dir: number[] = [];
+	private spread: number[] = [];
+
 	constructor(nib: Nib) {
 		this.aspect = Math.min(1, Math.max(0.05, nib.aspect));
 		this.round = this.aspect > 0.995;
-		// Canvas y points down, so a counter-clockwise pen angle is a negative rotation.
 		this.rot = (-nib.angle * Math.PI) / 180;
 		this.cos = Math.cos(this.rot);
 		this.sin = Math.sin(this.rot);
 	}
 
-	/** Every placement in a flat x, y, r list, joined in order. */
+	/** Every placement in a flat x, y, r list, as one outline. */
 	trace(path: Path2D, nibs: ArrayLike<number>): void {
-		const n = nibs.length;
-		if (n < 3) return;
-		this.stamp(path, nibs[0] as number, nibs[1] as number, nibs[2] as number);
-		for (let i = 3; i + 2 < n; i += 3) {
-			this.join(path, nibs[i - 3] as number, nibs[i - 2] as number, nibs[i - 1] as number, nibs[i] as number, nibs[i + 1] as number, nibs[i + 2] as number);
-			this.stamp(path, nibs[i] as number, nibs[i + 1] as number, nibs[i + 2] as number);
-		}
+		const n = Math.floor(nibs.length / 3);
+		if (n < 1) return;
+		this.begin();
+		for (let i = 0; i < n; i++) this.extend(nibs[i * 3] as number, nibs[i * 3 + 1] as number, nibs[i * 3 + 2] as number);
+		this.close(path, true, true);
 	}
 
-	/** Only the placements that reach into `box`, with their joins. Returns false if there were none. */
-	traceIn(path: Path2D, nibs: ArrayLike<number>, box: Box): boolean {
-		const n = nibs.length;
+	/**
+	 * Only the stretches that reach into `box`, each as its own outline, cut square where
+	 * it leaves. `tail` (placements continuing from the last one, which it repeats) is
+	 * drawn as part of the same outline. Returns false if nothing reached the box.
+	 */
+	traceIn(path: Path2D, nibs: ArrayLike<number>, box: Box, tail?: ArrayLike<number> | null): boolean {
+		const n = Math.floor(nibs.length / 3);
 		let any = false;
+		let open = false;
 		let prevIn = false;
-		for (let i = 0; i + 2 < n; i += 3) {
-			const x = nibs[i] as number;
-			const y = nibs[i + 1] as number;
-			const r = nibs[i + 2] as number;
+		for (let i = 0; i < n; i++) {
+			const x = nibs[i * 3] as number;
+			const y = nibs[i * 3 + 1] as number;
+			const r = nibs[i * 3 + 2] as number;
 			const here = x + r >= box.minX && x - r <= box.maxX && y + r >= box.minY && y - r <= box.maxY;
-			if (i > 0 && (here || prevIn)) {
-				this.join(path, nibs[i - 3] as number, nibs[i - 2] as number, nibs[i - 1] as number, x, y, r);
-			}
 			if (here) {
-				this.stamp(path, x, y, r);
+				if (!open) {
+					this.begin();
+					open = true;
+					// One placement back, so the piece that enters the box is whole.
+					if (i > 0) this.extend(nibs[i * 3 - 3] as number, nibs[i * 3 - 2] as number, nibs[i * 3 - 1] as number);
+					this.first = i > 0 ? i - 1 : 0;
+				}
+				this.extend(x, y, r);
 				any = true;
+			} else if (prevIn) {
+				// One placement on, then the run is over.
+				this.extend(x, y, r);
+				this.close(path, this.first === 0, false);
+				open = false;
 			}
 			prevIn = here;
+		}
+		const more = tail && tail.length >= 6;
+		if (open) {
+			if (more) for (let i = 3; i + 2 < tail.length; i += 3) this.extend(tail[i] as number, tail[i + 1] as number, tail[i + 2] as number);
+			this.close(path, this.first === 0, true);
+		} else if (more) {
+			this.trace(path, tail);
 		}
 		return any;
 	}
 
-	/** The nib itself at (x, y) with half-width r. */
-	private stamp(path: Path2D, x: number, y: number, r: number): void {
-		if (this.round) {
-			path.moveTo(x + r, y);
-			path.arc(x, y, r, 0, TAU);
-		} else {
-			path.moveTo(x + r * this.cos, y + r * this.sin);
-			path.ellipse(x, y, r, r * this.aspect, this.rot, 0, TAU);
+	private first = 0;
+
+	private begin(): void {
+		this.chain.length = 0;
+	}
+
+	/** Add a placement to the run, unless it adds nothing (it sits inside its neighbour, or the neighbour inside it). */
+	private extend(x: number, y: number, r: number): void {
+		const c = this.chain;
+		while (c.length) {
+			const k = c.length - 3;
+			const d = this.span(x - (c[k] as number), y - (c[k + 1] as number));
+			const pr = c[k + 2] as number;
+			if (d + r <= pr + 1e-9) return;
+			if (d + pr <= r + 1e-9) c.length = k;
+			else break;
 		}
+		c.push(x, y, r);
+	}
+
+	/** Length of an offset measured in nib space, where the nib is a circle. */
+	private span(dx: number, dy: number): number {
+		if (this.round) return Math.hypot(dx, dy);
+		return Math.hypot(dx * this.cos + dy * this.sin, (-dx * this.sin + dy * this.cos) / this.aspect);
+	}
+
+	private close(path: Path2D, capStart: boolean, capEnd: boolean): void {
+		const c = this.chain;
+		const m = c.length / 3 - 1; // segments
+		if (m < 0) return;
+		if (m === 0) {
+			this.arc(path, 0, 0, TAU, false, true);
+			path.closePath();
+			return;
+		}
+		const dir = this.dir;
+		const spread = this.spread;
+		for (let i = 0; i < m; i++) {
+			let dx = (c[i * 3 + 3] as number) - (c[i * 3] as number);
+			let dy = (c[i * 3 + 4] as number) - (c[i * 3 + 1] as number);
+			if (!this.round) {
+				const u = dx * this.cos + dy * this.sin;
+				dy = (-dx * this.sin + dy * this.cos) / this.aspect;
+				dx = u;
+			}
+			const len = Math.hypot(dx, dy);
+			dir[i] = Math.atan2(dy, dx);
+			// Both nibs touch their shared outer tangents at the same angle either side of the direction of travel.
+			spread[i] = Math.acos(Math.max(-1, Math.min(1, ((c[i * 3 + 2] as number) - (c[i * 3 + 5] as number)) / len)));
+		}
+
+		// Out along one side …
+		let a = (dir[0] as number) - (spread[0] as number);
+		this.point(path, 0, a, true);
+		for (let i = 0; i < m; i++) {
+			this.point(path, i + 1, a, false);
+			if (i + 1 < m) a = this.turn(path, i + 1, a, (dir[i + 1] as number) - (spread[i + 1] as number));
+		}
+		// … around the far end …
+		const far = (dir[m - 1] as number) + (spread[m - 1] as number);
+		if (capEnd) this.arc(path, m, a, far, false, false);
+		else this.point(path, m, far, false);
+		// … and back along the other.
+		a = far;
+		for (let i = m - 1; i >= 0; i--) {
+			this.point(path, i, a, false);
+			if (i > 0) a = this.turn(path, i, a, (dir[i - 1] as number) + (spread[i - 1] as number));
+		}
+		if (capStart) this.arc(path, 0, a, (dir[0] as number) - (spread[0] as number) + TAU, false, false);
 		path.closePath();
 	}
 
-	/** The quadrilateral between two nibs' outer tangents: with the nibs themselves, their convex hull. */
-	private join(path: Path2D, ax: number, ay: number, ar: number, bx: number, by: number, br: number): void {
-		// Work where the nib is a circle: rotate to its axes and stretch the short one.
-		let dx = bx - ax;
-		let dy = by - ay;
+	/** Go round placement `i` from nib angle `from` to `to` the short way. Returns `to`. */
+	private turn(path: Path2D, i: number, from: number, to: number): number {
+		let d = (to - from) % TAU;
+		if (d > Math.PI) d -= TAU;
+		else if (d < -Math.PI) d += TAU;
+		if (Math.abs(d) > CHORD) this.arc(path, i, from, from + d, d < 0, false);
+		else this.point(path, i, to, false);
+		return to;
+	}
+
+	/** The point of placement `i`'s nib at nib angle `a`. */
+	private point(path: Path2D, i: number, a: number, move: boolean): void {
+		const c = this.chain;
+		const r = c[i * 3 + 2] as number;
+		let px = r * Math.cos(a);
+		let py = r * Math.sin(a);
 		if (!this.round) {
-			const u = dx * this.cos + dy * this.sin;
-			const v = (-dx * this.sin + dy * this.cos) / this.aspect;
-			dx = u;
-			dy = v;
+			py *= this.aspect;
+			const qx = px * this.cos - py * this.sin;
+			py = px * this.sin + py * this.cos;
+			px = qx;
 		}
-		const len = Math.hypot(dx, dy);
-		// If one nib swallows the other there is nothing between them to fill.
-		if (len <= Math.abs(ar - br) + 1e-9) return;
-		const ux = dx / len;
-		const uy = dy / len;
-		// The outer tangents of two circles leave both at the same angle.
-		const s = (ar - br) / len;
-		const c = Math.sqrt(1 - s * s);
-		let lx = s * ux + c * uy;
-		let ly = s * uy - c * ux;
-		let rx = s * ux - c * uy;
-		let ry = s * uy + c * ux;
-		if (!this.round) {
-			const k = this.aspect;
-			const cs = this.cos;
-			const sn = this.sin;
-			const l1 = lx * cs - ly * k * sn;
-			ly = lx * sn + ly * k * cs;
-			lx = l1;
-			const r1 = rx * cs - ry * k * sn;
-			ry = rx * sn + ry * k * cs;
-			rx = r1;
-		}
-		// Wound the same way as the ellipses, so overlaps add rather than cancel.
-		path.moveTo(ax + ar * lx, ay + ar * ly);
-		path.lineTo(bx + br * lx, by + br * ly);
-		path.lineTo(bx + br * rx, by + br * ry);
-		path.lineTo(ax + ar * rx, ay + ar * ry);
-		path.closePath();
+		px += c[i * 3] as number;
+		py += c[i * 3 + 1] as number;
+		if (move) path.moveTo(px, py);
+		else path.lineTo(px, py);
+	}
+
+	private arc(path: Path2D, i: number, from: number, to: number, anticlockwise: boolean, move: boolean): void {
+		const c = this.chain;
+		const x = c[i * 3] as number;
+		const y = c[i * 3 + 1] as number;
+		const r = c[i * 3 + 2] as number;
+		if (move) this.point(path, i, from, true);
+		if (this.round) path.arc(x, y, r, from, to, anticlockwise);
+		else path.ellipse(x, y, r, r * this.aspect, this.rot, from, to, anticlockwise);
 	}
 }
 

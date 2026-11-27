@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cut, touches } from '../src/ink/erase';
-import { StrokePainter, Sweep } from '../src/ink/painter';
+import { emptyBox, nibsBox, StrokePainter, Sweep } from '../src/ink/painter';
 import { PEN_IDS, PENS } from '../src/ink/pens';
 import { Q, Shaper } from '../src/ink/shaper';
 import { DEFAULT_PAGE, emptyNotebook, parse, serialize, boxOf, type Stroke } from '../src/model/notebook';
@@ -35,32 +35,81 @@ function scrawl(n = 400): Sample[] {
 }
 
 /** Stands in for the browser's Path2D and records the polygons drawn into it. */
+/** Records a path as closed polygons, arcs flattened finely. */
 class FakePath {
 	polys: [number, number][][] = [];
-	arcs = 0;
 	moveTo(x: number, y: number): void {
 		this.polys.push([[x, y]]);
 	}
 	lineTo(x: number, y: number): void {
 		this.polys[this.polys.length - 1]?.push([x, y]);
 	}
-	arc(): void {
-		this.arcs++;
+	arc(x: number, y: number, r: number, from: number, to: number, anticlockwise = false): void {
+		this.ellipse(x, y, r, r, 0, from, to, anticlockwise);
 	}
-	ellipse(): void {
-		this.arcs++;
+	ellipse(x: number, y: number, rx: number, ry: number, rot: number, from: number, to: number, anticlockwise = false): void {
+		const turn = Math.PI * 2;
+		let d = to - from;
+		if (!anticlockwise) {
+			if (d < 0) d = (d % turn) + turn;
+			if (d > turn) d = turn;
+		} else {
+			if (d > 0) d = (d % turn) - turn;
+			if (d < -turn) d = -turn;
+		}
+		const n = Math.max(2, Math.ceil(Math.abs(d) / 0.05));
+		const c = Math.cos(rot);
+		const sn = Math.sin(rot);
+		for (let i = 0; i <= n; i++) {
+			const a = from + (d * i) / n;
+			const px = rx * Math.cos(a);
+			const py = ry * Math.sin(a);
+			this.lineTo(x + px * c - py * sn, y + px * sn + py * c);
+		}
 	}
 	closePath(): void {}
+
+	/** How many times the path winds round a point, all outlines together. */
+	winding(x: number, y: number): number {
+		let w = 0;
+		for (const poly of this.polys) {
+			for (let i = 0; i < poly.length; i++) {
+				const p = poly[i] as [number, number];
+				const q = poly[(i + 1) % poly.length] as [number, number];
+				if (p[1] <= y) {
+					if (q[1] > y && (q[0] - p[0]) * (y - p[1]) - (x - p[0]) * (q[1] - p[1]) > 0) w++;
+				} else if (q[1] <= y && (q[0] - p[0]) * (y - p[1]) - (x - p[0]) * (q[1] - p[1]) < 0) w--;
+			}
+		}
+		return w;
+	}
 }
 
-function shoelace(poly: [number, number][]): number {
-	let a = 0;
-	for (let i = 0; i < poly.length; i++) {
-		const p = poly[i] as [number, number];
-		const q = poly[(i + 1) % poly.length] as [number, number];
-		a += p[0] * q[1] - q[0] * p[1];
+/** How far inside the swept nib a point is: under 1 means the nib passed over it. By definition, not by outline. */
+function sweptOver(nibs: number[], nib: { aspect: number; angle: number }, x: number, y: number): number {
+	const rot = (-nib.angle * Math.PI) / 180;
+	const c = Math.cos(rot);
+	const sn = Math.sin(rot);
+	const k = Math.min(1, Math.max(0.05, nib.aspect));
+	// In the nib's own frame it is a circle, and the sweep between two placements is the hull of two circles.
+	const to = (px: number, py: number): [number, number] => [px * c + py * sn, (-px * sn + py * c) / k];
+	const [qx, qy] = to(x, y);
+	let best = Infinity;
+	for (let i = 0; i + 2 < nibs.length; i += 3) {
+		const [ax, ay] = to(nibs[i] as number, nibs[i + 1] as number);
+		const ar = nibs[i + 2] as number;
+		// Placements sit a fraction of a nib apart, so one this far off cannot decide anything.
+		if (Math.abs(qx - ax) > 3 || Math.abs(qy - ay) > 3) continue;
+		best = Math.min(best, Math.hypot(qx - ax, qy - ay) / ar);
+		if (i + 5 >= nibs.length) continue;
+		const [bx, by] = to(nibs[i + 3] as number, nibs[i + 4] as number);
+		const br = nibs[i + 5] as number;
+		// Any circle on the way from one to the other, radius changing evenly, lies in the hull.
+		for (let t = 0.05; t < 1; t += 0.05) {
+			best = Math.min(best, Math.hypot(qx - (ax + (bx - ax) * t), qy - (ay + (by - ay) * t)) / (ar + (br - ar) * t));
+		}
 	}
-	return a / 2;
+	return best;
 }
 
 test('the shaper never revises a point it has emitted', () => {
@@ -104,7 +153,26 @@ test('a predicted tip does not disturb the stroke it runs ahead of', () => {
 	assert.deepEqual(p.nibs.slice(0, before.length), before);
 });
 
-test('every shape winds the same way, for every nib', () => {
+/** Lines that head every way, turn back on themselves, cross themselves and change width. */
+function trialLines(): StrokePainter[] {
+	const spiral = new StrokePainter(0.1);
+	for (let i = 0; i < 80; i++) {
+		const a = i * 0.25;
+		spiral.add(20 + Math.cos(a) * (1 + i * 0.04), 20 + Math.sin(a) * (1 + i * 0.04), 0.3 + 0.25 * Math.sin(i * 0.9));
+	}
+	spiral.end();
+	// Out and straight back along the same line, then a sharp corner: the turns an outline finds hardest.
+	const cusp = new StrokePainter(0.1);
+	for (const [x, y, w] of [[10, 10, 0.5], [12, 10, 0.5], [14, 10.2, 0.6], [12, 10.1, 0.4], [10, 10, 0.5], [10, 12, 0.7], [10.2, 10.5, 0.3], [12, 12, 0.5]] as const) cusp.add(x, y, w);
+	cusp.end();
+	// Pressure that jumps, so one placement swallows the next, and a pen that stops dead.
+	const blot = new StrokePainter(0.1);
+	for (const [x, y, w] of [[5, 5, 0.2], [5.05, 5, 1.2], [5.1, 5, 0.2], [5.1, 5, 0.2], [6, 5.5, 0.9], [6.02, 5.5, 0.1], [7, 5, 0.4]] as const) blot.add(x, y, w);
+	blot.end();
+	return [spiral, cusp, blot];
+}
+
+test('the outline is the sweep of the nib: every point the nib passed over, nothing else, and no holes', () => {
 	for (const nib of [
 		{ aspect: 1, angle: 0 },
 		{ aspect: 0.72, angle: 40 },
@@ -112,34 +180,68 @@ test('every shape winds the same way, for every nib', () => {
 		{ aspect: 0.2, angle: -75 },
 		{ aspect: 0.5, angle: 135 },
 	]) {
-		const painter = new StrokePainter(0.1);
-		for (let i = 0; i < 80; i++) {
-			const a = i * 0.25;
-			// A spiral, so the line heads in every direction while its width swells and shrinks.
-			painter.add(20 + Math.cos(a) * (2 + i * 0.1), 20 + Math.sin(a) * (2 + i * 0.1), 0.3 + 0.25 * Math.sin(i * 0.9));
+		for (const painter of trialLines()) {
+			const path = new FakePath();
+			new Sweep(nib).trace(path as unknown as Path2D, painter.nibs);
+			assert.equal(path.polys.length, 1, 'one outline for the whole line');
+			const box = emptyBox();
+			nibsBox(painter.nibs, 0, painter.count, box);
+			let inside = 0;
+			for (let y = box.minY - 0.2; y <= box.maxY + 0.2; y += 0.083) {
+				for (let x = box.minX - 0.2; x <= box.maxX + 0.2; x += 0.083) {
+					const depth = sweptOver(painter.nibs, nib, x, y);
+					const w = path.winding(x, y);
+					// Clear of the edge by a few percent of the nib, where both answers must be certain.
+					if (depth < 0.9) {
+						inside++;
+						// Winding the same way everywhere matters as much as being covered: a browser that
+						// adds up coverage would cancel a part wound backwards against its neighbours.
+						assert.ok(w >= 1, `hole (winding ${w}) at ${x.toFixed(2)}, ${y.toFixed(2)} for nib ${JSON.stringify(nib)}`);
+					} else if (depth > 1.1) {
+						assert.equal(w, 0, `ink outside the sweep at ${x.toFixed(2)}, ${y.toFixed(2)} for nib ${JSON.stringify(nib)}`);
+					}
+				}
+			}
+			assert.ok(inside > 50, 'the line was sampled');
 		}
-		painter.end();
-		const path = new FakePath();
-		new Sweep(nib).trace(path as unknown as Path2D, painter.nibs);
-		const quads = path.polys.filter((p) => p.length === 4);
-		assert.ok(quads.length > 50, 'joins were drawn');
-		// Canvas arcs run clockwise on screen: positive by this measure. Joins must agree, or they would cut holes.
-		for (const q of quads) assert.ok(shoelace(q) > 0, `join wound backwards for nib ${JSON.stringify(nib)}`);
-		assert.equal(path.arcs, painter.count);
 	}
 });
 
-test('tracing a region draws exactly the placements that reach it', () => {
+test('tracing a region draws only the stretch that reaches it, and draws it the same', () => {
+	const nib = { aspect: 0.72, angle: 40 };
 	const painter = new StrokePainter(0.1);
-	for (let i = 0; i <= 100; i++) painter.add(i * 0.2, 5, 0.4);
+	for (let i = 0; i <= 100; i++) painter.add(i * 0.2, 5 + Math.sin(i * 0.3), 0.4);
 	painter.end();
-	const path = new FakePath();
-	const any = new Sweep({ aspect: 1, angle: 0 }).traceIn(path as unknown as Path2D, painter.nibs, { minX: 9, minY: 4, maxX: 11, maxY: 6 });
-	assert.ok(any);
-	assert.ok(path.arcs > 10 && path.arcs < painter.count / 2, `${path.arcs} of ${painter.count}`);
+	const whole = new FakePath();
+	new Sweep(nib).trace(whole as unknown as Path2D, painter.nibs);
+	const part = new FakePath();
+	const box = { minX: 9, minY: 3, maxX: 11, maxY: 7 };
+	assert.ok(new Sweep(nib).traceIn(part as unknown as Path2D, painter.nibs, box));
+	const points = (p: FakePath) => p.polys.reduce((n, poly) => n + poly.length, 0);
+	assert.ok(points(part) < points(whole) / 3, `${points(part)} of ${points(whole)} points`);
+	for (let y = box.minY; y <= box.maxY; y += 0.05) {
+		for (let x = box.minX; x <= box.maxX; x += 0.05) {
+			assert.equal(part.winding(x, y) !== 0, whole.winding(x, y) !== 0, `differs at ${x.toFixed(2)}, ${y.toFixed(2)}`);
+		}
+	}
 	const none = new FakePath();
-	assert.equal(new Sweep({ aspect: 1, angle: 0 }).traceIn(none as unknown as Path2D, painter.nibs, { minX: 9, minY: 40, maxX: 11, maxY: 60 }), false);
-	assert.equal(none.arcs, 0);
+	assert.equal(new Sweep(nib).traceIn(none as unknown as Path2D, painter.nibs, { minX: 9, minY: 40, maxX: 11, maxY: 60 }), false);
+	assert.equal(none.polys.length, 0);
+});
+
+test('a predicted tip joins the ink in one outline', () => {
+	const nib = { aspect: 1, angle: 0 };
+	const painter = new StrokePainter(0.1);
+	for (let i = 0; i <= 20; i++) painter.add(i * 0.2, 5, 0.4);
+	const ahead = painter.fork();
+	ahead.add(4.4, 5.1, 0.4);
+	ahead.add(4.8, 5.3, 0.35);
+	ahead.end();
+	const path = new FakePath();
+	new Sweep(nib).traceIn(path as unknown as Path2D, painter.nibs, { minX: 3, minY: 4, maxX: 6, maxY: 6 }, ahead.nibs);
+	assert.equal(path.polys.length, 1);
+	assert.ok(path.winding(4.6, 5.2) >= 1, 'the tip is drawn');
+	assert.ok(path.winding(3.5, 5) >= 1, 'and so is the ink behind it');
 });
 
 test('a tap leaves a dot', () => {

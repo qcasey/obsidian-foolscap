@@ -71,7 +71,7 @@ A pen is an elliptical nib plus a response to force and speed (`src/ink/pens.ts`
 
 ### Reporting pen feel
 
-`Foolscap: Toggle pen diagnostics` shows a readout in the corner: pointer type and pressure, input events and samples per second, frames per second, and time spent per event. Those numbers say whether the pencil is arriving at 240 Hz, whether the screen is updating at 60 or 120, and whether the plugin is the slow part.
+`Foolscap: Toggle pen diagnostics` shows a readout in the corner: pointer type and pressure, input events and samples per second, frames per second, and time spent per event. Those numbers say whether the pencil is arriving at 240 Hz, whether the screen is updating at 60 or 120, and whether the plugin is the slow part. The last two lines are about the device itself: how finely it reports pen positions, and how its browser fills overlapping shapes (`union` on desktop, `summed` on an iPad, where a stroke built from overlapping pieces would come out heavy and hard-edged; ink is drawn as one outline so that both give the same line).
 
 ## File format
 

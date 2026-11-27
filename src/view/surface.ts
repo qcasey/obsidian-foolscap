@@ -652,8 +652,8 @@ export class Surface {
 	 * Draw the stroke in progress wherever it reaches into `box` (mm). The hot path while writing.
 	 *
 	 * The pixels of `box` are first put back to how they were before the stroke began, then
-	 * every shape of the stroke that reaches them is filled as a single path. Filling them
-	 * together is what keeps the edge clean: separate fills would each antialias the
+	 * the stretch of the stroke that reaches them is filled as a single outline. Filling
+	 * it whole is what keeps the edge clean: separate fills would each antialias the
 	 * same edge pixels again and the line would thicken and roughen as it grew. For a
 	 * highlighter it is also what keeps a stroke that doubles back on itself one even tint.
 	 */
@@ -668,8 +668,8 @@ export class Surface {
 			if (!path) {
 				path = new Path2D();
 				const pad = 3 / t.kx;
-				g.sweep.traceIn(path, g.painter.nibs, { minX: box.minX - pad, minY: box.minY - pad, maxX: box.maxX + pad, maxY: box.maxY + pad });
-				if (tip) g.sweep.trace(path, tip);
+				// The tip rides on the same outline as the ink it continues, so there is no seam where they meet.
+				g.sweep.traceIn(path, g.painter.nibs, { minX: box.minX - pad, minY: box.minY - pad, maxX: box.maxX + pad, maxY: box.maxY + pad }, tip);
 			}
 			const ctx = t.ctx;
 			ctx.setTransform(1, 0, 0, 1, 0, 0);

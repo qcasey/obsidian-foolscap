@@ -1,7 +1,7 @@
 {
 	"id": "foolscap",
 	"name": "Foolscap",
-	"version": "0.3.1",
+	"version": "0.3.2",
 	"minAppVersion": "1.7.2",
 	"description": "Handwritten notebooks with a pen that feels right: append-only ink, ballpoint, fountain and calligraphy nibs, ruled paper that follows day and night.",
 	"author": "Quinn Casey",

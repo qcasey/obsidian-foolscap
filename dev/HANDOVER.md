@@ -24,7 +24,22 @@ Noteful "feels a touch more flowy and precise". The work of the day was finding 
 2. **Safari rounds the pencil's position to a device pixel** (readout: `positions: pointer 1/2 px`). This is the best explanation so far for "less precise". A line through rounded positions is a staircase. In simulation, lumpiness (how far each point sits off the line between its neighbours, device px): exact positions 0.12; rounded with plain smoothing at 2 / 4 / 6: 0.29 / 0.19 / 0.18. The owner, unprompted, called 2 and 3 gritty and 4 the limit. Plain smoothing only buys smoothness by trailing and rounding corners.
 3. **Looking both ways fixes it without trailing** (0.4.7): with Smooth without trailing on, the line is fitted through a few rounding steps either side of each sample and held to the pixel the pencil reported: 0.15 in the same simulation, corners kept. The cost is a settling tail of about 0.4 mm at writing speed, longer on fast strokes. Whether the owner accepts a tail that settles is the open question; it bends "ink is final" and he knows it.
 
-Native apps can read the pencil at sub-pixel precision. That this is Noteful's edge is an inference. The test rig below would settle it.
+Native apps can read the pencil at sub-pixel precision. That this is Noteful's edge was an inference; the rig has since borne it out (next section).
+
+### Settled with the native rig, 28 November, on the owner's iPad Pro
+
+One sitting, the owner's hand, not blind. Motion smoothing 0 and every switch off unless said. The sentence was "Sphinx of black quartz, hear my vow" and a zigzag.
+
+1. **The iPad gives a native app finer positions than Safari passes on.** Every pencil position the rig read fell between half points (the bar said 100%).
+2. **The rig is a fair instrument.** "Rounded like Safari" and "Safari's own" felt identical.
+3. **Rounding is the cause.** Exact felt best. With the rig drawing at 120 frames a second, the owner called Exact and Noteful "functionally identical". So the engine, fed what Noteful is fed, feels like Noteful; nothing else is missing.
+4. **Smooth without trailing closes most of the gap.** Rounded with it on looked the same as Exact at a glance (readout: `steady 0 untrailed, steps of 0.09 mm ironed out`). The owner notices the tail settling, calls it "not bad", could get used to it. Exact still felt 10 to 15% better; he thinks that is splitting hairs. A blind test of Exact against rounded-with-the-switch was considered and not done.
+5. **A web view in an app draws 60 times a second** unless WebKit's `PreferPageRenderingUpdatesNear60FPSEnabled` is turned off, which the rig does through a private list. At 60 there was "a very slight difference" from Noteful; at 120 none. The owner, who has a sharp eye for refresh rate, had not noticed the 60 by looking. Obsidian measured 120 earlier, so the plugin is not held back this way.
+6. **Barrel roll reaches a native app and not a page.** The readout showed roll moving (273°, 23°) when the shell told it; in Safari's own it stayed 0. WebKit on this iPadOS has the switch `ExposeRollAngleAsTwistEnabled` and it is off by default. A plugin cannot turn it on.
+7. **What the iPad predicts:** `1 pts to 4 ms`. One point, about 4 ms ahead.
+8. **Taste, not measurement:** the owner finds a lower minimum width (30%) the dial that makes writing feel "fluid", thin to wide strokes feeling better in the hand.
+
+What follows from it: a plugin lives in Obsidian's web view and only ever gets rounded positions, so Exact is out of reach there. Smooth without trailing is the lever that is left, and its tail is the thing to shorten. Whether it should be on by default is the owner's call and has not been made.
 
 ## Switches added today (pen settings, second tab; all off by default)
 
@@ -47,9 +62,11 @@ Also: "Compare on the last thing written" (redraws recent strokes each way from 
 
 ## Not done
 
-- **Barrel roll does not steer the nib.** WebKit's support for `twist` from an Apple Pencil Pro (the only one that reports roll) was marked experimental in 2025 and it is not known whether iPadOS ships it, or which way it counts. Wire it into `nibAngleHeld` once the owner reports what the readout shows.
-- **A native test rig** (next section).
-- **The comparison sheet could draw a stroke as Safari would have reported it**, beside the exact one, once a rig supplies exact positions.
+- **Barrel roll does not steer the nib, and cannot yet.** WebKit keeps roll from pages (`ExposeRollAngleAsTwistEnabled`, off). Not checked: the `roll` reading inside Obsidian itself, which could differ from the rig's web view but probably does not. The rig could turn the switch on to learn which way `twist` counts, ready for the day WebKit ships it.
+- **The tail of Smooth without trailing** is what now stands between the plugin and Exact. Shortening it is the next pen work worth doing.
+- **A blind test of Exact against rounded with Smooth without trailing**, if the 10 to 15% ever needs proving. The rig would need a hidden, shuffled choice.
+- **The comparison sheet could draw a stroke as Safari would have reported it**, beside the exact one. The rig now supplies exact positions.
+- The owner's tests under "Being tested now" were overtaken by the rig and mostly not reported on: the holes of 0.4.6, Lead the pen, width smoothing, Nib turns with the pencil.
 - Never confirmed inside Obsidian or on the iPad, only in the harness: inserting a PDF as sheets, moving a selection to a notebook of its own, the size warning dialog, scroll position across restarts, the link picker for headings and blocks, ruling left out under pictures, link cards as wide as their title.
 - Offered and not asked for: PDF pages as paper (ink over a PDF), a wet-ink layer, an eraser gesture, an import from Apple Notes handwriting.
 - Litter on the owner's Mac from this session, safe to delete: `selfcheck.pdf` and `selfcheck.request` in the repo folder (untracked), and `foolscap-aa-test.html` in `node_modules/` and in a `Downloads/Archive 2026-11-27…` folder.
@@ -74,7 +91,7 @@ foolscap.pen(kind, flat, hold)
 
 It hands the surface plain objects shaped like pointer events. It does not make real `PointerEvent`s, because a synthetic event's coordinates may be rounded on the way through WebKit.
 
-**The native side, not written.** Notes for whoever writes it:
+**The native side is written** (`dev/rig`, see its README) and has run on the owner's iPad Pro; what it found is above. Its page-side script passes `dev/checks/rig-shim.mjs` in Chrome. It reads touches at the window rather than with a gesture recognizer, so the web view's own gestures cannot get in its way, and it stops the web view's own pen events in the page so strokes are not drawn twice. The notes it was written from:
 
 - A gesture recognizer on the web view with `allowedTouchTypes` set to pencil only, so fingers still reach the page for scrolling. In its touch callbacks use `event.coalescedTouches(for:)` and, per touch, `preciseLocation(in: webView)`, `force / maximumPossibleForce`, `timestamp` (seconds), `altitudeAngle`, `azimuthAngle(in:)`, and `rollAngle` where the system has it. Send each batch with `evaluateJavaScript("foolscap.pen('move', [...], {...})")`.
 - Hover: `UIHoverGestureRecognizer` gives position (and `zOffset`); send as `'hover'` so the dot, the nib angle and the page-readying all work.

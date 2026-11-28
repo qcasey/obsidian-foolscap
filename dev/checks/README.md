@@ -22,6 +22,7 @@ node dev/checks/basics.mjs
 | `first-touch` | Cost of a stroke's first sample on a busy page, with and without a hover. Needs `NOTEBOOK=`. |
 | `hover-copies` | Copies made under a hovering pencil are never used stale. |
 | `told-pen` | `foolscap.pen()`, the door for a native shell (see `dev/HANDOVER.md`). |
+| `rig-shim` | The page-side half of the native test rig (`dev/rig`): told strokes land once, the web view's own pen is stopped over the page only. |
 | `redraw-toolbar-pdf`, `extract-size-scroll`, `picture-ruling`, `link-width`, `pen-settings-shot` | Page features, each named for what it covers. |
 
 Chrome is not Safari. Chrome fills overlapping shapes as their union; Safari on the iPad adds up coverage. A clean result here says the logic is right, not that the ink looks right on the device.

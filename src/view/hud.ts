@@ -69,7 +69,6 @@ export class Hud {
 	private touchAge: number[] = [];
 	private ages = 'sample age: –';
 	private guess = '';
-	private rolled = false;
 	private ahead = 0;
 	private copied = 0;
 	private starts = 0;
@@ -138,10 +137,8 @@ export class Hud {
 		const deg = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? `${Math.round((v * 180) / Math.PI)}°` : '–');
 		const lean = e as PointerEvent & { altitudeAngle?: number; azimuthAngle?: number };
 		const tilt = e.tiltX || e.tiltY ? ` tilt ${e.tiltX},${e.tiltY}` : '';
-		// Roll is the barrel turned between the fingers. It reads 0 from a pencil that cannot tell, or a browser that does not pass it on.
-		const held = e.pointerType === 'pen' ? `  up ${deg(lean.altitudeAngle)} round ${deg(lean.azimuthAngle)} roll ${e.twist}°${nib === undefined ? '' : `  nib ${nib}°`}` : '';
-		if (e.pointerType === 'pen' && e.twist) this.rolled = true;
-		this.pointer = `${e.pointerType} p ${e.pressure.toFixed(2)}${tilt}${held}${this.rolled ? '  (roll arrives)' : ''}`;
+		const held = e.pointerType === 'pen' ? `  up ${deg(lean.altitudeAngle)} round ${deg(lean.azimuthAngle)}${nib === undefined ? '' : `  nib ${nib}°`}` : '';
+		this.pointer = `${e.pointerType} p ${e.pressure.toFixed(2)}${tilt}${held}`;
 	}
 
 	/** The page under a hovering pencil was made ready ahead of the stroke. */

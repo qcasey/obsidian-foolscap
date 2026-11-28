@@ -5,7 +5,7 @@ An Obsidian plugin for handwritten notebooks, built to feel right under an Apple
 ## What matters, in order
 
 1. **Pen feel.** Responsiveness, precision and clean ink come before every feature.
-2. **Ink is final.** A point of the line, once emitted, is never revised, and what is drawn is exactly what is saved. The only things ever shown that are not yet ink are the predicted tip (Lead the pen) and the settling tail (Smooth without trailing); both are opt-in.
+2. **Ink is final.** A point of the line, once emitted, is never revised, and what is drawn is exactly what is saved. The only things ever shown that are not yet ink are the predicted tip (Lead the pen) and the settling tail (Smooth without trailing); the first is opt-in, the second is on by default since 0.4.9 and can be switched off.
 3. **The handwriting transcript stays hidden** in the note, and ink is never converted to text.
 
 ## Working on it

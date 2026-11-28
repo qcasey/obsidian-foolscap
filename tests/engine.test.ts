@@ -370,6 +370,13 @@ test('a line crossing the eraser twice is cut twice', () => {
 	assert.equal(pieces?.length, 3);
 });
 
+test('smoothing without trailing is on unless it was switched off', () => {
+	assert.equal(defaultTools().settle, true);
+	assert.equal(normalizeTools({}).settle, true);
+	assert.equal(normalizeTools({ settle: false }).settle, false);
+	assert.equal(normalizeTools({ settle: true }).settle, true);
+});
+
 test('a squeeze goes to the eraser and back to the tool that was in hand', () => {
 	const t = defaultTools();
 	selectTool(t, 'highlighter');

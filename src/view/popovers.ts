@@ -334,7 +334,7 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 				tools.lead = 0;
 				tools.leadFrom = 'own';
 				tools.adaptive = false;
-				tools.settle = false;
+				tools.settle = true;
 				tools.nibTurns = false;
 				changed();
 				render();

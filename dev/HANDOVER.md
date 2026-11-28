@@ -4,7 +4,7 @@ Written at the end of a long working session, for whoever picks this up next. `C
 
 ## Where it stands
 
-- `master` is at **0.4.8**. Everything below is on it.
+- `master` is at **0.4.9** (committed, not yet pushed or tagged when this was written). Everything below is on it.
 - The owner writes with the fountain pen on an iPad Pro with an Apple Pencil, installs through BRAT, and tests by feel. He is part-way through the tests listed under "Being tested now".
 - Nothing from 0.4.4 onward has been confirmed on the iPad except where it says so.
 
@@ -20,9 +20,9 @@ Noteful "feels a touch more flowy and precise". The work of the day was finding 
 
 ### Found
 
-1. **Safari adds up overlapping coverage** (readout: `overlapping fills: summed +4.8%`), where Chrome fills the union. A stroke is therefore one outline, never overlapping pieces (0.3.2). That fix had a flaw: on the inside of turns the outline wound backwards on purpose, and where a slow hand dithered it cancelled the ink to holes. Fixed in 0.4.6; nothing winds backwards now. The owner has not yet said the holes are gone.
+1. **Safari adds up overlapping coverage** (readout: `overlapping fills: summed +4.8%`), where Chrome fills the union. A stroke is therefore one outline, never overlapping pieces (0.3.2). That fix had a flaw: on the inside of turns the outline wound backwards on purpose, and where a slow hand dithered it cancelled the ink to holes. Fixed in 0.4.6; nothing winds backwards now. The owner has since looked: the holes appear to be gone.
 2. **Safari rounds the pencil's position to a device pixel** (readout: `positions: pointer 1/2 px`). This is the best explanation so far for "less precise". A line through rounded positions is a staircase. In simulation, lumpiness (how far each point sits off the line between its neighbours, device px): exact positions 0.12; rounded with plain smoothing at 2 / 4 / 6: 0.29 / 0.19 / 0.18. The owner, unprompted, called 2 and 3 gritty and 4 the limit. Plain smoothing only buys smoothness by trailing and rounding corners.
-3. **Looking both ways fixes it without trailing** (0.4.7): with Smooth without trailing on, the line is fitted through a few rounding steps either side of each sample and held to the pixel the pencil reported: 0.15 in the same simulation, corners kept. The cost is a settling tail of about 0.4 mm at writing speed, longer on fast strokes. Whether the owner accepts a tail that settles is the open question; it bends "ink is final" and he knows it.
+3. **Looking both ways fixes it without trailing** (0.4.7): with Smooth without trailing on, the line is fitted through a few rounding steps either side of each sample and held to the pixel the pencil reported: 0.15 in the same simulation, corners kept. The cost is a settling tail of about 0.4 mm at writing speed, longer on fast strokes. The owner accepted the tail after the rig ("not bad", could get used to it), and the switch is on by default from 0.4.9. It bends "ink is final" and he knows it.
 
 Native apps can read the pencil at sub-pixel precision. That this is Noteful's edge was an inference; the rig has since borne it out (next section).
 
@@ -39,9 +39,9 @@ One sitting, the owner's hand, not blind. Motion smoothing 0 and every switch of
 7. **What the iPad predicts:** `1 pts to 4 ms`. One point, about 4 ms ahead.
 8. **Taste, not measurement:** the owner finds a lower minimum width (30%) the dial that makes writing feel "fluid", thin to wide strokes feeling better in the hand.
 
-What follows from it: a plugin lives in Obsidian's web view and only ever gets rounded positions, so Exact is out of reach there. Smooth without trailing is the lever that is left, and its tail is the thing to shorten. Whether it should be on by default is the owner's call and has not been made.
+What follows from it: a plugin lives in Obsidian's web view and only ever gets rounded positions, so Exact is out of reach there. Smooth without trailing is the lever that is left, and its tail is the thing to shorten. The owner chose to have it on by default (0.4.9). Settings already saved keep what they had, so on his iPad it is whatever he last set.
 
-## Switches added today (pen settings, second tab; all off by default)
+## Switches added today (pen settings, second tab; off by default except Smooth without trailing, on from 0.4.9)
 
 | Switch | Since | What it is |
 |---|---|---|
@@ -62,11 +62,13 @@ Also: "Compare on the last thing written" (redraws recent strokes each way from 
 
 ## Not done
 
-- **Barrel roll does not steer the nib, and cannot yet.** WebKit keeps roll from pages (`ExposeRollAngleAsTwistEnabled`, off). Not checked: the `roll` reading inside Obsidian itself, which could differ from the rig's web view but probably does not. The rig could turn the switch on to learn which way `twist` counts, ready for the day WebKit ships it.
+- **Barrel roll does not steer the nib, and cannot yet.** WebKit keeps roll from pages (`ExposeRollAngleAsTwistEnabled`, off). At the owner's asking, 0.4.9 took the roll reading out of the readout and the mention of it out of the help. The harness door and the rig still pass roll (as `twist`), unused. The rig could turn the WebKit switch on to learn which way `twist` counts, for the day WebKit ships it.
+- **The hover dot does not turn with the hand.** With Nib turns with the pencil on, strokes do turn, but the owner sees the dot keep the angle of the last stroke while hovering. Not yet known whether he saw it in Obsidian or the rig. A guess for Obsidian: Safari may not tell a page how a hovering pencil is held. The readout's `round` while hovering and swinging the hand would say.
 - **The tail of Smooth without trailing** is what now stands between the plugin and Exact. Shortening it is the next pen work worth doing.
 - **A blind test of Exact against rounded with Smooth without trailing**, if the 10 to 15% ever needs proving. The rig would need a hidden, shuffled choice.
 - **The comparison sheet could draw a stroke as Safari would have reported it**, beside the exact one. The rig now supplies exact positions.
-- The owner's tests under "Being tested now" were overtaken by the rig and mostly not reported on: the holes of 0.4.6, Lead the pen, width smoothing, Nib turns with the pencil.
+- Of the tests under "Being tested now": holes gone; nib turns (see the dot, above); Lead the pen and width smoothing, the owner cannot tell a difference.
+- The fountain pen's minimum width stays at 50% by default. The owner writes at 30% and calls that his own taste.
 - Never confirmed inside Obsidian or on the iPad, only in the harness: inserting a PDF as sheets, moving a selection to a notebook of its own, the size warning dialog, scroll position across restarts, the link picker for headings and blocks, ruling left out under pictures, link cards as wide as their title.
 - Offered and not asked for: PDF pages as paper (ink over a PDF), a wet-ink layer, an eraser gesture, an import from Apple Notes handwriting.
 - Litter on the owner's Mac from this session, safe to delete: `selfcheck.pdf` and `selfcheck.request` in the repo folder (untracked), and `foolscap-aa-test.html` in `node_modules/` and in a `Downloads/Archive 2026-11-27…` folder.

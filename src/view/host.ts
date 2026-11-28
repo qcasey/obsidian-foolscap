@@ -112,7 +112,7 @@ export function defaultTools(): ToolState {
 		leadFrom: 'own',
 		nibTurns: false,
 		adaptive: false,
-		settle: false,
+		settle: true,
 		overview: false,
 		customInks: [],
 		favorites: [],
@@ -154,7 +154,7 @@ export function normalizeTools(raw: unknown): ToolState {
 	if (r.leadFrom === 'own' || r.leadFrom === 'device') d.leadFrom = r.leadFrom;
 	d.nibTurns = r.nibTurns === true;
 	d.adaptive = r.adaptive === true;
-	d.settle = r.settle === true;
+	if (typeof r.settle === 'boolean') d.settle = r.settle;
 	d.overview = r.overview === true;
 	if (Array.isArray(r.customInks)) {
 		d.customInks = r.customInks.filter((c): c is string => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)).slice(0, MAX_CUSTOM_INKS);

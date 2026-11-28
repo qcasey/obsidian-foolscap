@@ -228,6 +228,8 @@ export class Surface {
 	private replayFrame = 0;
 	/** Fingers that came down together and have not moved: a tap with two undoes, with three redoes */
 	private fingers: { count: number; t: number; moved: boolean; at: Map<number, [number, number]> } | null = null;
+	/** Per picture card, the patches of page under its pictures, where the paper is left without ruling */
+	private plain = new Map<Card, Box[]>();
 	private inkQueued = false;
 	private paneWidth = 0;
 	/** The browser tags a pencil's touches, so native finger scrolling can stay on */
@@ -307,6 +309,7 @@ export class Surface {
 		this.win.cancelAnimationFrame(this.replayFrame);
 		this.unwritten = null;
 		this.dirty = emptyBox();
+		this.plain = new Map();
 		this.notebook = notebook;
 		this.undoStack = [];
 		this.redoStack = [];
@@ -618,6 +621,37 @@ export class Surface {
 		const sheetY = this.layout.paged ? t.y0 % PAGE_H : t.y0;
 		t.ctx.setTransform(1, 0, 0, 1, 0, 0);
 		paintPaper(t.ctx, t.canvas.width, t.canvas.height, t.x0, sheetY, t.kx, t.ky, this.notebook.page, this.look);
+		if (!this.plain.size) return;
+		// Under a picture the paper is left plain. The picture lets the page show through, so that ink
+		// written on it shows; ruled lines showing through it as well would run across the picture.
+		this.aim(t);
+		t.ctx.fillStyle = this.look.fill;
+		const L = this.layout;
+		for (const boxes of this.plain.values()) {
+			for (const b of boxes) {
+				if (b.maxX < t.x0 || b.minX > t.x0 + L.tw || b.maxY < t.y0 || b.minY > t.y0 + L.th) continue;
+				t.ctx.fillRect(b.minX, b.minY, b.maxX - b.minX, b.maxY - b.minY);
+			}
+		}
+		t.ctx.setTransform(1, 0, 0, 1, 0, 0);
+	}
+
+	/**
+	 * Bring the plain patches of paper in line with where the pictures are now, and repaint
+	 * wherever that changed: where a picture was, the ruling comes back; where one is, it goes.
+	 */
+	private syncPictures(): void {
+		const next = new Map<Card, Box[]>();
+		for (const c of this.notebook.cards) {
+			const boxes = this.cards.pictures(c);
+			if (boxes.length) next.set(c, boxes);
+		}
+		const changed: Box[] = [];
+		const same = (a: Box[] | undefined, b: Box[] | undefined): boolean => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
+		for (const [c, boxes] of this.plain) if (!same(boxes, next.get(c))) changed.push(...boxes);
+		for (const [c, boxes] of next) if (!same(boxes, this.plain.get(c))) changed.push(...boxes);
+		this.plain = next;
+		for (const b of changed) this.repaint(b);
 	}
 
 	/** Point a tile's context at page millimetres. */
@@ -873,6 +907,7 @@ export class Surface {
 		}
 		const L = this.layout;
 		this.cards.sync(this.notebook.cards, L.sx, (y) => L.toCss(y));
+		this.syncPictures();
 		this.toolbar.refresh();
 		this.overview?.invalidate();
 		this.host.changed();
@@ -1874,6 +1909,7 @@ export class Surface {
 
 	/** A card's content settled at a new height: the frame around it follows. */
 	private cardResized(card: Card): void {
+		this.syncPictures();
 		if (!this.sel?.cards.includes(card) || this.gesture) return;
 		this.measureSelection();
 		this.layoutSelection();

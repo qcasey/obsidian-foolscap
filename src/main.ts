@@ -23,7 +23,7 @@ import { exportPdf, exportPng, type ExportHost } from './export/export';
 import { importNoteful, type ImportReport } from './import/noteful';
 import { hasBlock, NEW_HEAD, PROPERTY, readBlock, readMarkdown, writeMarkdown } from './model/markdown';
 import { emptyNotebook, PAGE_W, parse, type Notebook } from './model/notebook';
-import { editMarkdown, ImportModal, isPdf, pickFile, pickFiles, pickPhoto, SizeModal, TextModal } from './obsidian/modals';
+import { editMarkdown, ImportModal, isPdf, pickFile, pickFiles, pickLink, pickPhoto, SizeModal, TextModal } from './obsidian/modals';
 import { MAX_PDF_PAGES, PDF_ALT, pdfToPictures } from './obsidian/pdf';
 import { NotebookView } from './obsidian/notebook-view';
 import { Reading } from './obsidian/reading';
@@ -466,10 +466,16 @@ export default class FoolscapPlugin extends Plugin {
 				const path = await this.app.fileManager.getAvailablePathForAttachment(picked.name || 'Photo.jpg', source);
 				return `!${link(await this.app.vault.createBinary(path, await picked.arrayBuffer()))}`;
 			}
-			const file = await pickFile(this.app, kind === 'image' ? 'image' : 'note');
+			if (kind === 'link' || kind === 'embed') {
+				// A note, or a heading or block within one.
+				const to = await pickLink(this.app, source);
+				if (!to) return null;
+				return kind === 'link' ? `[[${to}]]` : `![[${to}]]`;
+			}
+			const file = await pickFile(this.app, 'image');
 			if (!file) return null;
-			if (kind === 'image' && isPdf(file)) return await pdf(await this.app.vault.readBinary(file), file.name);
-			return kind === 'link' ? link(file) : `!${link(file)}`;
+			if (isPdf(file)) return await pdf(await this.app.vault.readBinary(file), file.name);
+			return `!${link(file)}`;
 		} catch (e) {
 			new Notice(`Could not insert that: ${e instanceof Error ? e.message : String(e)}`);
 			return null;

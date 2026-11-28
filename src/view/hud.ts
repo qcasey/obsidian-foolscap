@@ -64,6 +64,10 @@ export class Hud {
 	private samples = 0;
 	private frames = 0;
 	private workMs = 0;
+	private pointerNew: number[] = [];
+	private pointerOld: number[] = [];
+	private touchAge: number[] = [];
+	private ages = 'sample age: –';
 	private worstMs = 0;
 	private last = '';
 	private pointer = '–';
@@ -98,6 +102,22 @@ export class Hud {
 		if (ms > this.worstMs) this.worstMs = ms;
 	}
 
+	/**
+	 * How old a pen sample was when it reached the plugin: the time between the pencil making
+	 * it and this code seeing it. `newest` is the latest sample an event carried, `oldest`
+	 * the first of the batch it came with. Touch events carry the same samples by another
+	 * road; if they arrive fresher, ink could be drawn from them instead.
+	 */
+	age(source: 'pointer' | 'touch', newest: number, oldest = newest): void {
+		if (!(newest >= 0) || newest > 2000) return;
+		if (source === 'pointer') {
+			this.pointerNew.push(newest);
+			this.pointerOld.push(oldest);
+		} else {
+			this.touchAge.push(newest);
+		}
+	}
+
 	sample(e: PointerEvent): void {
 		const tilt = e.tiltX || e.tiltY ? ` tilt ${e.tiltX},${e.tiltY}` : '';
 		this.pointer = `${e.pointerType} p ${e.pressure.toFixed(2)}${tilt}`;
@@ -123,11 +143,20 @@ export class Hud {
 		const has = (k: string) => (proto && k in proto ? 'yes' : 'no');
 		const raw = 'onpointerrawupdate' in this.win ? 'yes' : 'no';
 		const avg = this.events ? (this.workMs / this.events).toFixed(2) : '–';
+		const mid = (a: number[]): string => (a.length ? (a.sort((x, y) => x - y)[a.length >> 1] as number).toFixed(0) : '–');
+		// Kept from the last stretch of writing, so it can be read after the pen lifts.
+		if (this.pointerNew.length >= 8) {
+			this.ages = `sample age ms: pointer ${mid(this.pointerNew)} newest, ${mid(this.pointerOld)} oldest  touch ${mid(this.touchAge)}`;
+		}
+		this.pointerNew = [];
+		this.pointerOld = [];
+		this.touchAge = [];
 		const text =
 			`${this.pointer}\n` +
 			`events ${this.events * 2}/s  samples ${this.samples * 2}/s  frames ${this.frames * 2}/s\n` +
 			`work ${avg} ms avg  ${this.worstMs.toFixed(2)} ms worst\n` +
-			`coalesced ${has('getCoalescedEvents')}  rawupdate ${raw}  lead ${this.lead()} ms  dpr ${this.win.devicePixelRatio}\n` +
+			`coalesced ${has('getCoalescedEvents')}  predicted ${has('getPredictedEvents')}  rawupdate ${raw}  lead ${this.lead()} ms  dpr ${this.win.devicePixelRatio}\n` +
+			`${this.ages}\n` +
 			`positions: pointer ${this.pointerGrid.label}  touch ${this.touchGrid.label}  shared times ${this.stamped ? Math.round((this.sameStamp / this.stamped) * 100) : 0}%\n` +
 			`overlapping fills: ${this.fills}\n` +
 			stallLines(3).join('\n');

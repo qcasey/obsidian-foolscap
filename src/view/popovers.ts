@@ -254,6 +254,18 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 			tune('minWidth', 'Min width', 0, 1, 0.05, pct);
 			tune('widthSmoothing', 'Width smoothing', 0, 1, 0.05, pct);
 			tune('motionSmoothing', 'Motion smoothing', 0, 10, 1, String);
+			const onOff = (label: string, key: 'adaptive' | 'settle') => {
+				heading(node, label, info(key));
+				segmented(node, [{ id: 'off', label: 'Off' }, { id: 'on', label: 'On' }], tools[key] ? 'on' : 'off', (id) => {
+					tools[key] = id === 'on';
+					changed();
+				});
+			};
+			onOff('Ease off with speed', 'adaptive');
+			onOff('Smooth without trailing', 'settle');
+			button(node, 'foolscap-link', null, () => {
+				surface.showCompare();
+			}).textContent = 'Compare on the last thing written';
 			slider(node, {
 				label: 'Lead the pen',
 				min: 0,
@@ -314,6 +326,8 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 				Object.assign(tools.pens[tools.pen], PENS[tools.pen].tuning, { dotSize: DOT_SIZE, dotOpacity: DOT_OPACITY });
 				tools.lead = 0;
 				tools.leadFrom = 'own';
+				tools.adaptive = false;
+				tools.settle = false;
 				changed();
 				render();
 			});

@@ -36,6 +36,7 @@ import { CardLayer } from './cards';
 import { button, clamp, el, sizeCanvas } from './dom';
 import { DOT_OPACITY, selectTool, type Inserted, type InsertKind, type SurfaceHost, type Tool } from './host';
 import { Hud } from './hud';
+import { openCompare, type Take } from './compare';
 import { openInfo, type InfoKey } from './info';
 import { BAND_H, BANDS_PER_PAGE, PAGE_H, PAGE_W, PageLayout, ZOOM_MAX } from './layout';
 import { Overview } from './overview';
@@ -130,7 +131,12 @@ interface Gesture {
 	aux?: Aux;
 	/** Set when the device's guess leads the pen: x, y in page mm and ms ahead, for each point it gave with the latest event. Empty when it gave none, and then nothing leads. */
 	ahead?: number[];
+	/** The pen's own samples for this stroke, kept so it can be drawn again with other settings */
+	take?: Take;
 }
+
+/** How many recent strokes are kept as the pen gave them, for comparing settings. */
+const TAKES = 60;
 
 /** A zoom in progress: the page is scaled as a picture until the fingers lift, then redrawn sharp. */
 interface LiveZoom {
@@ -188,6 +194,8 @@ export class Surface {
 	private hud: Hud | null = null;
 	private overview: Overview | null = null;
 	private closeInfo: (() => void) | null = null;
+	/** The last strokes written, as the pen gave them */
+	private takes: Take[] = [];
 	/** Spare backup squares, kept so a stroke never waits on creating a canvas */
 	private readonly spare: HTMLCanvasElement[] = [];
 
@@ -324,8 +332,13 @@ export class Surface {
 		this.dot.classList.remove('is-visible');
 
 		const wantHud = this.host.diagnostics();
-		if (wantHud && !this.hud) this.hud = new Hud(this.root, () => `${tools.lead} ms${tools.lead > 0 && tools.leadFrom === 'device' ? ' device' : ''}`);
-		else if (!wantHud && this.hud) {
+		if (wantHud && !this.hud) {
+			this.hud = new Hud(
+				this.root,
+				() => `${tools.lead} ms${tools.lead > 0 && tools.leadFrom === 'device' ? ' device' : ''}`,
+				() => `${tools.pens[tools.pen].motionSmoothing}${tools.adaptive ? ' eased' : ''}${tools.settle ? ' untrailed' : ''}`,
+			);
+		} else if (!wantHud && this.hud) {
 			this.hud.destroy();
 			this.hud = null;
 		}
@@ -371,6 +384,13 @@ export class Surface {
 	showInfo(key: InfoKey): void {
 		this.closeInfo?.();
 		this.closeInfo = openInfo(this.root, this.host, key);
+	}
+
+	/** Draw the last thing written again, with each way of steadying it, to compare. */
+	showCompare(): void {
+		this.closeInfo?.();
+		this.toolbar.closePopover();
+		this.closeInfo = openCompare(this.root, this.host, this.takes);
 	}
 
 	get canUndo(): boolean {
@@ -1010,7 +1030,8 @@ export class Surface {
 			const state = tools.pens[tools.pen];
 			g.color = tools.color;
 			g.nib = { aspect: pen.aspect, angle: pen.angle };
-			g.shaper = new Shaper(pen, state, state.size, e.pointerType === 'pen');
+			g.shaper = new Shaper(pen, state, state.size, e.pointerType === 'pen', tools);
+			g.take = { pen: tools.pen, size: state.size, color: tools.color, force: e.pointerType === 'pen', s: [] };
 		}
 		if (g.shaper) {
 			g.painter = new StrokePainter(this.step);
@@ -1181,8 +1202,10 @@ export class Surface {
 				const y = L.toDoc(s.clientY - g.top, g.page) ?? 0;
 				// Some browsers report a pressed pen at zero force for its first sample.
 				const p = g.highlight ? 1 : s.pressure > 0 ? s.pressure : 0.02;
-				if (g.shaper.push(x, y, p, s.timeStamp)) {
-					const k = out.length - 3;
+				g.take?.s.push(x, y, p, s.timeStamp);
+				// Usually one point or none; a line that settles can release several at once.
+				const added = g.shaper.push(x, y, p, s.timeStamp);
+				for (let k = out.length - 3 * added; k < out.length; k += 3) {
 					g.painter.add((out[k] as number) / Q, (out[k + 1] as number) / Q, (out[k + 2] as number) / Q);
 				}
 			}
@@ -1245,31 +1268,35 @@ export class Surface {
 	}
 
 	/**
-	 * Optional: where the nib will be a few milliseconds from now, to hide the delay
-	 * between the pen and the screen. The tip is drawn with the ink but is not ink; the
-	 * next event takes it back and draws what the pen really did.
+	 * What is drawn beyond the ink: the stretch of line still settling, if the pen is set
+	 * to steady without trailing, and then, optionally, where the nib will be a few
+	 * milliseconds from now, to hide the delay between the pen and the screen. All of it
+	 * is drawn with the ink but is not ink; the next event takes it back and draws again.
 	 */
 	private predict(g: Gesture): number[] | null {
 		const lead = this.host.tools.lead;
 		const sh = g.shaper;
-		if (!(lead > 0) || !sh || !g.painter) return null;
+		if (!sh || !g.painter) return null;
+		const tail = sh.tail;
+		if (!(lead > 0)) return tail.length ? this.settling(g.painter, tail).nibs : null;
+		if (tail.length) {
+			// The tail already runs to the pen; the guess carries on from there.
+			const ahead = this.settling(g.painter, tail, false);
+			if (g.ahead) this.along(ahead, sh, g.ahead);
+			else {
+				const dx = sh.vx * lead;
+				const dy = sh.vy * lead;
+				const far = Math.hypot(dx, dy);
+				const k = far > MAX_LEAD_MM ? MAX_LEAD_MM / far : 1;
+				if (far >= 0.05) ahead.add(sh.rawX + dx * k, sh.rawY + dy * k, sh.width * 0.9);
+			}
+			ahead.end();
+			return ahead.nibs;
+		}
 		if (g.ahead) {
-			// The device's guess: through the points it gave, no further than the longest lead allowed.
 			const ahead = g.painter.fork();
 			ahead.add(sh.rawX, sh.rawY, sh.width);
-			let px = sh.rawX;
-			let py = sh.rawY;
-			let far = 0;
-			for (let i = 0; i + 2 < g.ahead.length; i += 3) {
-				const x = g.ahead[i] as number;
-				const y = g.ahead[i + 1] as number;
-				far += Math.hypot(x - px, y - py);
-				if (far > MAX_LEAD_MM) break;
-				ahead.add(x, y, sh.width * (1 - 0.1 * ((i / 3 + 1) / (g.ahead.length / 3))));
-				px = x;
-				py = y;
-			}
-			if (far < 0.05) return null;
+			if (this.along(ahead, sh, g.ahead) < 0.05) return null;
 			ahead.end();
 			return ahead.nibs;
 		}
@@ -1286,6 +1313,31 @@ export class Surface {
 		ahead.add(sh.rawX + dx, sh.rawY + dy, sh.width * 0.9);
 		ahead.end();
 		return ahead.nibs;
+	}
+
+	/** A painter carried on from the ink through the stretch of line that is still settling. */
+	private settling(painter: StrokePainter, tail: readonly number[], end = true): StrokePainter {
+		const ahead = painter.fork();
+		for (let i = 0; i + 2 < tail.length; i += 3) ahead.add((tail[i] as number) / Q, (tail[i + 1] as number) / Q, (tail[i + 2] as number) / Q);
+		if (end) ahead.end();
+		return ahead;
+	}
+
+	/** Carry a painter on through the device's guess, no further than the longest lead allowed. Returns how far it went, mm. */
+	private along(ahead: StrokePainter, sh: Shaper, guess: readonly number[]): number {
+		let px = sh.rawX;
+		let py = sh.rawY;
+		let far = 0;
+		for (let i = 0; i + 2 < guess.length; i += 3) {
+			const x = guess[i] as number;
+			const y = guess[i + 1] as number;
+			far += Math.hypot(x - px, y - py);
+			if (far > MAX_LEAD_MM) break;
+			ahead.add(x, y, sh.width * (1 - 0.1 * ((i / 3 + 1) / (guess.length / 3))));
+			px = x;
+			py = y;
+		}
+		return far;
 	}
 
 	/**
@@ -1315,11 +1367,15 @@ export class Surface {
 		const out = g.shaper.out;
 		if (how === 'finish') {
 			const before = g.painter.count;
-			if (g.shaper.finish()) {
-				const k = out.length - 3;
+			const added = g.shaper.finish();
+			for (let k = out.length - 3 * added; k < out.length; k += 3) {
 				g.painter.add((out[k] as number) / Q, (out[k + 1] as number) / Q, (out[k + 2] as number) / Q);
 			}
 			g.painter.end();
+			if (g.take && g.take.s.length) {
+				this.takes.push(g.take);
+				if (this.takes.length > TAKES) this.takes.shift();
+			}
 			this.advance(g, before, true);
 		}
 		for (const cell of g.cells.values()) if (this.spare.length < 48) this.spare.push(cell);

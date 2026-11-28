@@ -8,7 +8,7 @@ import { Q, Shaper } from '../ink/shaper';
 import { button, el, sizeCanvas } from './dom';
 import { DOT_OPACITY, DOT_SIZE, type SurfaceHost } from './host';
 
-export type InfoKey = keyof PenTuning | 'lead' | 'dot';
+export type InfoKey = keyof PenTuning | 'lead' | 'dot' | 'adaptive' | 'settle';
 
 interface Sample {
 	x: number;
@@ -142,6 +142,16 @@ export function openInfo(root: HTMLElement, host: SurfaceHost, key: InfoKey): ()
 		el(sheet, 'p', undefined, 'The guess is replaced by what the pencil really did on the very next sample, and it is never saved. The cost is that the tip can overshoot for an instant on sharp turns. Off shows only real ink.');
 		el(sheet, 'p', undefined, 'The guess can be the plugin\'s own, a straight line on from the speed and direction of the stroke, or the device\'s. An iPad predicts where its pencil is going and offers that to apps; it knows more about the pencil than a straight line does. With Device chosen, this setting is the furthest ahead its guess is followed, and where the device has no guess to give nothing leads the pen. The choice is only shown where the browser can pass a guess on.');
 		el(sheet, 'p', 'foolscap-sheet-default', 'Default: off, and Foolscap.');
+	} else if (key === 'adaptive') {
+		el(sheet, 'div', 'foolscap-sheet-title', 'Ease off with speed');
+		el(sheet, 'p', undefined, 'Motion smoothing is one strength for the whole stroke: enough to steady a slow, careful line is enough to drag behind a quick one and round its corners.');
+		el(sheet, 'p', undefined, 'With this on, the smoothing follows the pencil\'s speed. A slow stroke, where a wobble shows, is steadied more than the slider alone would. A fast one, where trailing shows, is steadied less. At an ordinary writing pace the two are about the same. However fast the pencil goes, the line never falls further behind than a set distance: about a twelfth of a millimetre for each step of the slider.');
+		el(sheet, 'p', 'foolscap-sheet-default', 'Default: off. Does nothing with motion smoothing at 0.');
+	} else if (key === 'settle') {
+		el(sheet, 'div', 'foolscap-sheet-title', 'Smooth without trailing');
+		el(sheet, 'p', undefined, 'Ordinary smoothing only knows where the pencil has been, so the steadied line hangs back behind it and cuts inside every turn.');
+		el(sheet, 'p', undefined, 'With this on, each point is steadied from what came just after it as well as what came before, so the line stays on the pencil\'s path. The cost is that the newest few millimetres cannot be finished yet: they are drawn up to the pencil straight away and settle, very slightly, over the next hundredth of a second or so as the pencil moves on. Lifting the pencil changes nothing: the line stays exactly as it last looked.');
+		el(sheet, 'p', 'foolscap-sheet-default', 'Default: off. Does nothing with motion smoothing at 0.');
 	} else if (key === 'dot') {
 		el(sheet, 'div', 'foolscap-sheet-title', 'Hover dot');
 		el(sheet, 'p', undefined, 'The mark under a pencil that is over the page but not yet on it. It is the nib itself: the same shape, held at the same angle, so a broad calligraphy nib shows as a slanted edge and a ballpoint as a round dot.');

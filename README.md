@@ -43,7 +43,7 @@ With [BRAT](https://github.com/TfTHacker/obsidian42-brat): **Add beta plugin** �
 
 - **New notebook**: the ribbon icon, the `Foolscap: New notebook` command, or right-click a folder. A notebook is a Markdown note that the plugin opens as a notebook (see [File format](#file-format)).
 - **Toolbar**: pen, highlighter, eraser, lasso, space; undo, redo; insert, page settings, overview, zoom; ink. A tool's button selects it; pressed again it opens that tool's settings. It floats at the left or right of the page, or sits in the pane's title bar (Settings → Toolbar), which leaves both margins free.
-  - **Pen**: ballpoint, fountain or calligraphy, a tip size, and an ink. The **+** after the inks adds a colour of your own. The star keeps the pen in hand, with its ink, size and every setting, as a **favourite**; favourites sit at the top, each drawn as the line it makes. The second tab holds the per-pen sliders: writing pressure, min width, width smoothing, motion smoothing, and the size and opacity of the hover dot. The (i) beside each explains it and gives its default; the arrow beside that puts the one slider back to its default.
+  - **Pen**: ballpoint, fountain or calligraphy, a tip size, and an ink. The **+** after the inks adds a colour of your own. The star keeps the pen in hand, with its ink, size and every setting, as a **favourite**; favourites sit at the top, each drawn as the line it makes. The second tab holds the per-pen sliders: writing pressure, min width, width smoothing, motion smoothing (with its two switches and a side-by-side comparison on your own writing), and the size and opacity of the hover dot. The (i) beside each explains it and gives its default; the arrow beside that puts the one slider back to its default.
   - **Highlighter**: a chisel tip in five colours. It tints the page without covering the writing, on light paper and dark.
   - **Eraser**: removes only what is under the circle, so a letter can be cleaned up; or whole strokes, if you switch it.
   - **Lasso**: draw a loop around writing or cards to take hold of them, or tap a single one. Drag to move, drag the corner to resize; the buttons above copy, duplicate and delete. What you copy can be pasted into any notebook.
@@ -105,13 +105,22 @@ A squeeze then switches to the eraser, and from the eraser back to whichever too
 
 Three rules, in the order they matter.
 
-1. **Ink is final.** A nib point is decided from the samples so far and never revised: no re-smoothing behind the pen, no swap to a "finished" stroke when the pen lifts. Smoothing is causal (`src/ink/shaper.ts`).
+1. **Ink is final.** A nib point is decided from the samples so far and never revised: no re-smoothing behind the pen, no swap to a "finished" stroke when the pen lifts. Smoothing is causal (`src/ink/shaper.ts`). The one exception is opt-in and described below under *Smooth without trailing*.
 2. **Work per pen sample is small and done at once.** Each pointer event (with every coalesced sample it carries) restores the few pixels around the new piece of line to how they were before the stroke, and fills the stroke there as one outline, directly in the event handler (`Surface.lay` in `src/view/surface.ts`). No framework, no SVG, no per-frame redraw.
 3. **What is drawn is what is saved.** The file stores the nib points that were laid down (x, y, width in 1/100 mm), not raw pen data. Reopening replays the same points through the same code. Tuning the engine later does not reshape old writing.
 
 A pen is an elliptical nib plus a response to force and speed (`src/ink/pens.ts`). The ballpoint is a round nib that barely reacts. The fountain pen is slightly oval and swells with pressure. The calligraphy pen is a broad edge held at 40°, so thick and thin come from direction, as on paper. Geometry is the nib swept along the line (`src/ink/painter.ts`).
 
 **Lead the pen** (pen settings, off by default) draws the tip a few milliseconds ahead of the last real sample to hide screen delay. The predicted tip is never saved and is replaced by real ink on the next sample. The guess is either the plugin's own, a straight line on from the speed and direction of the stroke, or the device's: an iPad predicts where its pencil is going and hands that to apps, and with **Device** chosen the tip follows those points, as far ahead as the setting allows. With diagnostics on, the `lead` entry of the readout shows how many points the device gave and how far ahead they reach.
+
+**Motion smoothing** has two switches beside it, both off by default.
+
+- **Ease off with speed** makes the smoothing follow the pencil's speed: more than the slider alone when the pencil moves slowly, where a wobble shows, and less when it moves fast, where trailing and rounded corners show. The two are equal at about 35 mm/s. However fast the pencil goes, the line is never further behind it than about 0.08 mm for each step of the slider.
+- **Smooth without trailing** steadies each point from the samples just after it as well as those before, so the line stays on the pencil's path and does not cut inside turns. This is the one place a line is shown before it is final: the newest stretch (about 11 ms of writing at a setting of 5) is drawn up to the pencil at once and settles by a hair as the pencil moves on. Only settled points are saved, nothing already settled is ever changed, and lifting the pencil leaves the line exactly as it last looked.
+
+**Compare on the last thing written** (same tab) draws your last few strokes again from the pencil's own samples, once for each combination of the two switches, at a motion and width smoothing you pick, with the pencil's true path laid over each as a red hairline. *Use this* takes a row's settings. The samples of the last 60 strokes are kept in memory for this and never saved. It shows the shape each choice leaves on the page, not how the line feels while it is drawn.
+
+With diagnostics on, the `steady` entry of the readout gives the motion smoothing in use, with `eased` and `untrailed` after it when those switches are on.
 
 ### Reporting pen feel
 

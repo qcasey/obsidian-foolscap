@@ -82,6 +82,10 @@ export interface ToolState {
 	lead: number;
 	/** Whose guess the tip is: the plugin's own, from the stroke's speed, or the device's, where it offers one */
 	leadFrom: 'own' | 'device';
+	/** Motion smoothing eases off as the pen speeds up */
+	adaptive: boolean;
+	/** Motion smoothing looks both ways, so the line does not trail; its newest stretch settles as the pen moves on */
+	settle: boolean;
 	/** Show the overview strip down the right-hand side. */
 	overview: boolean;
 	/** Inks added with the colour picker, as #rrggbb */
@@ -104,6 +108,8 @@ export function defaultTools(): ToolState {
 		eraserMode: 'precise',
 		lead: 0,
 		leadFrom: 'own',
+		adaptive: false,
+		settle: false,
 		overview: false,
 		customInks: [],
 		favorites: [],
@@ -143,6 +149,8 @@ export function normalizeTools(raw: unknown): ToolState {
 	if (r.eraserMode === 'precise' || r.eraserMode === 'stroke') d.eraserMode = r.eraserMode;
 	d.lead = num(r.lead, 0, 40, d.lead);
 	if (r.leadFrom === 'own' || r.leadFrom === 'device') d.leadFrom = r.leadFrom;
+	d.adaptive = r.adaptive === true;
+	d.settle = r.settle === true;
 	d.overview = r.overview === true;
 	if (Array.isArray(r.customInks)) {
 		d.customInks = r.customInks.filter((c): c is string => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)).slice(0, MAX_CUSTOM_INKS);

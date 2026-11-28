@@ -900,3 +900,106 @@ test('late ink is written down once per wait, with the work that was in the way'
 	assert.match(lines[0] as string, /^late ink: 1 time, worst 1\d\d ms$/);
 	assert.match(lines[1] as string, /ink arrived 1\d\d ms late \(saving 1\d, not Foolscap 1\d\d\)/);
 });
+
+// ---- steadying: easing off with speed, and smoothing without trailing ----
+
+const five = { ...PENS.ballpoint.tuning, motionSmoothing: 5 };
+/** Samples along a path at 240 Hz. `at(i)` gives the pen's place, in mm, at sample i. */
+const run = (n: number, at: (i: number) => [number, number], jitter = 0) =>
+	Array.from({ length: n }, (_, i) => {
+		const [x, y] = at(i);
+		const r = Math.sin(i * 12.9898) * 43758.5453;
+		const j = (r - Math.floor(r) - 0.5) * 2 * jitter;
+		return { x: x + j, y: y - j, p: 0.4, t: 1000 + (i * 1000) / 240 };
+	});
+
+test('a line smoothed without trailing reaches the pen at every sample, and lifting changes nothing', () => {
+	for (const adaptive of [false, true]) {
+		const sh = new Shaper(PENS.ballpoint, five, 0.35, true, { settle: true, adaptive });
+		const samples = run(200, (i) => [20 + i * 0.25 + Math.sin(i / 7) * 2, 30 + Math.cos(i / 5) * 3], 0.03);
+		let shown: number[] = [];
+		for (const s of samples) {
+			const before = sh.out.slice();
+			sh.push(s.x, s.y, s.p, s.t);
+			// Nothing emitted is ever changed, and what is shown ends under the pen.
+			assert.deepEqual(sh.out.slice(0, before.length), before);
+			shown = [...sh.out, ...sh.tail];
+			assert.ok(Math.abs(shown[shown.length - 3]! / Q - s.x) <= 0.006 && Math.abs(shown[shown.length - 2]! / Q - s.y) <= 0.006, 'the line ends at the pen');
+		}
+		sh.finish();
+		assert.deepEqual(sh.out, shown, 'the pen lifting leaves the line as it last looked');
+	}
+});
+
+test('a line smoothed without trailing stays on a straight path and steadies a shaky one', () => {
+	const straight = new Shaper(PENS.ballpoint, five, 0.35, true, { settle: true });
+	// Unevenly timed samples along a slope: an average would drift, a fit does not.
+	let t = 0;
+	for (let i = 0; i < 120; i++) {
+		t += i % 3 === 0 ? 9 : 3.5;
+		straight.push(10 + t * 0.05, 20 + t * 0.03, 0.4, t);
+	}
+	straight.finish();
+	for (let i = 0; i < straight.out.length; i += 3) {
+		const off = Math.abs((straight.out[i + 1]! / Q - 20) - ((straight.out[i]! / Q - 10) * 0.03) / 0.05);
+		assert.ok(off < 0.012, `point ${i / 3} is ${off} mm off the line`);
+	}
+	// A shaky horizontal line: both ways of smoothing quieten it by about as much.
+	const shaky = run(300, (i) => [10 + i * 0.15, 40], 0.08);
+	const rough = (steadying: object) => {
+		const sh = new Shaper(PENS.ballpoint, five, 0.35, true, steadying);
+		for (const s of shaky) sh.push(s.x, s.y, s.p, s.t);
+		sh.finish();
+		let sum = 0;
+		for (let i = 30; i < sh.out.length - 30; i += 3) sum += (sh.out[i + 1]! / Q - 40) ** 2;
+		return Math.sqrt(sum / (sh.out.length / 3 - 20));
+	};
+	const raw = new Shaper(PENS.ballpoint, { ...five, motionSmoothing: 0 }, 0.35, true);
+	for (const s of shaky) raw.push(s.x, s.y, s.p, s.t);
+	let sum = 0;
+	for (let i = 30; i < raw.out.length - 30; i += 3) sum += (raw.out[i + 1]! / Q - 40) ** 2;
+	const unsmoothed = Math.sqrt(sum / (raw.out.length / 3 - 20));
+	assert.ok(rough({}) < unsmoothed * 0.6);
+	assert.ok(rough({ settle: true }) < unsmoothed * 0.6);
+	assert.ok(rough({ settle: true }) < rough({}) * 1.35 && rough({}) < rough({ settle: true }) * 1.35, `${rough({})} vs ${rough({ settle: true })}`);
+});
+
+test('smoothing without trailing keeps a sharp turn where the plain pen cuts inside it', () => {
+	// Out along x, then straight back up y: how far short of the corner does the ink stop?
+	const corner = run(160, (i) => (i < 80 ? [10 + i * 0.25, 20] : [30, 20 + (i - 80) * 0.25]));
+	const reach = (steadying: object) => {
+		const sh = new Shaper(PENS.ballpoint, five, 0.35, true, steadying);
+		for (const s of corner) sh.push(s.x, s.y, s.p, s.t);
+		sh.finish();
+		let best = Infinity;
+		for (let i = 0; i < sh.out.length; i += 3) best = Math.min(best, Math.hypot(sh.out[i]! / Q - 30, sh.out[i + 1]! / Q - 20));
+		return best;
+	};
+	assert.ok(reach({}) > 0.18, `plain misses the corner by ${reach({})}`);
+	assert.ok(reach({ settle: true }) < reach({}) * 0.75, `${reach({ settle: true })} against ${reach({})}`);
+});
+
+test('easing off with speed trails a fast stroke less and steadies a slow one more', () => {
+	const trail = (mmPerSample: number, steadying: object) => {
+		const sh = new Shaper(PENS.ballpoint, five, 0.35, true, steadying);
+		let last = 0;
+		for (const s of run(240, (i) => [10 + i * mmPerSample, 20])) {
+			sh.push(s.x, s.y, s.p, s.t);
+			last = s.x;
+		}
+		return last - sh.out[sh.out.length - 3]! / Q;
+	};
+	// 120 mm/s: the plain pen is two thirds of a millimetre behind; eased, it can never be more than 0.42 mm behind at this setting.
+	assert.ok(trail(0.5, {}) > 0.6, `plain ${trail(0.5, {})}`);
+	assert.ok(trail(0.5, { adaptive: true }) < 0.42, `eased ${trail(0.5, { adaptive: true })}`);
+	// 6 mm/s: eased steadies more than plain, so it sits a little further back.
+	assert.ok(trail(0.025, { adaptive: true }) > trail(0.025, {}), `${trail(0.025, { adaptive: true })} ${trail(0.025, {})}`);
+	// Off, the pen is the pen it was: the same points as before the choice existed.
+	const a = new Shaper(PENS.fountain, PENS.fountain.tuning, 0.45, true);
+	const b = new Shaper(PENS.fountain, PENS.fountain.tuning, 0.45, true, { adaptive: false, settle: false });
+	for (const s of scrawl()) {
+		a.push(s.x, s.y, s.p, s.t);
+		b.push(s.x, s.y, s.p, s.t);
+	}
+	assert.deepEqual(a.out, b.out);
+});

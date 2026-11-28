@@ -82,7 +82,11 @@ export class Hud {
 	private readonly win: Window;
 	private readonly fills: string;
 
-	constructor(parent: HTMLElement, private readonly lead: () => string) {
+	constructor(
+		parent: HTMLElement,
+		private readonly lead: () => string,
+		private readonly steady: () => string,
+	) {
 		this.box = el(parent, 'div', 'foolscap-hud');
 		this.win = parent.ownerDocument.defaultView ?? window;
 		this.fills = overlapFill(parent.ownerDocument);
@@ -161,7 +165,7 @@ export class Hud {
 			`${this.pointer}\n` +
 			`events ${this.events * 2}/s  samples ${this.samples * 2}/s  frames ${this.frames * 2}/s\n` +
 			`work ${avg} ms avg  ${this.worstMs.toFixed(2)} ms worst\n` +
-			`coalesced ${has('getCoalescedEvents')}  predicted ${has('getPredictedEvents')}  rawupdate ${raw}  lead ${this.lead()}${this.guess ? ` (${this.guess})` : ''}  dpr ${this.win.devicePixelRatio}\n` +
+			`coalesced ${has('getCoalescedEvents')}  predicted ${has('getPredictedEvents')}  rawupdate ${raw}  lead ${this.lead()}${this.guess ? ` (${this.guess})` : ''}  steady ${this.steady()}  dpr ${this.win.devicePixelRatio}\n` +
 			`${this.ages}\n` +
 			`positions: pointer ${this.pointerGrid.label}  touch ${this.touchGrid.label}  shared times ${this.stamped ? Math.round((this.sameStamp / this.stamped) * 100) : 0}%\n` +
 			`overlapping fills: ${this.fills}\n` +

@@ -1231,3 +1231,33 @@ svg.foolscap-pen-icon {
 	color: var(--text-warning, var(--text-accent));
 	font-size: var(--font-ui-small);
 }
+
+/* ---- comparing ways of steadying the line ---- */
+
+.foolscap-sheet.foolscap-compare {
+	width: 760px;
+}
+
+.foolscap-compare-row {
+	margin-top: 14px;
+}
+
+.foolscap-compare-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+	font-weight: 500;
+}
+
+.foolscap-compare-head .foolscap-link {
+	margin: 0;
+}
+
+.foolscap-compare-head .foolscap-link.is-hidden {
+	visibility: hidden;
+}
+
+.foolscap-compare .foolscap-demo {
+	margin-top: 6px;
+}

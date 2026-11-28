@@ -1,7 +1,7 @@
 // The few dialogs a notebook needs from the app: pick a note or an image, edit a
 // card's Markdown, and look at the text read from the handwriting.
 
-import { type App, FuzzySuggestModal, Modal, Setting, type TFile } from 'obsidian';
+import { type App, FuzzySuggestModal, Modal, Notice, prepareFuzzySearch, Setting, stripHeadingForLink, SuggestModal, type TFile } from 'obsidian';
 import type { ImportReport } from '../import/noteful';
 import type { Notebook } from '../model/notebook';
 
@@ -49,6 +49,136 @@ class FilePicker extends FuzzySuggestModal<TFile> {
 export function pickFile(app: App, kind: 'note' | 'image'): Promise<TFile | null> {
 	const files = (kind === 'note' ? app.vault.getMarkdownFiles() : app.vault.getFiles().filter((f) => isImage(f) || isPdf(f))).sort((a, b) => b.stat.mtime - a.stat.mtime);
 	return new Promise((resolve) => new FilePicker(app, files, kind === 'note' ? 'Choose a note' : 'Choose an image or a PDF', resolve).open());
+}
+
+/** Somewhere a link can point: a note, a heading in it, or one block of it. */
+interface Place {
+	file: TFile;
+	/** What to show */
+	title: string;
+	note: string;
+	/** A heading, as it goes after the # in a link */
+	heading?: string;
+	/** A block: where it ends in the file, what it says, and its id if it has one */
+	block?: { end: number; start: number; id?: string; alone: boolean };
+}
+
+/** Kinds of block that can be linked to as a block. */
+const BLOCKS = new Set(['paragraph', 'list', 'blockquote', 'callout', 'table', 'code', 'math']);
+
+/**
+ * Choose what to link to or embed, the way the app's own link completion works: type a
+ * note's name for the whole note, then # for one of its headings or ^ for one of its blocks.
+ */
+class PlacePicker extends SuggestModal<Place> {
+	private chosen = false;
+
+	constructor(
+		app: App,
+		private readonly files: TFile[],
+		private readonly done: (place: Place | null) => void,
+	) {
+		super(app);
+		this.setPlaceholder('Note name, then # for a heading or ^ for a block');
+		this.setInstructions([
+			{ command: '#', purpose: 'headings of the first note listed' },
+			{ command: '^', purpose: 'its blocks of text' },
+		]);
+		this.limit = 60;
+	}
+
+	private notes(query: string): TFile[] {
+		const q = query.trim();
+		if (!q) return this.files.slice(0, 60);
+		const match = prepareFuzzySearch(q);
+		const scored: { file: TFile; score: number }[] = [];
+		for (const file of this.files) {
+			const r = match(file.basename) ?? match(file.path);
+			if (r) scored.push({ file, score: r.score });
+		}
+		return scored.sort((a, b) => b.score - a.score).map((s) => s.file);
+	}
+
+	async getSuggestions(query: string): Promise<Place[]> {
+		const cut = /[#^]/.exec(query);
+		if (!cut) return this.notes(query).map((file) => ({ file, title: file.basename, note: file.parent && file.parent.path !== '/' ? file.parent.path : '' }));
+		const file = this.notes(query.slice(0, cut.index))[0];
+		if (!file) return [];
+		const rest = query.slice(cut.index + 1).replace(/^\^/, '');
+		const blocks = cut[0] === '^' || query[cut.index + 1] === '^';
+		const match = rest.trim() ? prepareFuzzySearch(rest.trim()) : null;
+		const cache = this.app.metadataCache.getFileCache(file);
+		const out: { place: Place; score: number }[] = [];
+		if (!blocks) {
+			for (const h of cache?.headings ?? []) {
+				const r = match ? match(h.heading) : { score: 0 };
+				if (r) out.push({ place: { file, title: `${'#'.repeat(h.level)} ${h.heading}`, note: file.basename, heading: stripHeadingForLink(h.heading) }, score: r.score });
+			}
+		} else {
+			const text = await this.app.vault.cachedRead(file);
+			for (const s of cache?.sections ?? []) {
+				if (!BLOCKS.has(s.type)) continue;
+				const start = s.position.start.offset;
+				const end = s.position.end.offset;
+				const said = text.slice(start, end).replace(/\s*\^[\w-]+\s*$/, '');
+				const r = match ? match(said) : { score: 0 };
+				if (r) out.push({ place: { file, title: said.replace(/\s+/g, ' ').slice(0, 160), note: `${file.basename} · ${s.type}`, block: { start, end, id: s.id, alone: s.type !== 'paragraph' } }, score: r.score });
+			}
+		}
+		return (match ? out.sort((a, b) => b.score - a.score) : out).map((o) => o.place);
+	}
+
+	renderSuggestion(place: Place, el: HTMLElement): void {
+		el.createDiv({ text: place.title });
+		if (place.note) el.createEl('small', { text: place.note, cls: 'foolscap-place-note' });
+	}
+
+	selectSuggestion(place: Place, evt: MouseEvent | KeyboardEvent): void {
+		// Chosen first: the modal closes on the way through, and closing unchosen means cancelled.
+		this.chosen = true;
+		super.selectSuggestion(place, evt);
+	}
+
+	onChooseSuggestion(place: Place): void {
+		this.done(place);
+	}
+
+	onClose(): void {
+		super.onClose();
+		if (!this.chosen) this.done(null);
+	}
+}
+
+/**
+ * Ask what to link to or embed: a note, a heading, or a block. Resolves to what goes
+ * between the brackets of a link written in `source`, or null. A block that has no id yet
+ * is given one, written at its end in its own note, which is what the app itself does
+ * when a link to a block is made.
+ */
+export async function pickLink(app: App, source: string): Promise<string | null> {
+	const files = app.vault.getMarkdownFiles().sort((a, b) => b.stat.mtime - a.stat.mtime);
+	const place = await new Promise<Place | null>((resolve) => new PlacePicker(app, files, resolve).open());
+	if (!place) return null;
+	const name = app.metadataCache.fileToLinktext(place.file, source);
+	if (place.heading !== undefined) return `${name}#${place.heading}`;
+	const block = place.block;
+	if (!block) return name;
+	if (block.id) return `${name}#^${block.id}`;
+	const id = Math.random().toString(36).slice(2, 8);
+	let written = false;
+	const was = await app.vault.cachedRead(place.file);
+	const said = was.slice(block.start, block.end);
+	await app.vault.process(place.file, (data) => {
+		// Only if the block is still where it was and says what it said.
+		if (data.slice(block.start, block.end) !== said) return data;
+		written = true;
+		return `${data.slice(0, block.end)}${block.alone ? `\n\n^${id}` : ` ^${id}`}${data.slice(block.end)}`;
+	});
+	if (!written) {
+		new Notice('That note changed just now. Try again.');
+		return null;
+	}
+	return `${name}#^${id}`;
 }
 
 /** Ask the system for a picture or a PDF (the photo library, camera and Files, on an iPad). */

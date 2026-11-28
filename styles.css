@@ -802,6 +802,16 @@ svg.foolscap-pen-icon {
 	border-radius: 0;
 }
 
+/* A card that is one link is as wide as the link's words, so what the lasso holds is the title and no more. */
+.foolscap-card.is-link {
+	width: max-content;
+}
+
+.foolscap-place-note {
+	display: block;
+	color: var(--text-muted);
+}
+
 .foolscap-card.is-selected {
 	box-shadow: 0 0 0 1px var(--interactive-accent);
 }

@@ -152,6 +152,16 @@ export class Shaper {
 		this.thinning = hasPressure ? pen.speedThinning : pen.speedThinningNoPressure;
 	}
 
+	/**
+	 * Is this a sample the pen has already been given? An iPad's web view can hand a page the
+	 * same batch of pencil samples twice, so that time runs back a step and forward again.
+	 * A sample from before the last one, or the last one over again, says nothing new, and
+	 * taking it would send the line back on itself.
+	 */
+	old(x: number, y: number, time: number): boolean {
+		return this.started && (time < this.t || (time === this.t && x === this.rawX && y === this.rawY));
+	}
+
 	/** Feed one sample in page millimetres. Returns how many points it added to `out` (0 or 1). */
 	push(x: number, y: number, pressure: number, time: number): number {
 		if (!this.started) {
@@ -168,6 +178,8 @@ export class Shaper {
 			}
 			return this.emit(x, y, this.width);
 		}
+
+		if (this.old(x, y, time)) return 0;
 
 		let dt = time - this.t;
 		if (!(dt > 0)) dt = FALLBACK_DT;

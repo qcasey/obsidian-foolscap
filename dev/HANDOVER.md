@@ -4,7 +4,7 @@ Written at the end of a long working session, for whoever picks this up next. `C
 
 ## Where it stands
 
-- `master` is at **0.4.10** (0.4.9 and 0.4.10 committed, not yet pushed or tagged when this was written). Everything below is on it.
+- `master` is at **0.4.11**. 0.4.10 is released; 0.4.11 is committed and not yet pushed or tagged when this was written. Everything below is on it.
 - The owner writes with the fountain pen on an iPad Pro with an Apple Pencil, installs through BRAT, and tests by feel. He is part-way through the tests listed under "Being tested now".
 - Nothing from 0.4.4 onward has been confirmed on the iPad except where it says so.
 
@@ -33,11 +33,21 @@ One sitting, the owner's hand, not blind. Motion smoothing 0 and every switch of
 1. **The iPad gives a native app finer positions than Safari passes on.** Every pencil position the rig read fell between half points (the bar said 100%).
 2. **The rig is a fair instrument.** "Rounded like Safari" and "Safari's own" felt identical.
 3. **Rounding is the cause.** Exact felt best. With the rig drawing at 120 frames a second, the owner called Exact and Noteful "functionally identical". So the engine, fed what Noteful is fed, feels like Noteful; nothing else is missing.
-4. **Smooth without trailing closes most of the gap.** Rounded with it on looked the same as Exact at a glance (readout: `steady 0 untrailed, steps of 0.09 mm ironed out`). The owner notices the tail settling, calls it "not bad", could get used to it. Exact still felt 10 to 15% better; he thinks that is splitting hairs. A blind test of Exact against rounded-with-the-switch was considered and not done.
+4. **Smooth without trailing closes most of the gap, on the rig's own rounding (see the correction below for the web view's).** Rounded with it on looked the same as Exact at a glance (readout: `steady 0 untrailed, steps of 0.09 mm ironed out`). The owner notices the tail settling, calls it "not bad", could get used to it. Exact still felt 10 to 15% better; he thinks that is splitting hairs. A blind test of Exact against rounded-with-the-switch was considered and not done.
 5. **A web view in an app draws 60 times a second** unless WebKit's `PreferPageRenderingUpdatesNear60FPSEnabled` is turned off, which the rig does through a private list. At 60 there was "a very slight difference" from Noteful; at 120 none. The owner, who has a sharp eye for refresh rate, had not noticed the 60 by looking. Obsidian measured 120 earlier, so the plugin is not held back this way.
 6. **Barrel roll reaches a native app and not a page.** The readout showed roll moving (273°, 23°) when the shell told it; in Safari's own it stayed 0. WebKit on this iPadOS has the switch `ExposeRollAngleAsTwistEnabled` and it is off by default. A plugin cannot turn it on.
 7. **What the iPad predicts:** `1 pts to 4 ms`. One point, about 4 ms ahead.
 8. **Taste, not measurement:** the owner finds a lower minimum width (30%) the dial that makes writing feel "fluid", thin to wide strokes feeling better in the hand.
+
+### A correction the same afternoon: the web view hands samples over twice
+
+Finding 2 held only with everything off. With Smooth without trailing on, "Safari's own" was plainly gritty where "Rounded like Safari" was clean (the owner writes at no zoom, then zooms in to look; written zoomed in, nothing shows). The rig was given a recorder (**Save log**: the pencil as the app sees it beside everything the web view tells the page) and one log, 17 strokes in Safari's own, says why:
+
+- Positions are rounded to the nearest half css px, times to a whole ms, pressure is untouched, and almost no samples are missing (8 of 1153). The rig's rounding was a fair copy of all that.
+- **Most pointermove events arrive twice in a row with the same coalesced samples.** The page was handed 2142 samples for 1187 the pencil made. So time runs s1, s2, s1, s2, s3, s4, s3, s4: back a step every event. A hovering pencil's moves were not repeated.
+- Put through the pen as handed (`dev/rig/replay.ts`): plain, 32 µm lumpy and 369 places where the line doubles back; without trailing, **83 µm and 678**. With the repeats left out: 31 and 24 µm, the same as the rig's rounding (31 and 25). Smoothing both ways is hit hardest because it fits a line through samples by their times.
+
+0.4.11 makes the pen ignore a sample from before the last one, or the last one over again (`Shaper.old`), and the readout's `positions` line says what share were `given twice`. **Not known:** whether Obsidian's web view repeats events too, or only the rig's. It may come from the rig's own switch for 120 frames a second, or from pointer capture; neither was tested. `given twice` read inside Obsidian settles it. If Obsidian does it, every version before 0.4.11 drew on doubled samples, and the "reversals and repeated points" blamed on rounded positions further down were partly this.
 
 What follows from it: a plugin lives in Obsidian's web view and only ever gets rounded positions, so Exact is out of reach there. Smooth without trailing is the lever that is left, and its tail is the thing to shorten. The owner chose to have it on by default (0.4.9). Settings already saved keep what they had, so on his iPad it is whatever he last set.
 

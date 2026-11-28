@@ -63,6 +63,9 @@ export class Hud {
 	private events = 0;
 	private samples = 0;
 	private frames = 0;
+	/** Samples handed over a second time, since the readout began, and all samples in that time */
+	private repeats = 0;
+	private given = 0;
 	private workMs = 0;
 	private pointerNew: number[] = [];
 	private pointerOld: number[] = [];
@@ -127,6 +130,11 @@ export class Hud {
 		}
 	}
 
+	/** A sample came that the pen had already been given. */
+	again(): void {
+		this.repeats++;
+	}
+
 	/** The device offered its own guess at where the pen is going: how many points, and how far ahead the last is. */
 	guessed(points: number, ms: number | null): void {
 		this.guess = points === 0 ? 'device gave none' : ms === null ? `${points} pts, no times` : `${points} pts to ${ms.toFixed(0)} ms`;
@@ -164,6 +172,7 @@ export class Hud {
 		grid.add(y);
 		if (time === undefined) return;
 		this.stamped++;
+		this.given++;
 		if (time === this.lastStamp) this.sameStamp++;
 		this.lastStamp = time;
 	}
@@ -188,7 +197,7 @@ export class Hud {
 			`coalesced ${has('getCoalescedEvents')}  predicted ${has('getPredictedEvents')}  rawupdate ${raw}  lead ${this.lead()}${this.guess ? ` (${this.guess})` : ''}  steady ${this.steady()}  dpr ${this.win.devicePixelRatio}\n` +
 			`${this.ages}\n` +
 			`hover: ${this.readyStarts} of ${this.starts} strokes found the page ready (${this.copied} squares copied ahead, ${this.ahead} tiles drawn ahead)\n` +
-			`positions: pointer ${this.pointerGrid.label}  touch ${this.touchGrid.label}  shared times ${this.stamped ? Math.round((this.sameStamp / this.stamped) * 100) : 0}%\n` +
+			`positions: pointer ${this.pointerGrid.label}  touch ${this.touchGrid.label}  shared times ${this.stamped ? Math.round((this.sameStamp / this.stamped) * 100) : 0}%  given twice ${this.given ? Math.round((this.repeats / this.given) * 100) : 0}%\n` +
 			`overlapping fills: ${this.fills}\n` +
 			stallLines(3).join('\n');
 		if (text !== this.last) this.box.textContent = this.last = text;

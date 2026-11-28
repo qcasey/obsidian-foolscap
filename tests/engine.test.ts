@@ -421,6 +421,37 @@ test('a shorter settling tail: less of the line waits, the staircase is still ir
 	assert.deepEqual(run({ settle: true, wait: 0.45 }, true).out, run({ settle: true }, true).out);
 });
 
+test('samples handed over twice, as an iPad web view does, leave the line they would have left once', () => {
+	const grain = 0.5 / 5.2;
+	const at = (t: number): [number, number] => [20 + 12 * t + 0.8 * Math.sin(2 * Math.PI * 3.1 * t), 20 + 1.6 * Math.sin(2 * Math.PI * 2.3 * t + 1)];
+	const once = Array.from({ length: 240 }, (_, i) => {
+		const [x, y] = at(i / 240);
+		return { x: Math.round(x / grain) * grain, y: Math.round(y / grain) * grain, t: Math.round(1000 + (i * 1000) / 240) };
+	});
+	// What was recorded on an iPad Pro: the first sample alone, then pairs, most pairs given a second time straight after.
+	const twice = [once[0]!];
+	for (let i = 1; i + 1 < once.length; i += 2) {
+		twice.push(once[i]!, once[i + 1]!);
+		if (i % 10 !== 9) twice.push(once[i]!, once[i + 1]!);
+	}
+	twice.push(once[once.length - 1]!);
+	for (const steadying of [{}, { settle: true, grain }, { adaptive: true }]) {
+		const run = (samples: typeof once) => {
+			const sh = new Shaper(PENS.fountain, PENS.fountain.tuning, 0.45, true, steadying);
+			for (const s of samples) sh.push(s.x, s.y, 0.35, s.t);
+			sh.finish();
+			return sh.out;
+		};
+		assert.deepEqual(run(twice), run(once), JSON.stringify(steadying));
+	}
+	// Two different places at one moment are both kept: some browsers stamp a whole batch with one time.
+	const sh = new Shaper(PENS.ballpoint, { ...PENS.ballpoint.tuning, motionSmoothing: 0 }, 0.35, true);
+	sh.push(10, 10, 0.5, 100);
+	sh.push(11, 10, 0.5, 104);
+	sh.push(12, 10, 0.5, 104);
+	assert.equal(sh.out.length, 9);
+});
+
 test('the settling tail is long unless another was chosen', () => {
 	assert.equal(defaultTools().tail, 'long');
 	assert.equal(normalizeTools({ tail: 'short' }).tail, 'short');

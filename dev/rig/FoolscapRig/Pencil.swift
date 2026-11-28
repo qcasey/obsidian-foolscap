@@ -34,10 +34,33 @@ final class Pencil: NSObject {
 	private var writing: TimeInterval = 0
 	private var last: TimeInterval?
 
+	/// Every pencil sample seen, whoever is reading the pencil, for laying beside what the web
+	/// view said. Rows: phase (0 down, 1 move, 2 up, 3 cancel), x, y in points of the web view,
+	/// force 0 to 1, time in ms since the iPad started, and which of these the iPad was still guessing.
+	private(set) var seen: [String] = []
+
+	func forget() { seen.removeAll() }
+
+	private func note(_ phase: Int, _ event: UIEvent, _ touch: UITouch, in webView: WKWebView) {
+		guard seen.count < 200_000 else { return }
+		for s in event.coalescedTouches(for: touch) ?? [touch] {
+			let p = s.preciseLocation(in: webView)
+			let force = s.maximumPossibleForce > 0 ? s.force / s.maximumPossibleForce : 0
+			seen.append(String(format: "%d,%.4f,%.4f,%.4f,%.3f,%d", phase, p.x, p.y, force, s.timestamp * 1000, s.estimatedProperties.rawValue))
+		}
+	}
+
 	/// Called by the window with every touch event, before the web view gets it.
 	func see(_ event: UIEvent) {
 		guard let webView, let touches = event.allTouches else { return }
 		for touch in touches where touch.type == .pencil {
+			switch touch.phase {
+			case .began: note(0, event, touch, in: webView)
+			case .moved: note(1, event, touch, in: webView)
+			case .ended: note(2, event, touch, in: webView)
+			case .cancelled: note(3, event, touch, in: webView)
+			default: break
+			}
 			switch touch.phase {
 			case .began:
 				guard reading != .safari, stroke == nil, touch.view?.isDescendant(of: webView) == true else { continue }

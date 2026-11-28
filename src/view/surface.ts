@@ -1282,6 +1282,11 @@ export class Surface {
 				const y = L.toDoc(s.clientY - g.top, g.page) ?? 0;
 				// Some browsers report a pressed pen at zero force for its first sample.
 				const p = g.highlight ? 1 : s.pressure > 0 ? s.pressure : 0.02;
+				// A batch of samples handed over a second time: nothing in it is new.
+				if (g.shaper.old(x, y, s.timeStamp)) {
+					this.hud?.again();
+					continue;
+				}
 				g.take?.s.push(x, y, p, s.timeStamp);
 				fine.add(s.clientX);
 				fine.add(s.clientY);

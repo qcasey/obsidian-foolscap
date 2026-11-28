@@ -32,6 +32,10 @@ A stroke keeps the choice it began with. The line beside the choice says what th
 
 A web view in an app draws 60 times a second even on a 120 Hz screen. The rig turns that off through a private WebKit list (`drawAtFullRate` in `RigViewController.swift`); the readout's `frames` should say about 120 while writing. If a new iPadOS breaks that, it falls back to 60 without complaint, and the rig will feel a shade worse than Noteful for that reason alone.
 
+## The log
+
+The rig keeps two lists whoever is reading the pencil: every sample as the iPad gave it to the app, and everything the web view told the page about the same strokes. **Save log** writes both to a file in the app's Documents (Files, On My iPad, Foolscap rig) and starts them afresh. `replay.ts` puts a log through the real pen; its first lines say how to fetch one and run it.
+
 ## What it cannot tell you
 
 - Delay. Each batch of samples hops from the app into the page, which costs a few milliseconds. Judge the shape of the line, not how closely it follows.

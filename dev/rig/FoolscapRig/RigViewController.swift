@@ -45,7 +45,11 @@ final class RigViewController: UIViewController, WKNavigationDelegate {
 		reload.setTitle("Start again", for: .normal)
 		reload.addTarget(self, action: #selector(load), for: .touchUpInside)
 
-		let bar = UIStackView(arrangedSubviews: [choice, status, reload])
+		let save = UIButton(type: .system)
+		save.setTitle("Save log", for: .normal)
+		save.addTarget(self, action: #selector(saveLog), for: .touchUpInside)
+
+		let bar = UIStackView(arrangedSubviews: [choice, status, save, reload])
 		bar.axis = .horizontal
 		bar.spacing = 16
 		bar.alignment = .center
@@ -102,6 +106,31 @@ final class RigViewController: UIViewController, WKNavigationDelegate {
 			return
 		}
 		webView.loadFileURL(url, allowingReadAccessTo: root)
+	}
+
+	/// Write what the pencil did and what the web view said about it, side by side, to a file in
+	/// the app's Documents (Files, On My iPad, Foolscap rig), and start both lists afresh.
+	@objc private func saveLog() {
+		webView.evaluateJavaScript("__rig.log()") { [weak self] result, error in
+			guard let self else { return }
+			guard let page = result as? String else {
+				self.status.text = "No log: \(error?.localizedDescription ?? "the page gave nothing")"
+				return
+			}
+			let seen = self.pencil.seen
+			let text = "{\"reading\":\(self.pencil.reading.rawValue),\"seen\":[\(seen.joined(separator: ","))],\"page\":\(page)}"
+			let stamp = DateFormatter()
+			stamp.dateFormat = "HHmmss"
+			let name = "rig-\(stamp.string(from: Date())).json"
+			do {
+				let folder = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+				try text.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8)
+				self.pencil.forget()
+				self.status.text = "Saved \(name): \(seen.count) pencil samples"
+			} catch {
+				self.status.text = "Could not save: \(error.localizedDescription)"
+			}
+		}
 	}
 
 	@objc private func chose(_ control: UISegmentedControl) {

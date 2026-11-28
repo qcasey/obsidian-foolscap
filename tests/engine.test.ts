@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cut, touches } from '../src/ink/erase';
 import { emptyBox, nibsBox, StrokePainter, Sweep } from '../src/ink/painter';
-import { PEN_IDS, PENS } from '../src/ink/pens';
+import { nibAngleHeld, PEN_IDS, PENS } from '../src/ink/pens';
 import { Q, Shaper } from '../src/ink/shaper';
 import { DEFAULT_PAGE, emptyNotebook, parse, serialize, boxOf, type Stroke } from '../src/model/notebook';
 import { defaultTools, normalizeTools, selectTool } from '../src/view/host';
@@ -1057,4 +1057,27 @@ test('positions rounded to a pixel: settling irons out the staircase and stays i
 		const y = settled.out[k + 1]! / Q;
 		assert.ok(samples.some((s) => Math.abs(s.x - x) <= grain * 0.6 + 0.006 && Math.abs(s.y - y) <= grain * 0.6 + 0.006), `point ${k / 3} strays from every reported position`);
 	}
+});
+
+test('a broad nib sits square to the barrel: the usual hold gives the pen its own angle, and turning the hand turns the nib', () => {
+	const rad = (deg: number) => (deg * Math.PI) / 180;
+	// Barrel leaning back to the lower right, the ordinary right-handed hold.
+	assert.equal(nibAngleHeld(PENS.calligraphy, rad(50)), 40);
+	assert.equal(nibAngleHeld(PENS.fountain, rad(50)), 40);
+	// Hand swung 20° clockwise: the edge goes with it and lies flatter.
+	assert.equal(nibAngleHeld(PENS.calligraphy, rad(70)), 20);
+	// A left-handed hold mirrors it.
+	assert.equal(nibAngleHeld(PENS.calligraphy, rad(130)), -40);
+	// An edge has no front and back: half a turn on is the same nib, and the answer stays between −90 and 90.
+	assert.equal(nibAngleHeld(PENS.calligraphy, rad(50 + 180)), 40);
+	for (let a = 0; a < 360; a += 7) {
+		const n = nibAngleHeld(PENS.calligraphy, rad(a));
+		assert.ok(n > -90.5 && n <= 90, `${a}° gave ${n}`);
+	}
+	// A stroke written at an angle of its own keeps it through the file.
+	const nb = emptyNotebook(DEFAULT_PAGE);
+	const pts = [1000, 1000, 80, 1500, 1200, 80, 2000, 1000, 80];
+	nb.strokes.push({ color: 'navy', aspect: 0.2, angle: -37, pts, box: boxOf(pts) }, { color: 'navy', aspect: 0.2, angle: 11, pts, box: boxOf(pts) });
+	assert.deepEqual(parse(serialize(nb), DEFAULT_PAGE).strokes.map((s) => s.angle), [-37, 11]);
+	assert.deepEqual(readMarkdown(writeMarkdown(nb, ''), DEFAULT_PAGE).notebook.strokes.map((s) => s.angle), [-37, 11]);
 });

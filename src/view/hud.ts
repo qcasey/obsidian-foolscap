@@ -69,6 +69,11 @@ export class Hud {
 	private touchAge: number[] = [];
 	private ages = 'sample age: –';
 	private guess = '';
+	private rolled = false;
+	private ahead = 0;
+	private copied = 0;
+	private starts = 0;
+	private readyStarts = 0;
 	private worstMs = 0;
 	private last = '';
 	private pointer = '–';
@@ -128,9 +133,27 @@ export class Hud {
 		this.guess = points === 0 ? 'device gave none' : ms === null ? `${points} pts, no times` : `${points} pts to ${ms.toFixed(0)} ms`;
 	}
 
-	sample(e: PointerEvent): void {
+	/** @param nib the angle the nib is set to for this hold, if the hold is steering it */
+	sample(e: PointerEvent, nib?: number): void {
+		const deg = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? `${Math.round((v * 180) / Math.PI)}°` : '–');
+		const lean = e as PointerEvent & { altitudeAngle?: number; azimuthAngle?: number };
 		const tilt = e.tiltX || e.tiltY ? ` tilt ${e.tiltX},${e.tiltY}` : '';
-		this.pointer = `${e.pointerType} p ${e.pressure.toFixed(2)}${tilt}`;
+		// Roll is the barrel turned between the fingers. It reads 0 from a pencil that cannot tell, or a browser that does not pass it on.
+		const held = e.pointerType === 'pen' ? `  up ${deg(lean.altitudeAngle)} round ${deg(lean.azimuthAngle)} roll ${e.twist}°${nib === undefined ? '' : `  nib ${nib}°`}` : '';
+		if (e.pointerType === 'pen' && e.twist) this.rolled = true;
+		this.pointer = `${e.pointerType} p ${e.pressure.toFixed(2)}${tilt}${held}${this.rolled ? '  (roll arrives)' : ''}`;
+	}
+
+	/** The page under a hovering pencil was made ready ahead of the stroke. */
+	readied(tiles: number, squares: number): void {
+		this.ahead += tiles;
+		this.copied += squares;
+	}
+
+	/** A stroke began: did it find its first square of page already copied? */
+	began(ready: boolean): void {
+		this.starts++;
+		if (ready) this.readyStarts++;
 	}
 
 	/**
@@ -167,6 +190,7 @@ export class Hud {
 			`work ${avg} ms avg  ${this.worstMs.toFixed(2)} ms worst\n` +
 			`coalesced ${has('getCoalescedEvents')}  predicted ${has('getPredictedEvents')}  rawupdate ${raw}  lead ${this.lead()}${this.guess ? ` (${this.guess})` : ''}  steady ${this.steady()}  dpr ${this.win.devicePixelRatio}\n` +
 			`${this.ages}\n` +
+			`hover: ${this.readyStarts} of ${this.starts} strokes found the page ready (${this.copied} squares copied ahead, ${this.ahead} tiles drawn ahead)\n` +
 			`positions: pointer ${this.pointerGrid.label}  touch ${this.touchGrid.label}  shared times ${this.stamped ? Math.round((this.sameStamp / this.stamped) * 100) : 0}%\n` +
 			`overlapping fills: ${this.fills}\n` +
 			stallLines(3).join('\n');

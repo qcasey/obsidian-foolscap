@@ -17,6 +17,8 @@ export interface Take {
 	/** Tip size, mm */
 	size: number;
 	color: string;
+	/** The angle its nib was held at, degrees */
+	angle: number;
 	/** The pen reported force */
 	force: boolean;
 	/** The step its positions were rounded to, page mm; 0 if they were fine */
@@ -198,7 +200,7 @@ export function openCompare(root: HTMLElement, host: SurfaceHost, takes: readonl
 			ctx.clearRect(minX * scale - left, minY * scale, w, h);
 			for (const t of writing) {
 				ctx.fillStyle = inkColor(t.color, dark);
-				ctx.fill(strokePath(reshape(t, host, motion, width, r.way), PENS[t.pen], 1, scale / Q));
+				ctx.fill(strokePath(reshape(t, host, motion, width, r.way), { aspect: PENS[t.pen].aspect, angle: t.angle }, 1, scale / Q));
 			}
 			if (!path) continue;
 			ctx.strokeStyle = 'rgba(255, 70, 50, 0.9)';

@@ -88,6 +88,26 @@ export const SIZE_PRESETS: readonly number[] = [0.35, 0.45, 0.8, 1.9, 3.8];
 export const SIZE_MIN = 0.2;
 export const SIZE_MAX = 5;
 
+/**
+ * The compass bearing of a pencil's barrel, in degrees clockwise from the right-hand
+ * side of the page, at which a broad nib sits at the angle its pen is drawn with: the
+ * ordinary right-handed hold, barrel leaning back towards the writer's shoulder.
+ */
+export const USUAL_HOLD = 50;
+
+/**
+ * The angle a nib sits at when the pencil is held with its barrel leaning along
+ * `azimuth` (radians clockwise from the right, as pointer events give it). A broad nib's
+ * edge lies square to the barrel, so turning the hand turns the edge by as much.
+ * Degrees counter-clockwise from the baseline, between −90 and 90, whole.
+ */
+export function nibAngleHeld(pen: Pick<PenDef, 'angle'>, azimuth: number): number {
+	let a = pen.angle + USUAL_HOLD - (azimuth * 180) / Math.PI;
+	a = ((a % 180) + 180) % 180;
+	if (a > 90) a -= 180;
+	return Math.round(a);
+}
+
 export function clampTuning(t: Partial<PenTuning> | undefined, fallback: PenTuning): PenTuning {
 	const num = (v: unknown, lo: number, hi: number, d: number) =>
 		typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;

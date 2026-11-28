@@ -295,6 +295,13 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 					},
 				);
 			}
+			if (PENS[tools.pen].aspect <= 0.995) {
+				heading(node, 'Nib turns with the pencil', info('turns'));
+				segmented(node, [{ id: 'off', label: 'Off' }, { id: 'on', label: 'On' }], tools.nibTurns ? 'on' : 'off', (id) => {
+					tools.nibTurns = id === 'on';
+					changed();
+				});
+			}
 			slider(node, {
 				label: 'Hover dot size',
 				min: 0.5,
@@ -328,6 +335,7 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 				tools.leadFrom = 'own';
 				tools.adaptive = false;
 				tools.settle = false;
+				tools.nibTurns = false;
 				changed();
 				render();
 			});

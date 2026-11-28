@@ -16,7 +16,7 @@ import { inkColor } from '../ink/colors';
 import { cut, touches } from '../ink/erase';
 import { copyCard, copyStroke, inside, lassoed, polyBox, scaleStroke, shiftStroke } from '../ink/select';
 import { boxIsEmpty, emptyBox, joinBox, nibsBox, StrokePainter, strokePath, Sweep, type Box, type Nib } from '../ink/painter';
-import { HIGHLIGHTER, PENS } from '../ink/pens';
+import { HIGHLIGHTER, nibAngleHeld, PENS, type PenDef } from '../ink/pens';
 import { Q, Shaper } from '../ink/shaper';
 import {
 	boxOf,
@@ -58,6 +58,15 @@ interface Tile {
 	ky: number;
 	/** Stored strokes still to be drawn into it */
 	pending: boolean;
+	/** Goes up whenever anything is drawn into it, so a copy of its pixels can tell if it is still true */
+	rev: number;
+}
+
+/** A copy of one square of a tile, made ahead of a stroke that will want the page as it was. */
+interface Kept {
+	tile: Tile;
+	rev: number;
+	cell: HTMLCanvasElement;
 }
 
 type CardShape = Pick<Card, 'x' | 'y' | 'w' | 'md'>;
@@ -223,6 +232,12 @@ export class Surface {
 	private takes: Take[] = [];
 	/** How finely each kind of pointer reports where it is */
 	private fineness = new Map<string, Fineness>();
+	/** Which way the pencil's barrel leans, steadied: a unit vector on the screen, and when it was last told */
+	private lean: { x: number; y: number; at: number } | null = null;
+	/** When the page under a hovering pencil was last looked over, ms */
+	private readiedAt = 0;
+	/** Squares of the page copied ahead of a stroke, by the key a stroke would file them under */
+	private kept = new Map<number, Kept>();
 	/** Spare backup squares, kept so a stroke never waits on creating a canvas */
 	private readonly spare: HTMLCanvasElement[] = [];
 
@@ -631,6 +646,7 @@ export class Surface {
 			kx: canvas.width / L.tw,
 			ky: canvas.height / L.th,
 			pending: true,
+			rev: 0,
 		};
 		this.tiles.set(tile.key, tile);
 		this.paper(tile);
@@ -639,6 +655,11 @@ export class Surface {
 	}
 
 	private release(t: Tile): void {
+		for (const [key, k] of this.kept) {
+			if (k.tile !== t) continue;
+			this.kept.delete(key);
+			if (this.spare.length < 48) this.spare.push(k.cell);
+		}
 		// Zeroing the size frees the backing store at once instead of waiting on the collector.
 		t.canvas.width = t.canvas.height = 0;
 		t.canvas.remove();
@@ -647,6 +668,7 @@ export class Surface {
 	// ---------------------------------------------------------------- painting
 
 	private paper(t: Tile): void {
+		t.rev++;
 		// Ruling restarts at the top of every sheet.
 		const sheetY = this.layout.paged ? t.y0 % PAGE_H : t.y0;
 		t.ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -686,6 +708,8 @@ export class Surface {
 
 	/** Point a tile's context at page millimetres. */
 	private aim(t: Tile): void {
+		// Everything drawn on a tile in page millimetres comes through here.
+		t.rev++;
 		t.ctx.setTransform(t.kx, 0, 0, t.ky, -t.x0 * t.kx, -t.y0 * t.ky);
 	}
 
@@ -819,6 +843,15 @@ export class Surface {
 				const oy = cy * CELL;
 				let cell = g.cells.get(key);
 				if (!cell) {
+					// Copied already, while the pencil hovered, and nothing has touched the tile since.
+					const kept = this.kept.get(key);
+					const ready = !!kept && kept.tile === t && kept.rev === t.rev;
+					if (g.cells.size === 0) this.hud?.began(ready);
+					if (kept && ready) {
+						this.kept.delete(key);
+						g.cells.set(key, kept.cell);
+						continue;
+					}
 					cell = this.spare.pop() ?? this.root.ownerDocument.createElement('canvas');
 					if (cell.width !== CELL) cell.width = cell.height = CELL;
 					cell.getContext('2d', { alpha: false })?.drawImage(t.canvas, ox, oy, CELL, CELL, 0, 0, CELL, CELL);
@@ -829,7 +862,10 @@ export class Surface {
 				const tp = Math.max(y0, oy);
 				const w = Math.min(x1, ox + CELL) - l;
 				const h = Math.min(y1, oy + CELL) - tp;
-				if (w > 0 && h > 0) t.ctx.drawImage(cell, l - ox, tp - oy, w, h, l, tp, w, h);
+				if (w > 0 && h > 0) {
+					t.rev++;
+					t.ctx.drawImage(cell, l - ox, tp - oy, w, h, l, tp, w, h);
+				}
 			}
 		}
 	}
@@ -1060,14 +1096,15 @@ export class Surface {
 			const pen = PENS[tools.pen];
 			const state = tools.pens[tools.pen];
 			g.color = tools.color;
-			g.nib = { aspect: pen.aspect, angle: pen.angle };
+			this.leaning(e);
+			g.nib = { aspect: pen.aspect, angle: this.nibAngle(pen) };
 			// The pointer's rounding, as a length on the page at this zoom.
 			const fine = this.fine(e.pointerType);
 			fine.add(e.clientX);
 			fine.add(e.clientY);
 			const grain = fine.step / L.sx;
 			g.shaper = new Shaper(pen, state, state.size, e.pointerType === 'pen', { adaptive: tools.adaptive, settle: tools.settle, grain });
-			g.take = { pen: tools.pen, size: state.size, color: tools.color, force: e.pointerType === 'pen', grain, s: [] };
+			g.take = { pen: tools.pen, size: state.size, color: tools.color, angle: g.nib.angle, force: e.pointerType === 'pen', grain, s: [] };
 		}
 		if (g.shaper) {
 			g.painter = new StrokePainter(this.step);
@@ -1279,8 +1316,9 @@ export class Surface {
 			this.advance(g, before, false);
 		}
 
+		this.leaning(parent);
 		if (this.hud) {
-			this.hud.sample(parent);
+			this.hud.sample(parent, g.shaper && !g.highlight && this.host.tools.nibTurns && g.nib.aspect <= 0.995 ? g.nib.angle : undefined);
 			for (const s of samples) this.hud.position('pointer', s.clientX, s.clientY, s.timeStamp);
 			if (parent.pointerType === 'pen') this.hud.age('pointer', started - (samples[samples.length - 1] ?? parent).timeStamp, started - (samples[0] ?? parent).timeStamp);
 			this.hud.event(samples.length, performance.now() - started);
@@ -2143,9 +2181,110 @@ export class Surface {
 	 * circle, or a dot the size and colour of the tip. A mouse has its own cursor, so
 	 * it gets the dot only where a "mouse" may really be a hovering pencil.
 	 */
+	/**
+	 * Take note of how the pencil is being held. Its bearing shifts a little from sample to
+	 * sample, so it is steadied over about a seventh of a second; held nearly upright it
+	 * has no bearing worth the name, and the last good one stands.
+	 */
+	private leaning(e: PointerEvent): void {
+		if (e.pointerType !== 'pen') return;
+		const p = e as PointerEvent & { altitudeAngle?: number; azimuthAngle?: number };
+		let up = p.altitudeAngle;
+		let round = p.azimuthAngle;
+		if (typeof up !== 'number' || typeof round !== 'number') {
+			// An older browser: the same thing said as two tilts.
+			if (!e.tiltX && !e.tiltY) return;
+			const tx = Math.tan((e.tiltX * Math.PI) / 180);
+			const ty = Math.tan((e.tiltY * Math.PI) / 180);
+			round = Math.atan2(ty, tx);
+			up = Math.atan(1 / Math.hypot(tx, ty));
+		}
+		if (!Number.isFinite(up) || !Number.isFinite(round) || up > 1.4) return;
+		const now = e.timeStamp;
+		const x = Math.cos(round);
+		const y = Math.sin(round);
+		const was = this.lean;
+		if (!was || now - was.at > 2000 || now < was.at) {
+			this.lean = { x, y, at: now };
+			return;
+		}
+		const k = 1 - Math.exp(-(now - was.at) / 150);
+		was.x += k * (x - was.x);
+		was.y += k * (y - was.y);
+		was.at = now;
+	}
+
+	/** The angle this pen's nib sits at just now: its own, or, if it turns with the pencil, the one the hold gives it. */
+	private nibAngle(pen: PenDef): number {
+		const lean = this.lean;
+		if (!this.host.tools.nibTurns || pen.aspect > 0.995 || !lean || Math.hypot(lean.x, lean.y) < 0.2) return pen.angle;
+		return nibAngleHeld(pen, Math.atan2(lean.y, lean.x));
+	}
+
+	/**
+	 * A pencil hovering over the page is about to write there. Whatever the first stroke
+	 * would otherwise have to wait for is done now: stored ink not yet drawn into the tiles
+	 * under it, and the small canvases a stroke keeps the page's old pixels in.
+	 */
+	private ready(e: PointerEvent): void {
+		const now = performance.now();
+		if (now - this.readiedAt < 120) return;
+		this.readiedAt = now;
+		const L = this.layout;
+		const c = this.column.getBoundingClientRect();
+		const x = (e.clientX - c.left) / L.sx;
+		const y = L.toDoc(e.clientY - c.top);
+		if (y === null) return;
+		// A word's worth of room around the nib.
+		const near = 12;
+		let drawn = 0;
+		for (const t of this.tiles.values()) {
+			if (!t.pending || x < t.x0 - near || x > t.x0 + L.tw + near || y < t.y0 - near || y > t.y0 + L.th + near) continue;
+			this.inkTile(t);
+			drawn++;
+		}
+		// The squares the nib would land in, copied as they stand: a stroke's first act is otherwise to make these copies.
+		const reach = 2.5;
+		const box: Box = { minX: x - reach, minY: y - reach, maxX: x + reach, maxY: y + reach };
+		let copied = 0;
+		for (const t of this.tiles.values()) {
+			const r = this.clip(t, box, 1);
+			if (!r) continue;
+			for (let cy = Math.floor(r[1] / CELL); cy * CELL < r[3]; cy++) {
+				for (let cx = Math.floor(r[0] / CELL); cx * CELL < r[2]; cx++) {
+					const key = (t.key * 64 + cy) * 64 + cx;
+					const had = this.kept.get(key);
+					if (had && had.tile === t && had.rev === t.rev) continue;
+					const cell = had?.cell ?? this.spare.pop() ?? this.root.ownerDocument.createElement('canvas');
+					if (cell.width !== CELL) cell.width = cell.height = CELL;
+					cell.getContext('2d', { alpha: false })?.drawImage(t.canvas, cx * CELL, cy * CELL, CELL, CELL, 0, 0, CELL, CELL);
+					this.kept.delete(key);
+					this.kept.set(key, { tile: t, rev: t.rev, cell });
+					copied++;
+				}
+			}
+		}
+		// Only the neighbourhood of the nib is worth keeping; older copies give their canvases back.
+		while (this.kept.size > 8) {
+			const [key, k] = this.kept.entries().next().value as [number, Kept];
+			this.kept.delete(key);
+			if (this.spare.length < 48) this.spare.push(k.cell);
+		}
+		while (this.spare.length < 4) {
+			const cell = this.root.ownerDocument.createElement('canvas');
+			cell.width = cell.height = CELL;
+			cell.getContext('2d', { alpha: false });
+			this.spare.push(cell);
+		}
+		if (drawn || copied) this.hud?.readied(drawn, copied);
+	}
+
 	private hover(e: PointerEvent): void {
 		const tools = this.host.tools;
-		this.hud?.sample(e);
+		this.leaning(e);
+		const turning = e.pointerType === 'pen' && tools.tool === 'pen' && tools.nibTurns && PENS[tools.pen].aspect <= 0.995;
+		this.hud?.sample(e, turning ? this.nibAngle(PENS[tools.pen]) : undefined);
+		if (e.pointerType === 'pen' && e.target !== this.scroller) this.ready(e);
 		if (tools.tool === 'eraser') {
 			this.showCursor(e.clientX, e.clientY);
 			return;
@@ -2172,7 +2311,8 @@ export class Surface {
 		dot.style.height = `${short}px`;
 		dot.style.opacity = String(opacity);
 		dot.style.background = inkColor(marking ? tools.highlighter.color : tools.color, marking ? false : this.look.dark);
-		dot.style.transform = `translate(${e.clientX - r.left - long / 2}px, ${e.clientY - r.top - short / 2}px) rotate(${-nib.angle}deg)`;
+		const angle = marking ? nib.angle : this.nibAngle(PENS[tools.pen]);
+		dot.style.transform = `translate(${e.clientX - r.left - long / 2}px, ${e.clientY - r.top - short / 2}px) rotate(${-angle}deg)`;
 		dot.classList.add('is-visible');
 	}
 

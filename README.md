@@ -120,7 +120,11 @@ A pen is an elliptical nib plus a response to force and speed (`src/ink/pens.ts`
 
 **Compare on the last thing written** (same tab) draws your last few strokes again from the pencil's own samples, once for each combination of the two switches, at a motion and width smoothing you pick, with the pencil's true path laid over each as a red hairline. *Use this* takes a row's settings. The samples of the last 60 strokes are kept in memory for this and never saved. It shows the shape each choice leaves on the page, not how the line feels while it is drawn.
 
-With diagnostics on, the `steady` entry of the readout gives the motion smoothing in use, with `eased` and `untrailed` after it when those switches are on.
+The first line of the readout shows the pencil's hold: how upright it is (`up`), which way it leans (`round`), its barrel `roll`, and the `nib` angle in use when the nib turns with the pencil. With diagnostics on, the `steady` entry of the readout gives the motion smoothing in use, with `eased` and `untrailed` after it when those switches are on.
+
+**Nib turns with the pencil** (pen settings, off by default; fountain and calligraphy pens) sets a broad nib square to the barrel, as on a real pen. The pencil reports which way it leans, and each stroke is written with the nib at the angle the hold gives it as the stroke begins: about the pen's own 40° in an ordinary right-handed hold, and turning as the hand turns. The hover dot shows the angle before you write. The nib keeps one angle for a whole stroke, which is also what the file can hold. Rolling the barrel (Apple Pencil Pro) does not steer it yet; diagnostics shows the roll the browser reports, so it can be seen whether one arrives.
+
+**A hovering pencil readies the page.** A stroke's first act is to copy the square of page it lands on, so the predicted tip can be taken back, and to draw any stored ink that tile was still waiting for. While the pencil hovers, both are done ahead for the spot under it. The copy is used only if nothing has been drawn on that tile since. Diagnostics counts how many strokes found the page ready.
 
 ### Reporting pen feel
 

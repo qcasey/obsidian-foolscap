@@ -39,6 +39,7 @@ import { Hud } from './hud';
 import { openInfo, type InfoKey } from './info';
 import { BAND_H, BANDS_PER_PAGE, PAGE_H, PAGE_W, PageLayout, ZOOM_MAX } from './layout';
 import { Overview } from './overview';
+import { arrived, timed } from './stalls';
 import { EMBED_PAD } from './static';
 import { Toolbar } from './toolbar';
 
@@ -409,6 +410,11 @@ export class Surface {
 		return this.gesture !== null;
 	}
 
+	/** Is the pen on the page, over it, or only just gone? Work that would hold up ink should wait. */
+	get penNear(): boolean {
+		return this.gesture !== null || performance.now() - this.lastPen < 4000;
+	}
+
 	destroy(): void {
 		this.destroyed = true;
 		this.win.clearTimeout(this.liveTimer);
@@ -426,6 +432,10 @@ export class Surface {
 	// ---------------------------------------------------------------- layout
 
 	private relayout(): void {
+		timed('laying out the page', () => this.layoutNow());
+	}
+
+	private layoutNow(): void {
 		const w = this.scroller.clientWidth;
 		const dpr = this.win.devicePixelRatio || 1;
 		if (!w || (w === this.paneWidth && dpr === this.rawDpr)) {
@@ -646,12 +656,13 @@ export class Surface {
 	private inkPending(): void {
 		this.inkQueued = false;
 		if (this.destroyed) return;
-		// What can be seen first; the margin above and below can wait a frame.
-		this.inkVisible();
 		const started = performance.now();
-		for (const t of this.tiles.values()) {
-			if (!t.pending) continue;
-			// A frame's worth at a time, so a fast scroll through a full notebook stays smooth.
+		// What can be seen first, then the margin above and below.
+		const order = Array.from(this.tiles.values()).filter((t) => t.pending);
+		order.sort((a, b) => Number(this.inView(b)) - Number(this.inView(a)));
+		for (const t of order) {
+			// A frame's worth at a time, so a fast scroll through a full notebook stays smooth
+			// and a pen that comes down meanwhile is not kept waiting.
 			if (performance.now() - started > 8) {
 				this.queueInk();
 				return;
@@ -662,7 +673,7 @@ export class Surface {
 
 	private inkTile(t: Tile): void {
 		t.pending = false;
-		this.inkStored(t, { minX: t.x0, maxX: t.x0 + this.layout.tw, minY: t.y0, maxY: t.y0 + this.layout.th });
+		timed('drawing the page', () => this.inkStored(t, { minX: t.x0, maxX: t.x0 + this.layout.tw, minY: t.y0, maxY: t.y0 + this.layout.th }));
 	}
 
 	/** The part of a tile, in whole device pixels, that a page rectangle covers (grown by `pad` px), or null. */
@@ -892,7 +903,10 @@ export class Surface {
 	}
 
 	private readonly onDown = (e: PointerEvent): void => {
-		if (e.pointerType === 'pen') this.lastPen = performance.now();
+		if (e.pointerType === 'pen') {
+			this.lastPen = performance.now();
+			arrived(e.timeStamp, this.lastPen, true);
+		}
 		if (this.gesture || this.live) return;
 		if (e.pointerType === 'touch') {
 			if (!this.tagsStylus && e.isPrimary) this.pan = { id: e.pointerId, x: e.clientX, y: e.clientY };
@@ -1105,7 +1119,9 @@ export class Surface {
 
 	/** Take in a batch of samples for the gesture in progress. */
 	private feed(g: Gesture, parent: PointerEvent, samples: readonly PointerEvent[]): void {
-		const started = this.hud ? performance.now() : 0;
+		const started = performance.now();
+		// How long has the oldest of these samples been waiting to get here?
+		if (parent.pointerType === 'pen') arrived((samples[0] ?? parent).timeStamp, started, false);
 		if (g.stale) this.measure(g);
 		const L = this.layout;
 

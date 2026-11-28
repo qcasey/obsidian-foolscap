@@ -402,7 +402,8 @@ test('zooming divides the page into tiles that meet exactly', () => {
 import { copyStroke, inside, lassoed, polyBox, scaleStroke, shiftStroke } from '../src/ink/select';
 import { packLine, packPoints, packStroke, packText, unpackLine, unpackStroke, unpackText } from '../src/model/codec';
 import { hasBlock, locate, NEW_HEAD, readMarkdown, writeMarkdown } from '../src/model/markdown';
-import { inkHashes, type Notebook } from '../src/model/notebook';
+import { comparePages, inkHashes, type Card, type Notebook } from '../src/model/notebook';
+import { arrived, stallLines, timed } from '../src/view/stalls';
 import { sameFavorite } from '../src/view/host';
 
 function stroke(color: string, x: number, y: number, n = 40, hl = false): Stroke {
@@ -849,4 +850,53 @@ test('a dark ink of your own turns light on night paper, and stays itself by day
 	assert.ok(lum(night) > 180, `${night} should be light`);
 	assert.equal(inkColor('#ffe680', true), '#ffe680', 'already light: left alone');
 	assert.equal(inkColor('navy', true), '#aeb8ff');
+});
+
+test('a file that changed underneath is told apart: the same page, this page from a moment ago, or another', () => {
+	const here = sampleNotebook();
+	const copy = (): Notebook => readMarkdown(writeMarkdown(here, NEW_HEAD), DEFAULT_PAGE).notebook;
+	assert.equal(comparePages(copy(), here), 'same');
+	// Another device read the handwriting: only the text differs.
+	const read = copy();
+	read.text = { 0: { hash: 'abc', text: 'quick brown fox' } };
+	assert.equal(comparePages(read, here), 'same');
+	// The file is from before the last stroke was written here.
+	const earlier = copy();
+	earlier.strokes.pop();
+	assert.equal(comparePages(earlier, here), 'behind');
+	// Anything else is a different page: a stroke more, a stroke changed, a card moved, other paper.
+	const more = copy();
+	more.strokes.push(stroke('navy', 100, 100));
+	assert.equal(comparePages(more, here), 'different');
+	const moved = copy();
+	(moved.strokes[1] as Stroke).pts[0] = ((moved.strokes[1] as Stroke).pts[0] as number) + 1;
+	assert.equal(comparePages(moved, here), 'different');
+	const paper = copy();
+	paper.page.spacing += 1;
+	assert.equal(comparePages(paper, here), 'different');
+	if (here.cards.length) {
+		const card = copy();
+		(card.cards[0] as Card).x += 1;
+		assert.equal(comparePages(card, here), 'different');
+	}
+});
+
+test('late ink is written down once per wait, with the work that was in the way', () => {
+	assert.deepEqual(stallLines(3), ['late ink: none since the app started']);
+	const t0 = performance.now();
+	timed('saving', () => {
+		while (performance.now() - t0 < 12) {
+			// busy
+		}
+	});
+	const now = performance.now();
+	arrived(now - 30, now, false);
+	assert.equal(stallLines(3).length, 1, 'a frame or two late is nothing');
+	arrived(t0 - 150, now, false);
+	arrived(t0 - 100, now + 5, false);
+	arrived(t0 - 50, now + 9, false);
+	const lines = stallLines(3);
+	assert.equal(lines.length, 2, 'the burst after one wait counts once');
+	assert.match(lines[0] as string, /^late ink: 1 time, worst 1\d\d ms$/);
+	assert.match(lines[1] as string, /ink arrived 1\d\d ms late \(saving 1\d, not Foolscap 1\d\d\)/);
 });

@@ -6,7 +6,9 @@ import { type Menu, TextFileView, type ViewStateResult, type WorkspaceLeaf } fro
 import { SIZE_WARNING } from '../settings';
 import { FILE_EXT, VIEW_TYPE } from '../constants';
 import { locate, NEW_HEAD, readMarkdown, writeMarkdown } from '../model/markdown';
-import { emptyNotebook, parse, serialize, type Notebook } from '../model/notebook';
+import { comparePages, emptyNotebook, parse, serialize, type Notebook } from '../model/notebook';
+import { packPoints } from '../model/codec';
+import { timed } from '../view/stalls';
 import { Surface } from '../view/surface';
 import type FoolscapPlugin from '../main';
 
@@ -88,9 +90,34 @@ export class NotebookView extends TextFileView {
 
 	getViewData(): string {
 		if (this.unreadable !== null || !this.surface) return this.unreadable ?? this.data;
-		const text = this.isMarkdown ? writeMarkdown(this.surface.notebook, this.head) : serialize(this.surface.notebook);
+		const nb = this.surface.notebook;
+		const text = timed('saving', () => (this.isMarkdown ? writeMarkdown(nb, this.head) : serialize(nb)));
 		this.sized(text.length);
 		return text;
+	}
+
+	/**
+	 * A notebook written before 0.4 is packed afresh the first time it is saved, which for a
+	 * long one takes a moment. Do it now, a little at a time while the pen is away, so that
+	 * the first save does not have to.
+	 */
+	private prepack(nb: Notebook): void {
+		let i = 0;
+		const step = (): void => {
+			const surface = this.surface;
+			if (!surface || surface.notebook !== nb) return;
+			if (surface.penNear) {
+				window.setTimeout(step, 1500);
+				return;
+			}
+			const until = performance.now() + 6;
+			while (i < nb.strokes.length && performance.now() < until) {
+				const s = nb.strokes[i++] as Notebook['strokes'][number];
+				s.packed ??= packPoints(s.pts) ?? undefined;
+			}
+			if (i < nb.strokes.length) window.setTimeout(step, 40);
+		};
+		window.setTimeout(step, 2000);
 	}
 
 	/** Note the file's size, and bring the toolbar up to date if that changes what it should show. */
@@ -123,16 +150,31 @@ export class NotebookView extends TextFileView {
 		try {
 			let notebook: Notebook;
 			if (this.isMarkdown) {
-				const read = readMarkdown(data, defaults);
+				const read = timed(clear ? 'opening the notebook' : 'the file changed underneath: reading it again', () => readMarkdown(data, defaults));
 				this.head = read.head;
 				notebook = read.notebook;
 			} else {
 				notebook = parse(data, defaults);
 			}
-			surface.load(notebook);
+			// The file changed on disk but the page is the same: another device read the handwriting,
+			// or a property was edited. Take what changed and leave the page, and the pen, alone.
+			// The file changed on disk under an open notebook. Usually that is another device having
+			// read the handwriting, or a property edited: the page itself is as it is here, or is this
+			// page from a moment ago with the latest strokes not yet in it. Then take the text that
+			// came and leave the page, and the pen, alone. Drawing it all again would hold up the
+			// ink, and going back to the older page would lose what was written since.
+			const held = clear || !surface.root.isShown() ? 'different' : comparePages(notebook, surface.notebook);
+			if (held !== 'different') {
+				surface.notebook.text = notebook.text;
+				if (held === 'behind') this.requestSave();
+				return;
+			}
+			timed(clear ? 'opening the notebook' : 'the file changed underneath: drawing it again', () => surface.load(notebook));
 			if (keep > 0) surface.scrollY = keep;
 			surface.root.show();
-			this.plugin.reading.touch(this, true);
+			this.prepack(notebook);
+			// Just opened: read it soon. Changed underneath while open: someone is writing, so wait for quiet.
+			this.plugin.reading.touch(this, clear);
 		} catch (e) {
 			// Leave the file alone: show why, and write nothing back.
 			this.unreadable = data;

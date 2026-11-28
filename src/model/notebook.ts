@@ -267,3 +267,28 @@ export function normalizeText(raw: unknown): Record<number, PageText> {
 	}
 	return out;
 }
+
+function sameStroke(x: Stroke, y: Stroke): boolean {
+	if (x.color !== y.color || x.aspect !== y.aspect || x.angle !== y.angle || !x.hl !== !y.hl || x.pts.length !== y.pts.length) return false;
+	const p = x.pts;
+	const q = y.pts;
+	for (let k = 0; k < p.length; k++) if (p[k] !== q[k]) return false;
+	return true;
+}
+
+/**
+ * How a notebook that has just arrived (from the file) stands to the one on screen:
+ * `same` if they put the same thing on the page; `behind` if it is the one on screen from
+ * a little earlier, lacking only strokes written since; `different` otherwise.
+ */
+export function comparePages(arrived: Notebook, here: Notebook): 'same' | 'behind' | 'different' {
+	if (arrived.strokes.length > here.strokes.length || arrived.cards.length !== here.cards.length) return 'different';
+	if (JSON.stringify(arrived.page) !== JSON.stringify(here.page)) return 'different';
+	for (let i = 0; i < arrived.cards.length; i++) {
+		const x = arrived.cards[i] as Card;
+		const y = here.cards[i] as Card;
+		if (x.x !== y.x || x.y !== y.y || x.w !== y.w || x.md !== y.md) return 'different';
+	}
+	for (let i = 0; i < arrived.strokes.length; i++) if (!sameStroke(arrived.strokes[i] as Stroke, here.strokes[i] as Stroke)) return 'different';
+	return arrived.strokes.length === here.strokes.length ? 'same' : 'behind';
+}

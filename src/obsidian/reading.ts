@@ -5,6 +5,7 @@ import { Notice, requestUrl } from 'obsidian';
 import { Reader, type Http } from '../ai/reader';
 import { sheetForReading } from '../export/export';
 import { inkHashes } from '../model/notebook';
+import { timed } from '../view/stalls';
 import type FoolscapPlugin from '../main';
 import type { NotebookView } from './notebook-view';
 
@@ -69,7 +70,8 @@ export class Reading {
 			return;
 		}
 		if (this.running.has(view) || (!manual && Date.now() < this.pausedUntil)) return;
-		if (surface.busy) {
+		// Drawing a page for the reader takes a moment in which ink cannot be laid. Never while the pen is about.
+		if (surface.busy || (!manual && surface.penNear)) {
 			this.touch(view);
 			return;
 		}
@@ -89,11 +91,11 @@ export class Reading {
 			for (const [sheet, hash] of stale) {
 				// The notebook was reloaded or closed under us, or the pen is back: stop here.
 				if (view.surface !== surface || surface.notebook !== nb) break;
-				if (surface.busy && !manual) {
+				if ((surface.busy || surface.penNear) && !manual) {
 					this.touch(view);
 					break;
 				}
-				const picture = sheetForReading(view.containerEl.doc, nb, sheet);
+				const picture = timed('drawing a page for the reader', () => sheetForReading(view.containerEl.doc, nb, sheet));
 				const text = picture ? await this.reader.read(picture) : '';
 				if (view.surface !== surface || surface.notebook !== nb) break;
 				// Kept with the ink it was read from. If more was written meanwhile, the next pass sees the difference.

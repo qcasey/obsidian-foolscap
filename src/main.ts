@@ -30,6 +30,7 @@ import { Reading } from './obsidian/reading';
 import { paperLook } from './paper/paper';
 import { FoolscapSettingTab, normalizeSettings, SIZE_WARNING, type FoolscapSettings } from './settings';
 import { selectTool, TOOLS, type Clip, type Inserted, type InsertKind, type SurfaceHost, type Tool } from './view/host';
+import { stallReport } from './view/stalls';
 import { renderStatic } from './view/static';
 
 /** A notebook drawn inside another note, from its ink block. */
@@ -134,6 +135,7 @@ export default class FoolscapPlugin extends Plugin {
 		onNotebook('export-png', 'Export as PNG', (v) => void this.export(v, 'png'));
 		onNotebook('read-handwriting', 'Read handwriting now', (v) => void this.reading.run(v, true));
 		onNotebook('show-text', 'Show handwriting text', (v) => this.showText(v));
+		onNotebook('copy-diagnostics', 'Copy diagnostics', (v) => void this.copyDiagnostics(v));
 		onNotebook('open-as-markdown', 'Open as Markdown', (v) => this.openAsMarkdown(v), (v) => v.isMarkdown);
 		onNotebook('convert', 'Convert to a Markdown notebook', (v) => void this.convert(v.file), (v) => !v.isMarkdown);
 		this.addCommand({
@@ -397,6 +399,25 @@ export default class FoolscapPlugin extends Plugin {
 			dispose();
 			el.empty();
 		};
+	}
+
+	/** What a report of trouble needs: the version, the notebook's size, what is switched on, and any late ink. */
+	private async copyDiagnostics(view: NotebookView): Promise<void> {
+		const s = this.settings;
+		const nb = view.surface?.notebook;
+		const text = [
+			`Foolscap ${this.manifest.version}`,
+			`notebook: ${nb?.strokes.length ?? 0} strokes, ${nb?.cards.length ?? 0} cards, ${(view.bytes / 1e6).toFixed(2)} MB`,
+			`reader: ${this.reading.reader.enabled ? s.aiProvider : 'off'}${s.autoRead ? ', reads on its own' : ', on command'}${this.reading.lastError ? `, last error: ${this.reading.lastError}` : ''}`,
+			`lead ${s.tools.lead} ms, toolbar ${s.toolbar}, pen ${s.tools.pen}`,
+			stallReport(),
+		].join('\n');
+		try {
+			await navigator.clipboard.writeText(text);
+			new Notice('Diagnostics copied.');
+		} catch {
+			new TextModal(this.app, { page: s.page, strokes: [], cards: [], text: {} }, text).open();
+		}
 	}
 
 	/** Write ink out as a notebook beside the one it came from, and say how to show it. */

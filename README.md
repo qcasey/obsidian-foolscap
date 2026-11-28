@@ -115,6 +115,8 @@ A pen is an elliptical nib plus a response to force and speed (`src/ink/pens.ts`
 
 `Foolscap: Toggle pen diagnostics` shows a readout in the corner: pointer type and pressure, input events and samples per second, frames per second, and time spent per event. Those numbers say whether the pencil is arriving at 240 Hz, whether the screen is updating at 60 or 120, and whether the plugin is the slow part. The last two lines are about the device itself: how finely it reports pen positions, and how its browser fills overlapping shapes (`union` on desktop, `summed` on an iPad, where a stroke built from overlapping pieces would come out heavy and hard-edged; ink is drawn as one outline so that both give the same line).
 
+Below them is **late ink**. Every pen sample carries the time the pencil made it; one that reaches the plugin more than a tenth of a second later is noted, with what the plugin itself was doing in the meantime (saving, drawing the page, drawing a page for the handwriting reader, reading the file again because it changed on disk) and how much of the wait was *not Foolscap*: the app, another plugin, sync, the system. It is kept whether or not the readout is showing, so when a letter turns up late, switch diagnostics on afterwards and it is there. *Copy diagnostics* in the command list puts it all on the clipboard.
+
 ## File format
 
 A notebook is a Markdown note, because Obsidian searches and builds backlinks from Markdown only. The plugin opens any note with `foolscap: true` in its properties as a notebook (*Open as Markdown* in the ⋯ menu shows the text instead).

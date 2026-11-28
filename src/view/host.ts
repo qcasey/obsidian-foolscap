@@ -80,6 +80,8 @@ export interface ToolState {
 	eraserMode: 'precise' | 'stroke';
 	/** How far ahead of the pen the tip is drawn, ms. 0 draws only real ink. */
 	lead: number;
+	/** Whose guess the tip is: the plugin's own, from the stroke's speed, or the device's, where it offers one */
+	leadFrom: 'own' | 'device';
 	/** Show the overview strip down the right-hand side. */
 	overview: boolean;
 	/** Inks added with the colour picker, as #rrggbb */
@@ -101,6 +103,7 @@ export function defaultTools(): ToolState {
 		eraser: 3,
 		eraserMode: 'precise',
 		lead: 0,
+		leadFrom: 'own',
 		overview: false,
 		customInks: [],
 		favorites: [],
@@ -139,6 +142,7 @@ export function normalizeTools(raw: unknown): ToolState {
 	d.eraser = num(r.eraser, 0.5, 15, d.eraser);
 	if (r.eraserMode === 'precise' || r.eraserMode === 'stroke') d.eraserMode = r.eraserMode;
 	d.lead = num(r.lead, 0, 40, d.lead);
+	if (r.leadFrom === 'own' || r.leadFrom === 'device') d.leadFrom = r.leadFrom;
 	d.overview = r.overview === true;
 	if (Array.isArray(r.customInks)) {
 		d.customInks = r.customInks.filter((c): c is string => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)).slice(0, MAX_CUSTOM_INKS);

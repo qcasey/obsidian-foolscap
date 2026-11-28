@@ -268,6 +268,21 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 					changed();
 				},
 			});
+			if ('getPredictedEvents' in PointerEvent.prototype) {
+				el(node, 'div', 'foolscap-note', 'Whose guess leads the pen: the plugin works it out from the speed of the stroke; an iPad can supply its own, made for the pencil.');
+				segmented(
+					node,
+					[
+						{ id: 'own', label: 'Foolscap' },
+						{ id: 'device', label: 'Device' },
+					],
+					tools.leadFrom,
+					(id) => {
+						tools.leadFrom = id;
+						changed();
+					},
+				);
+			}
 			slider(node, {
 				label: 'Hover dot size',
 				min: 0.5,
@@ -298,6 +313,7 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 			const reset = button(node, 'foolscap-link', null, () => {
 				Object.assign(tools.pens[tools.pen], PENS[tools.pen].tuning, { dotSize: DOT_SIZE, dotOpacity: DOT_OPACITY });
 				tools.lead = 0;
+				tools.leadFrom = 'own';
 				changed();
 				render();
 			});

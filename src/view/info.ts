@@ -140,7 +140,8 @@ export function openInfo(root: HTMLElement, host: SurfaceHost, key: InfoKey): ()
 		el(sheet, 'div', 'foolscap-sheet-title', 'Lead the pen');
 		el(sheet, 'p', undefined, 'Every screen shows ink a moment after the pencil has moved on. This draws the tip of the line a few milliseconds ahead of the last real sample, guessing from the speed and direction of the stroke, so the ink seems to keep up.');
 		el(sheet, 'p', undefined, 'The guess is replaced by what the pencil really did on the very next sample, and it is never saved. The cost is that the tip can overshoot for an instant on sharp turns. Off shows only real ink.');
-		el(sheet, 'p', 'foolscap-sheet-default', 'Default: off.');
+		el(sheet, 'p', undefined, 'The guess can be the plugin\'s own, a straight line on from the speed and direction of the stroke, or the device\'s. An iPad predicts where its pencil is going and offers that to apps; it knows more about the pencil than a straight line does. With Device chosen, this setting is the furthest ahead its guess is followed, and where the device has no guess to give nothing leads the pen. The choice is only shown where the browser can pass a guess on.');
+		el(sheet, 'p', 'foolscap-sheet-default', 'Default: off, and Foolscap.');
 	} else if (key === 'dot') {
 		el(sheet, 'div', 'foolscap-sheet-title', 'Hover dot');
 		el(sheet, 'p', undefined, 'The mark under a pencil that is over the page but not yet on it. It is the nib itself: the same shape, held at the same angle, so a broad calligraphy nib shows as a slanted edge and a ballpoint as a round dot.');

@@ -128,6 +128,8 @@ interface Gesture {
 	/** A tile came or went under the stroke, so it needs one honest repaint at the end */
 	shifted: boolean;
 	aux?: Aux;
+	/** Set when the device's guess leads the pen: x, y in page mm and ms ahead, for each point it gave with the latest event. Empty when it gave none, and then nothing leads. */
+	ahead?: number[];
 }
 
 /** A zoom in progress: the page is scaled as a picture until the fingers lift, then redrawn sharp. */
@@ -322,7 +324,7 @@ export class Surface {
 		this.dot.classList.remove('is-visible');
 
 		const wantHud = this.host.diagnostics();
-		if (wantHud && !this.hud) this.hud = new Hud(this.root, () => tools.lead);
+		if (wantHud && !this.hud) this.hud = new Hud(this.root, () => `${tools.lead} ms${tools.lead > 0 && tools.leadFrom === 'device' ? ' device' : ''}`);
 		else if (!wantHud && this.hud) {
 			this.hud.destroy();
 			this.hud = null;
@@ -1184,6 +1186,28 @@ export class Surface {
 					g.painter.add((out[k] as number) / Q, (out[k + 1] as number) / Q, (out[k + 2] as number) / Q);
 				}
 			}
+			// The device's guess at what comes next, if that is what leads the pen.
+			g.ahead = undefined;
+			const tools = this.host.tools;
+			const offers = typeof (parent as PointerEvent & { getPredictedEvents?: unknown }).getPredictedEvents === 'function';
+			const device = offers && tools.lead > 0 && tools.leadFrom === 'device';
+			const guess = device || (offers && this.hud) ? (parent as PointerEvent & { getPredictedEvents: () => PointerEvent[] }).getPredictedEvents() : undefined;
+			if (device) g.ahead = [];
+			if (guess?.length) {
+				const from = (samples[samples.length - 1] ?? parent).timeStamp;
+				// Some browsers stamp every guess with the time of the event it came with; then all of them are used.
+				const timed = (guess[guess.length - 1] as PointerEvent).timeStamp > from;
+				if (device) {
+					const ahead = g.ahead as number[];
+					for (const p of guess) {
+						const y = L.toDoc(p.clientY - g.top, g.page);
+						const ms = p.timeStamp - from;
+						if (y === null || (timed && (!(ms > 0) || ms > tools.lead))) continue;
+						ahead.push(clamp((p.clientX - g.left) / L.sx, 0, PAGE_W), y, ms);
+					}
+				}
+				this.hud?.guessed(guess.length, timed ? (guess[guess.length - 1] as PointerEvent).timeStamp - from : null);
+			} else if (device) this.hud?.guessed(0, null);
 			this.advance(g, before, false);
 		}
 
@@ -1229,6 +1253,26 @@ export class Surface {
 		const lead = this.host.tools.lead;
 		const sh = g.shaper;
 		if (!(lead > 0) || !sh || !g.painter) return null;
+		if (g.ahead) {
+			// The device's guess: through the points it gave, no further than the longest lead allowed.
+			const ahead = g.painter.fork();
+			ahead.add(sh.rawX, sh.rawY, sh.width);
+			let px = sh.rawX;
+			let py = sh.rawY;
+			let far = 0;
+			for (let i = 0; i + 2 < g.ahead.length; i += 3) {
+				const x = g.ahead[i] as number;
+				const y = g.ahead[i + 1] as number;
+				far += Math.hypot(x - px, y - py);
+				if (far > MAX_LEAD_MM) break;
+				ahead.add(x, y, sh.width * (1 - 0.1 * ((i / 3 + 1) / (g.ahead.length / 3))));
+				px = x;
+				py = y;
+			}
+			if (far < 0.05) return null;
+			ahead.end();
+			return ahead.nibs;
+		}
 		let dx = sh.vx * lead;
 		let dy = sh.vy * lead;
 		const far = Math.hypot(dx, dy);

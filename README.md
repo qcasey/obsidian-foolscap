@@ -111,7 +111,7 @@ Three rules, in the order they matter.
 
 A pen is an elliptical nib plus a response to force and speed (`src/ink/pens.ts`). The ballpoint is a round nib that barely reacts. The fountain pen is slightly oval and swells with pressure. The calligraphy pen is a broad edge held at 40°, so thick and thin come from direction, as on paper. Geometry is the nib swept along the line (`src/ink/painter.ts`).
 
-**Lead the pen** (pen settings, off by default) draws the tip a few milliseconds ahead of the last real sample to hide screen delay. The predicted tip is never saved and is replaced by real ink on the next sample.
+**Lead the pen** (pen settings, off by default) draws the tip a few milliseconds ahead of the last real sample to hide screen delay. The predicted tip is never saved and is replaced by real ink on the next sample. The guess is either the plugin's own, a straight line on from the speed and direction of the stroke, or the device's: an iPad predicts where its pencil is going and hands that to apps, and with **Device** chosen the tip follows those points, as far ahead as the setting allows. With diagnostics on, the `lead` entry of the readout shows how many points the device gave and how far ahead they reach.
 
 ### Reporting pen feel
 

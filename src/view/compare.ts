@@ -19,6 +19,8 @@ export interface Take {
 	color: string;
 	/** The pen reported force */
 	force: boolean;
+	/** The step its positions were rounded to, page mm; 0 if they were fine */
+	grain: number;
 	/** Samples, flat: x, y in page mm, force 0–1, time in ms */
 	s: number[];
 }
@@ -71,7 +73,7 @@ export function lastWriting(takes: readonly Take[]): Take[] {
 /** One stroke's samples through the pen again. Returns the points it leaves, in the units strokes are saved in. */
 export function reshape(take: Take, host: SurfaceHost, motion: number, width: number, steadying: Steadying): number[] {
 	const tuning = { ...host.tools.pens[take.pen], motionSmoothing: motion, widthSmoothing: width };
-	const shaper = new Shaper(PENS[take.pen], tuning, take.size, take.force, steadying);
+	const shaper = new Shaper(PENS[take.pen], tuning, take.size, take.force, { ...steadying, grain: take.grain });
 	for (let k = 0; k + 3 < take.s.length; k += 4) shaper.push(take.s[k] as number, take.s[k + 1] as number, take.s[k + 2] as number, take.s[k + 3] as number);
 	shaper.finish();
 	return shaper.out;
@@ -143,7 +145,16 @@ export function openCompare(root: HTMLElement, host: SurfaceHost, takes: readonl
 		const figure = el(row, 'div', 'foolscap-demo');
 		return { way, label, use, canvas: el(figure, 'canvas') };
 	});
-	el(sheet, 'div', 'foolscap-note', `Your ${PENS[pen].name.toLowerCase()}, enlarged. This is the shape each one leaves on the page. With motion smoothing at 0 all four are the same line: the pencil's own.`);
+	const rounded = writing.some((t) => t.grain > 0);
+	el(
+		sheet,
+		'div',
+		'foolscap-note',
+		`Your ${PENS[pen].name.toLowerCase()}, enlarged. This is the shape each one leaves on the page.` +
+			(rounded
+				? ' This device rounds the pencil\'s place to a pixel, which is the fine staircase in the red path. The two rows without trailing iron it out at any setting; the other two only as far as the slider smooths it.'
+				: ' With motion smoothing at 0 all four are the same line: the pencil\'s own.'),
+	);
 
 	// What was written, in page mm, with room for the width of the line.
 	let minX = Infinity;

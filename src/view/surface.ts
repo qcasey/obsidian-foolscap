@@ -138,6 +138,31 @@ interface Gesture {
 /** How many recent strokes are kept as the pen gave them, for comparing settings. */
 const TAKES = 60;
 
+/**
+ * The step a device rounds its positions to, worked out from the positions themselves:
+ * whether they ever fall between whole css pixels, and how far between. Safari on an
+ * iPad gives a pencil's place to the device pixel and no finer.
+ */
+class Fineness {
+	private seen = 0;
+	/** The coarsest step every position so far is a multiple of: 1, a half, a quarter, or 0 for none of them */
+	private fits = 1;
+
+	/** @param guess the step to assume while only a few positions have been seen: a device pixel */
+	constructor(private readonly guess: number) {}
+
+	add(v: number): void {
+		this.seen++;
+		while (this.fits > 0 && Math.abs(v / this.fits - Math.round(v / this.fits)) > 2e-3) this.fits = this.fits > 0.3 ? this.fits / 2 : 0;
+	}
+
+	/** The step in css px, or 0 if positions are finer than a quarter of one. */
+	get step(): number {
+		// A few whole numbers in a row do not yet say the device cannot do halves.
+		return this.seen < 48 ? Math.min(this.fits, this.guess) : this.fits;
+	}
+}
+
 /** A zoom in progress: the page is scaled as a picture until the fingers lift, then redrawn sharp. */
 interface LiveZoom {
 	from: number;
@@ -196,6 +221,8 @@ export class Surface {
 	private closeInfo: (() => void) | null = null;
 	/** The last strokes written, as the pen gave them */
 	private takes: Take[] = [];
+	/** How finely each kind of pointer reports where it is */
+	private fineness = new Map<string, Fineness>();
 	/** Spare backup squares, kept so a stroke never waits on creating a canvas */
 	private readonly spare: HTMLCanvasElement[] = [];
 
@@ -336,7 +363,11 @@ export class Surface {
 			this.hud = new Hud(
 				this.root,
 				() => `${tools.lead} ms${tools.lead > 0 && tools.leadFrom === 'device' ? ' device' : ''}`,
-				() => `${tools.pens[tools.pen].motionSmoothing}${tools.adaptive ? ' eased' : ''}${tools.settle ? ' untrailed' : ''}`,
+				() => {
+					const step = this.fineness.get('pen')?.step ?? 0;
+					const grain = tools.settle && step > 0 ? `, steps of ${(step / this.layout.sx).toFixed(2)} mm ironed out` : '';
+					return `${tools.pens[tools.pen].motionSmoothing}${tools.adaptive ? ' eased' : ''}${tools.settle ? ` untrailed${grain}` : ''}`;
+				},
 			);
 		} else if (!wantHud && this.hud) {
 			this.hud.destroy();
@@ -1030,8 +1061,13 @@ export class Surface {
 			const state = tools.pens[tools.pen];
 			g.color = tools.color;
 			g.nib = { aspect: pen.aspect, angle: pen.angle };
-			g.shaper = new Shaper(pen, state, state.size, e.pointerType === 'pen', tools);
-			g.take = { pen: tools.pen, size: state.size, color: tools.color, force: e.pointerType === 'pen', s: [] };
+			// The pointer's rounding, as a length on the page at this zoom.
+			const fine = this.fine(e.pointerType);
+			fine.add(e.clientX);
+			fine.add(e.clientY);
+			const grain = fine.step / L.sx;
+			g.shaper = new Shaper(pen, state, state.size, e.pointerType === 'pen', { adaptive: tools.adaptive, settle: tools.settle, grain });
+			g.take = { pen: tools.pen, size: state.size, color: tools.color, force: e.pointerType === 'pen', grain, s: [] };
 		}
 		if (g.shaper) {
 			g.painter = new StrokePainter(this.step);
@@ -1041,7 +1077,13 @@ export class Surface {
 	};
 
 	private readonly onMove = (e: PointerEvent): void => {
-		if (e.pointerType === 'pen') this.lastPen = performance.now();
+		if (e.pointerType === 'pen') {
+			this.lastPen = performance.now();
+			// A hovering pencil already shows how finely this device places it.
+			const fine = this.fine('pen');
+			fine.add(e.clientX);
+			fine.add(e.clientY);
+		}
 		const g = this.gesture;
 		if (g && e.pointerId === g.pointerId) {
 			// Where raw updates exist they carry the stroke; this event would only repeat them.
@@ -1197,12 +1239,15 @@ export class Surface {
 		} else if (g.shaper && g.painter) {
 			const before = g.painter.count;
 			const out = g.shaper.out;
+			const fine = this.fine(parent.pointerType);
 			for (const s of samples) {
 				const x = clamp((s.clientX - g.left) / L.sx, 0, PAGE_W);
 				const y = L.toDoc(s.clientY - g.top, g.page) ?? 0;
 				// Some browsers report a pressed pen at zero force for its first sample.
 				const p = g.highlight ? 1 : s.pressure > 0 ? s.pressure : 0.02;
 				g.take?.s.push(x, y, p, s.timeStamp);
+				fine.add(s.clientX);
+				fine.add(s.clientY);
 				// Usually one point or none; a line that settles can release several at once.
 				const added = g.shaper.push(x, y, p, s.timeStamp);
 				for (let k = out.length - 3 * added; k < out.length; k += 3) {
@@ -1313,6 +1358,12 @@ export class Surface {
 		ahead.add(sh.rawX + dx, sh.rawY + dy, sh.width * 0.9);
 		ahead.end();
 		return ahead.nibs;
+	}
+
+	private fine(pointer: string): Fineness {
+		let f = this.fineness.get(pointer);
+		if (!f) this.fineness.set(pointer, (f = new Fineness(1 / this.dpr)));
+		return f;
 	}
 
 	/** A painter carried on from the ink through the stretch of line that is still settling. */

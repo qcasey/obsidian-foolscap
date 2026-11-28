@@ -11,6 +11,14 @@
 // not trail, and pays for it by holding the newest stretch back as a `tail` that is
 // shown but not yet emitted. The tail is not ink until it settles.
 //
+// Settling is also the only way to undo, without trailing, what a browser does to a
+// pencil's positions. Safari on an iPad rounds them to a device pixel, a tenth of a
+// millimetre of page, and a line through rounded positions is a staircase: lumps along
+// its edges that no later antialiasing can take out. Told the size of the step (`grain`),
+// the settling window reaches far enough to see a few steps either side of each sample
+// and puts the line through the middle of them, then holds the result to the cell the
+// pencil reported, so a corner is never cut by more than the rounding already cost.
+//
 // Points are integers in hundredths of a millimetre: x, y and nib width.
 
 import type { PenTuning } from './pens';
@@ -27,6 +35,8 @@ export interface Steadying {
 	adaptive?: boolean;
 	/** Smooth from both sides of each sample, so the line does not trail the pen. */
 	settle?: boolean;
+	/** The step, in mm, that the pen's positions arrive rounded to. 0 or absent if they are fine. Used when settling. */
+	grain?: number;
 }
 
 /** Hundredths of a millimetre per millimetre. */
@@ -61,6 +71,17 @@ const TWO_SIDED = 4 / 3;
 const TWO_SIDED_MORE = 1;
 /** No sample waits longer than this to settle, ms. */
 const MAX_REACH = 45;
+/**
+ * Rounded positions: the window reaches as far as the pen takes to cross this many steps,
+ * either side. Three or four are what it takes to tell a staircase from a slope.
+ */
+const GRAIN_STEPS = 3.5;
+/** And never less than this, ms: a fast stroke's samples are far apart and each is rounded just the same. */
+const GRAIN_LEAST = 10;
+/** Nor more than this, ms, however slowly the pen creeps. */
+const GRAIN_MOST = 80;
+/** How far from the position the pen reported a settled point may sit, in steps. Half is the rounding itself. */
+const GRAIN_HOLD = 0.6;
 
 export class Shaper {
 	/** Emitted points, flat: x, y, w, x, y, w … */
@@ -73,6 +94,7 @@ export class Shaper {
 	private readonly thinning: number;
 	private readonly adaptive: boolean;
 	private readonly settle: boolean;
+	private readonly grain: number;
 
 	/**
 	 * Settling only. The newest stretch of line as it stands, flat x, y, w in the same
@@ -116,7 +138,8 @@ export class Shaper {
 		this.minWidth = tuning.minWidth;
 		this.posTau = tuning.motionSmoothing * 1.5;
 		this.adaptive = steadying.adaptive === true;
-		this.settle = steadying.settle === true && this.posTau > 0;
+		this.grain = steadying.settle === true && steadying.grain !== undefined && steadying.grain > 0 ? steadying.grain : 0;
+		this.settle = steadying.settle === true && (this.posTau > 0 || this.grain > 0);
 		this.widthTau = tuning.widthSmoothing * 80;
 		this.thinning = hasPressure ? pen.speedThinning : pen.speedThinningNoPressure;
 	}
@@ -158,7 +181,9 @@ export class Shaper {
 		else this.width = want;
 
 		if (this.settle) {
-			this.buf.push(x, y, this.width, time, tau > 0 ? Math.min(MAX_REACH, tau * TWO_SIDED + TWO_SIDED_MORE) : 0);
+			let reach = tau > 0 ? Math.min(MAX_REACH, tau * TWO_SIDED + TWO_SIDED_MORE) : 0;
+			if (this.grain > 0) reach = Math.max(reach, Math.min(GRAIN_MOST, Math.max(GRAIN_LEAST, (GRAIN_STEPS * this.grain) / Math.max(speed, 1e-4))));
+			this.buf.push(x, y, this.width, time, reach);
 			return this.run(time, false);
 		}
 
@@ -288,6 +313,14 @@ export class Shaper {
 				x = sx / s0;
 				y = sy / s0;
 			}
+		}
+		if (this.grain > 0) {
+			// Wherever the fit puts it, the pen was in the cell it reported.
+			const hold = this.grain * GRAIN_HOLD;
+			const rx = b[i * 5] as number;
+			const ry = b[i * 5 + 1] as number;
+			x = Math.min(rx + hold, Math.max(rx - hold, x));
+			y = Math.min(ry + hold, Math.max(ry - hold, y));
 		}
 		const ex = at ? at.x : this.ex;
 		const ey = at ? at.y : this.ey;

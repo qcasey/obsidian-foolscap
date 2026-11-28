@@ -930,8 +930,8 @@ const run = (n: number, at: (i: number) => [number, number], jitter = 0) =>
 	});
 
 test('a line smoothed without trailing reaches the pen at every sample, and lifting changes nothing', () => {
-	for (const adaptive of [false, true]) {
-		const sh = new Shaper(PENS.ballpoint, five, 0.35, true, { settle: true, adaptive });
+	for (const [adaptive, grain] of [[false, 0], [true, 0], [false, 0.1], [true, 0.1]] as const) {
+		const sh = new Shaper(PENS.ballpoint, five, 0.35, true, { settle: true, adaptive, grain });
 		const samples = run(200, (i) => [20 + i * 0.25 + Math.sin(i / 7) * 2, 30 + Math.cos(i / 5) * 3], 0.03);
 		let shown: number[] = [];
 		for (const s of samples) {
@@ -1018,4 +1018,43 @@ test('easing off with speed trails a fast stroke less and steadies a slow one mo
 		b.push(s.x, s.y, s.p, s.t);
 	}
 	assert.deepEqual(a.out, b.out);
+});
+
+test('positions rounded to a pixel: settling irons out the staircase and stays in the cells the pen reported', () => {
+	const grain = 0.5 / 5.2;
+	const at = (t: number): [number, number] => [20 + 12 * t + 0.8 * Math.sin(2 * Math.PI * 3.1 * t), 20 + 1.6 * Math.sin(2 * Math.PI * 2.3 * t + 1)];
+	const samples = Array.from({ length: 360 }, (_, i) => {
+		const [x, y] = at(i / 240);
+		return { x: Math.round(x / grain) * grain, y: Math.round(y / grain) * grain, t: 1000 + (i * 1000) / 240 };
+	});
+	/** How far, on average, each point sits off the line between its neighbours: the lumpiness of the line, mm. */
+	const kinks = (ms: number, steadying: object) => {
+		const sh = new Shaper(PENS.fountain, { ...PENS.fountain.tuning, motionSmoothing: ms }, 0.45, true, steadying);
+		for (const s of samples) sh.push(s.x, s.y, 0.35, s.t);
+		sh.finish();
+		const o = sh.out;
+		let sum = 0;
+		let n = 0;
+		for (let k = 3; k + 5 < o.length; k += 3) {
+			const len = Math.hypot(o[k + 3]! - o[k - 3]!, o[k + 4]! - o[k - 2]!) || 1;
+			sum += (Math.abs((o[k + 3]! - o[k - 3]!) * (o[k + 1]! - o[k - 2]!) - (o[k + 4]! - o[k - 2]!) * (o[k]! - o[k - 3]!)) / len / Q) ** 2;
+			n++;
+		}
+		return { rough: Math.sqrt(sum / n), out: o };
+	};
+	const plain = kinks(2, {});
+	const settled = kinks(2, { settle: true, grain });
+	assert.ok(settled.rough < plain.rough * 0.62, `${settled.rough} against ${plain.rough}`);
+	// As smooth as the plain pen only gets with three times the smoothing, and that pen trails.
+	assert.ok(settled.rough < kinks(6, {}).rough);
+	// The same at 0: the staircase is not something the slider has to be raised for.
+	assert.ok(kinks(0, { settle: true, grain }).rough < plain.rough * 0.62);
+	// Without being told the step, settling at 0 is the pencil's own path, staircase and all.
+	assert.deepEqual(kinks(0, { settle: true }).out, kinks(0, {}).out);
+	// Every point lies in a cell the pen reported, give or take a tenth of a step.
+	for (let k = 0; k < settled.out.length; k += 3) {
+		const x = settled.out[k]! / Q;
+		const y = settled.out[k + 1]! / Q;
+		assert.ok(samples.some((s) => Math.abs(s.x - x) <= grain * 0.6 + 0.006 && Math.abs(s.y - y) <= grain * 0.6 + 0.006), `point ${k / 3} strays from every reported position`);
+	}
 });

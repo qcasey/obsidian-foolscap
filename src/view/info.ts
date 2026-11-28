@@ -150,8 +150,9 @@ export function openInfo(root: HTMLElement, host: SurfaceHost, key: InfoKey): ()
 	} else if (key === 'settle') {
 		el(sheet, 'div', 'foolscap-sheet-title', 'Smooth without trailing');
 		el(sheet, 'p', undefined, 'Ordinary smoothing only knows where the pencil has been, so the steadied line hangs back behind it and cuts inside every turn.');
-		el(sheet, 'p', undefined, 'With this on, each point is steadied from what came just after it as well as what came before, so the line stays on the pencil\'s path. The cost is that the newest few millimetres cannot be finished yet: they are drawn up to the pencil straight away and settle, very slightly, over the next hundredth of a second or so as the pencil moves on. Lifting the pencil changes nothing: the line stays exactly as it last looked.');
-		el(sheet, 'p', 'foolscap-sheet-default', 'Default: off. Does nothing with motion smoothing at 0.');
+		el(sheet, 'p', undefined, 'With this on, each point is steadied from what came just after it as well as what came before, so the line stays on the pencil\'s path. The cost is that the newest millimetre or so cannot be finished yet: it is drawn up to the pencil straight away and settles, very slightly, over the next few hundredths of a second as the pencil moves on. Lifting the pencil changes nothing: the line stays exactly as it last looked.');
+		el(sheet, 'p', undefined, 'It also mends something the slider cannot mend without trailing. An iPad tells a web page where the pencil is only to the nearest pixel, so the raw path is a fine staircase and a lightly smoothed line has lumpy edges. Looking both ways, the line can be put through the middle of the steps, and it is then held to the pixel the pencil reported, so corners stay where you made them. This happens at any slider setting, 0 included; the slider adds steadiness on top.');
+		el(sheet, 'p', 'foolscap-sheet-default', 'Default: off.');
 	} else if (key === 'dot') {
 		el(sheet, 'div', 'foolscap-sheet-title', 'Hover dot');
 		el(sheet, 'p', undefined, 'The mark under a pencil that is over the page but not yet on it. It is the nib itself: the same shape, held at the same angle, so a broad calligraphy nib shows as a slanted edge and a ballpoint as a round dot.');

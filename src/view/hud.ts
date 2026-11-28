@@ -3,6 +3,7 @@
 // iPad gets reported back: turn it on, write a line, read the numbers.
 
 import { el } from './dom';
+import { stallLines } from './stalls';
 
 /** How finely a source reports positions: whether they ever fall between whole css pixels, and how far between. */
 class Grid {
@@ -128,7 +129,8 @@ export class Hud {
 			`work ${avg} ms avg  ${this.worstMs.toFixed(2)} ms worst\n` +
 			`coalesced ${has('getCoalescedEvents')}  rawupdate ${raw}  lead ${this.lead()} ms  dpr ${this.win.devicePixelRatio}\n` +
 			`positions: pointer ${this.pointerGrid.label}  touch ${this.touchGrid.label}  shared times ${this.stamped ? Math.round((this.sameStamp / this.stamped) * 100) : 0}%\n` +
-			`overlapping fills: ${this.fills}`;
+			`overlapping fills: ${this.fills}\n` +
+			stallLines(3).join('\n');
 		if (text !== this.last) this.box.textContent = this.last = text;
 		this.events = this.samples = this.frames = 0;
 		this.workMs = this.worstMs = 0;

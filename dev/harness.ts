@@ -170,9 +170,102 @@ if (head && q.get('toolbar') === 'header') {
 const surface = new Surface(app, host);
 surface.load(emptyNotebook(page));
 
+// ---- a pen the page is told about, instead of one it hears ----
+//
+// A browser on an iPad rounds a pencil's position to a device pixel before a page sees it.
+// A native shell around this page (a web view with its own touch handling on top) can read
+// the pencil exactly and say so here. The samples go to the surface as plain objects shaped
+// like pointer events, not as real ones: a synthetic PointerEvent's coordinates may be
+// rounded on the way through the browser, and plain numbers are not.
+
+interface Hold {
+	/** Altitude and azimuth, radians, as pointer events give them */
+	up?: number;
+	round?: number;
+	/** Barrel roll, degrees */
+	roll?: number;
+	/** Round every position to half a css pixel first, as Safari does */
+	rounded?: boolean;
+}
+
+type Inner = {
+	fineness: Map<string, unknown>;
+	gesture: { pointerId: number } | null;
+	onDown(e: unknown): void;
+	onMove(e: unknown): void;
+	onUp(e: unknown): void;
+	moved(g: unknown, e: unknown): void;
+};
+
+const PEN_ID = 9001;
+/** What to add to the shell's clock to get this page's */
+let clockSkew: number | null = null;
+let wasRounded = false;
+
+/**
+ * @param kind 'hover' (pencil above the glass), 'down', 'move', 'up' or 'cancel'
+ * @param flat the samples since the last call, oldest first: x, y in css px of this page's viewport, force 0–1, time in ms on any steady clock
+ */
+function pen(kind: 'hover' | 'down' | 'move' | 'up' | 'cancel', flat: number[], hold: Hold = {}): void {
+	const inner = surface as unknown as Inner;
+	const n = Math.floor(flat.length / 4);
+	if (!n) return;
+	if (clockSkew === null) clockSkew = performance.now() - (flat[n * 4 - 1] as number);
+	// The surface learns how finely a pen reports from what it sees, once. Changing the answer under it means it must look again.
+	if (!!hold.rounded !== wasRounded && !inner.gesture) {
+		wasRounded = !!hold.rounded;
+		inner.fineness.clear();
+	}
+	const skew = clockSkew;
+	const snap = (v: number) => (hold.rounded ? Math.round(v * 2) / 2 : v);
+	const type = kind === 'down' ? 'pointerdown' : kind === 'up' ? 'pointerup' : kind === 'cancel' ? 'pointercancel' : 'pointermove';
+	const make = (i: number, more: object) => {
+		const x = snap(flat[i * 4] as number);
+		const y = snap(flat[i * 4 + 1] as number);
+		return {
+			type,
+			pointerId: PEN_ID,
+			pointerType: 'pen',
+			isPrimary: true,
+			button: 0,
+			buttons: kind === 'hover' || kind === 'up' || kind === 'cancel' ? 0 : 1,
+			clientX: x,
+			clientY: y,
+			pressure: kind === 'hover' ? 0 : (flat[i * 4 + 2] as number),
+			timeStamp: (flat[i * 4 + 3] as number) + skew,
+			width: 1,
+			height: 1,
+			tiltX: 0,
+			tiltY: 0,
+			twist: hold.roll ?? 0,
+			altitudeAngle: hold.up,
+			azimuthAngle: hold.round,
+			ctrlKey: false,
+			metaKey: false,
+			target: document.elementFromPoint(x, y),
+			preventDefault: () => undefined,
+			...more,
+		};
+	};
+	const samples = Array.from({ length: n }, (_, i) => make(i, {}));
+	const last = make(n - 1, { getCoalescedEvents: () => samples });
+	if (kind === 'down') {
+		inner.onDown(make(0, {}));
+		if (n > 1 && inner.gesture) inner.moved(inner.gesture, make(n - 1, { getCoalescedEvents: () => samples.slice(1) }));
+	} else if (kind === 'up' || kind === 'cancel') {
+		if (inner.gesture && kind === 'up') inner.moved(inner.gesture, last);
+		inner.onUp(last);
+	} else if (inner.gesture?.pointerId === PEN_ID) {
+		inner.moved(inner.gesture, last);
+	} else if (kind === 'hover') {
+		inner.onMove(last);
+	}
+}
+
 Object.assign(window, {
 	foolscap: {
 		surface,
+		pen,
 		host,
 		tools,
 		saves: () => saves,

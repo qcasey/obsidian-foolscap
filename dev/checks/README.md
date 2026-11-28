@@ -1,0 +1,51 @@
+# Checks
+
+Things that were written to answer a question about the pen or the page and were worth keeping. They are not a test suite: each prints what it found, and some leave pictures to look at. The unit tests (`npm test`) are the suite.
+
+## In a browser
+
+These drive `dev/harness.html` in headless Chrome with a made-up pen. Build the harness first (`npm run harness`), and again after any change under `src/`. They need Playwright and a Chrome; see the top of `lib.mjs`.
+
+```
+node dev/checks/basics.mjs
+```
+
+| Check | What it answers |
+|---|---|
+| `basics` | Write, undo, redo, erase, reload: is the ink the same each time? Two lines read `false` in Chrome and always have (see the file's first lines). |
+| `readout` | What diagnostics says after a burst of writing. |
+| `lead-from-device` | Lead the pen from the plugin's guess and from a device's predicted events. |
+| `steadying` | Plain, eased, without trailing, both: ink under the pen, corners cut, pixels changed by lifting. |
+| `compare-sheet` | The comparison sheet end to end. |
+| `rounded-positions` | Strokes from half-pixel positions: plain at 2 and 6 against smoothing without trailing. Leaves pictures. |
+| `nib-and-hover` | Nib turns with the pencil; a hovering pencil readies a tile. |
+| `first-touch` | Cost of a stroke's first sample on a busy page, with and without a hover. Needs `NOTEBOOK=`. |
+| `hover-copies` | Copies made under a hovering pencil are never used stale. |
+| `told-pen` | `foolscap.pen()`, the door for a native shell (see `dev/HANDOVER.md`). |
+| `redraw-toolbar-pdf`, `extract-size-scroll`, `picture-ruling`, `link-width`, `pen-settings-shot` | Page features, each named for what it covers. |
+
+Chrome is not Safari. Chrome fills overlapping shapes as their union; Safari on the iPad adds up coverage. A clean result here says the logic is right, not that the ink looks right on the device.
+
+## In Node
+
+```
+node dev/checks/node.mjs rounding
+```
+
+| Check | What it answers |
+|---|---|
+| `rounding` | What rounding positions to a pixel costs in lumpiness, and what smoothing gets back. |
+| `outline-holes` | Does a stroke's outline ever wind to zero inside the ink? Silent when it does not. |
+| `fill-emulator` | The outline through a stand-in for Safari's fill (`fill-emulator-lib.ts`): holes, pale pixels, edge error. |
+
+## From a camera
+
+`camera/` is the Python used to measure pen-to-ink delay from 240 fps phone clips of both apps (numpy, OpenCV, scipy, ffmpeg on the path). It is rough. In order:
+
+1. `load.py` reads a band of each clip around the line being written into `.npy` (set `CLIPS=` to the folder of `.MOV` files, and the band's top row in the file).
+2. `reg.py` measures how the picture shifts over time from a patch of older writing. Phone footage is not still: focus hunts and the tablet gets nudged.
+3. `tip.py` finds the nib in each frame from the straight edges of the pencil's cone, good to about a tenth of a pixel. `nib.py` draws the nib's outline for masking.
+4. `series3.py` follows each point the nib passed through later frames: when is it uncovered, and is there ink?
+5. `an2.py` turns that into a delay. At handwriting speed the new ink is under the nib more than half the time, so it estimates the distribution from "was the ink already there when the nib moved off" as well as from arrivals it saw. `acc.py` measures how far the ink sits from the nib's path.
+
+What it found, and how far to trust it, is in `dev/HANDOVER.md`. For a direct reading instead of an estimate, film fast zigzags with focus and exposure locked.

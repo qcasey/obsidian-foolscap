@@ -169,7 +169,22 @@ function trialLines(): StrokePainter[] {
 	const blot = new StrokePainter(0.1);
 	for (const [x, y, w] of [[5, 5, 0.2], [5.05, 5, 1.2], [5.1, 5, 0.2], [5.1, 5, 0.2], [6, 5.5, 0.9], [6.02, 5.5, 0.1], [7, 5, 0.4]] as const) blot.add(x, y, w);
 	blot.end();
-	return [spiral, cusp, blot];
+	// A hand dithering on the spot: the pencil reports half-pixel positions, so it steps back and forth
+	// along the same few lines, turning right round, while the force (and so the nib) keeps changing.
+	const dither = new StrokePainter(0.1);
+	let seed = 7919;
+	const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+	const grid = 0.117;
+	for (let i = 0; i < 70; i++) {
+		const x = Math.round((15 + i * 0.012 + (rnd() - 0.5) * 0.25) / grid) * grid;
+		const y = Math.round((15 + Math.sin(i * 0.2) * 0.3 + (rnd() - 0.5) * 0.25) / grid) * grid;
+		dither.add(x, y, 0.4 + 0.1 * Math.sin(i * 0.35) + (rnd() - 0.5) * 0.06);
+	}
+	dither.end();
+	// There and straight back with the nib a shade wider: the least that once left a hole.
+	const back = new StrokePainter(0.1);
+	back.nibs.push(0.07, 0.14, 0.2125, 0.13, 0.2, 0.22, 0.07, 0.14, 0.22);
+	return [spiral, cusp, blot, dither, back];
 }
 
 test('the outline is the sweep of the nib: every point the nib passed over, nothing else, and no holes', () => {
@@ -191,6 +206,7 @@ test('the outline is the sweep of the nib: every point the nib passed over, noth
 				for (let x = box.minX - 0.2; x <= box.maxX + 0.2; x += 0.083) {
 					const depth = sweptOver(painter.nibs, nib, x, y);
 					const w = path.winding(x, y);
+					assert.ok(w >= 0, `a piece wound backwards (winding ${w}) at ${x.toFixed(2)}, ${y.toFixed(2)} for nib ${JSON.stringify(nib)}`);
 					// Clear of the edge by a few percent of the nib, where both answers must be certain.
 					if (depth < 0.9) {
 						inside++;
@@ -202,7 +218,7 @@ test('the outline is the sweep of the nib: every point the nib passed over, noth
 					}
 				}
 			}
-			assert.ok(inside > 50, 'the line was sampled');
+			assert.ok(inside > 5, 'the line was sampled');
 		}
 	}
 });

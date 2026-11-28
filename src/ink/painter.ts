@@ -61,6 +61,14 @@ export function nibsBox(nibs: ArrayLike<number>, from: number, to: number, box: 
 /** A join turning less than this (radians) is drawn as a straight chord: the arc it replaces bulges by under 1% of the nib. */
 const CHORD = 0.25;
 
+/** The turn from heading `a` to heading `b`, between −π and π. */
+function veer(a: number, b: number): number {
+	let d = (b - a) % TAU;
+	if (d > Math.PI) d -= TAU;
+	else if (d <= -Math.PI) d += TAU;
+	return d;
+}
+
 /** Turns nib placements into path geometry for one nib shape. */
 export class Sweep {
 	private readonly round: boolean;
@@ -74,6 +82,8 @@ export class Sweep {
 	/** Per segment of the chain: direction angle and half-spread of the tangent points, in nib space */
 	private dir: number[] = [];
 	private spread: number[] = [];
+	/** Per segment: the length of its tangents */
+	private run: number[] = [];
 
 	constructor(nib: Nib) {
 		this.aspect = Math.min(1, Math.max(0.05, nib.aspect));
@@ -172,6 +182,7 @@ export class Sweep {
 		}
 		const dir = this.dir;
 		const spread = this.spread;
+		const run = this.run;
 		for (let i = 0; i < m; i++) {
 			let dx = (c[i * 3 + 3] as number) - (c[i * 3] as number);
 			let dy = (c[i * 3 + 4] as number) - (c[i * 3 + 1] as number);
@@ -183,38 +194,84 @@ export class Sweep {
 			const len = Math.hypot(dx, dy);
 			dir[i] = Math.atan2(dy, dx);
 			// Both nibs touch their shared outer tangents at the same angle either side of the direction of travel.
-			spread[i] = Math.acos(Math.max(-1, Math.min(1, ((c[i * 3 + 2] as number) - (c[i * 3 + 5] as number)) / len)));
+			const k = Math.max(-1, Math.min(1, ((c[i * 3 + 2] as number) - (c[i * 3 + 5] as number)) / len));
+			spread[i] = Math.acos(k);
+			// How far it is along either tangent from one nib to the next.
+			run[i] = len * Math.sqrt(1 - k * k);
 		}
 
 		// Out along one side …
 		let a = (dir[0] as number) - (spread[0] as number);
 		this.point(path, 0, a, true);
-		for (let i = 0; i < m; i++) {
-			this.point(path, i + 1, a, false);
-			if (i + 1 < m) a = this.turn(path, i + 1, a, (dir[i + 1] as number) - (spread[i + 1] as number));
+		for (let i = 1; i < m; i++) {
+			const to = (dir[i] as number) - (spread[i] as number);
+			this.join(path, i, a, to, veer(dir[i - 1] as number, dir[i] as number) + (spread[i - 1] as number) - (spread[i] as number), run[i - 1] as number, run[i] as number);
+			a = to;
 		}
+		this.point(path, m, a, false);
 		// … around the far end …
 		const far = (dir[m - 1] as number) + (spread[m - 1] as number);
 		if (capEnd) this.arc(path, m, a, far, false, false);
 		else this.point(path, m, far, false);
 		// … and back along the other.
 		a = far;
-		for (let i = m - 1; i >= 0; i--) {
-			this.point(path, i, a, false);
-			if (i > 0) a = this.turn(path, i, a, (dir[i - 1] as number) + (spread[i - 1] as number));
+		for (let i = m - 1; i > 0; i--) {
+			const to = (dir[i - 1] as number) + (spread[i - 1] as number);
+			this.join(path, i, a, to, -veer(dir[i - 1] as number, dir[i] as number) + (spread[i - 1] as number) - (spread[i] as number), run[i] as number, run[i - 1] as number);
+			a = to;
 		}
+		this.point(path, 0, a, false);
 		if (capStart) this.arc(path, 0, a, (dir[0] as number) - (spread[0] as number) + TAU, false, false);
 		path.closePath();
 	}
 
-	/** Go round placement `i` from nib angle `from` to `to` the short way. Returns `to`. */
-	private turn(path: Path2D, i: number, from: number, to: number): number {
-		let d = (to - from) % TAU;
-		if (d > Math.PI) d -= TAU;
-		else if (d < -Math.PI) d += TAU;
-		if (Math.abs(d) > CHORD) this.arc(path, i, from, from + d, d < 0, false);
-		else this.point(path, i, to, false);
-		return to;
+	/**
+	 * The outline passing placement `i`, arriving along one tangent at nib angle `from` and
+	 * leaving along the next at `to`. `gap` is how far round the nib it is from one to the
+	 * other, going the way the outline goes; `before` and `after` are the lengths of the
+	 * two tangents.
+	 *
+	 * Every piece of the outline has to wind the same way. A browser adds up what each
+	 * piece covers, so one wound backwards takes ink away: where the line beneath it is
+	 * laid double that only evens it out, but where a hand dithers on the spot it is not,
+	 * and a backwards piece there leaves a hole.
+	 *
+	 * A gap is the nib standing proud of both tangents: round it, as far as it goes (at a
+	 * dead reversal, half way round or more). No gap means the tangents cross on the
+	 * inside of a turn. If they cross within reach, the outline turns at the crossing,
+	 * which is exactly the edge of the ink. If the pieces are too short for that it goes in
+	 * to the middle of the nib and out again, which covers no ground of its own.
+	 */
+	private join(path: Path2D, i: number, from: number, to: number, gap: number, before: number, after: number): void {
+		if (gap >= 0) {
+			this.point(path, i, from, false);
+			if (gap > CHORD) this.arc(path, i, from, from + gap, false, false);
+			else this.point(path, i, to, false);
+			return;
+		}
+		const c = this.chain;
+		const r = c[i * 3 + 2] as number;
+		const back = r * Math.tan(-gap / 2);
+		if (gap > -2 && back <= 0.5 * before && back <= 0.5 * after) {
+			this.spot(path, c[i * 3] as number, c[i * 3 + 1] as number, r / Math.cos(gap / 2), from + gap / 2);
+			return;
+		}
+		this.point(path, i, from, false);
+		path.lineTo(c[i * 3] as number, c[i * 3 + 1] as number);
+		this.point(path, i, to, false);
+	}
+
+	/** A line to the point `r` from (x, y) at nib angle `a`, in nib space. */
+	private spot(path: Path2D, x: number, y: number, r: number, a: number): void {
+		let px = r * Math.cos(a);
+		let py = r * Math.sin(a);
+		if (!this.round) {
+			py *= this.aspect;
+			const qx = px * this.cos - py * this.sin;
+			py = px * this.sin + py * this.cos;
+			px = qx;
+		}
+		path.lineTo(x + px, y + py);
 	}
 
 	/** The point of placement `i`'s nib at nib angle `a`. */

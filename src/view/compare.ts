@@ -9,7 +9,7 @@ import { PENS, type PenId } from '../ink/pens';
 import { Q, Shaper, type Steadying } from '../ink/shaper';
 import { heading, segmented } from './controls';
 import { button, el, sizeCanvas } from './dom';
-import type { SurfaceHost } from './host';
+import { TAIL_WAIT, type SurfaceHost } from './host';
 
 /** One stroke as the pen gave it. */
 export interface Take {
@@ -75,7 +75,7 @@ export function lastWriting(takes: readonly Take[]): Take[] {
 /** One stroke's samples through the pen again. Returns the points it leaves, in the units strokes are saved in. */
 export function reshape(take: Take, host: SurfaceHost, motion: number, width: number, steadying: Steadying): number[] {
 	const tuning = { ...host.tools.pens[take.pen], motionSmoothing: motion, widthSmoothing: width };
-	const shaper = new Shaper(PENS[take.pen], tuning, take.size, take.force, { ...steadying, grain: take.grain });
+	const shaper = new Shaper(PENS[take.pen], tuning, take.size, take.force, { ...steadying, grain: take.grain, wait: TAIL_WAIT[host.tools.tail] });
 	for (let k = 0; k + 3 < take.s.length; k += 4) shaper.push(take.s[k] as number, take.s[k + 1] as number, take.s[k + 2] as number, take.s[k + 3] as number);
 	shaper.finish();
 	return shaper.out;

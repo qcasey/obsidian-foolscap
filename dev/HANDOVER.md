@@ -4,7 +4,7 @@ Written at the end of a long working session, for whoever picks this up next. `C
 
 ## Where it stands
 
-- `master` is at **0.4.9** (committed, not yet pushed or tagged when this was written). Everything below is on it.
+- `master` is at **0.4.10** (0.4.9 and 0.4.10 committed, not yet pushed or tagged when this was written). Everything below is on it.
 - The owner writes with the fountain pen on an iPad Pro with an Apple Pencil, installs through BRAT, and tests by feel. He is part-way through the tests listed under "Being tested now".
 - Nothing from 0.4.4 onward has been confirmed on the iPad except where it says so.
 
@@ -63,8 +63,11 @@ Also: "Compare on the last thing written" (redraws recent strokes each way from 
 ## Not done
 
 - **Barrel roll does not steer the nib, and cannot yet.** WebKit keeps roll from pages (`ExposeRollAngleAsTwistEnabled`, off). At the owner's asking, 0.4.9 took the roll reading out of the readout and the mention of it out of the help. The harness door and the rig still pass roll (as `twist`), unused. The rig could turn the WebKit switch on to learn which way `twist` counts, for the day WebKit ships it.
-- **The hover dot does not turn with the hand.** With Nib turns with the pencil on, strokes do turn, but the owner sees the dot keep the angle of the last stroke while hovering. Not yet known whether he saw it in Obsidian or the rig. A guess for Obsidian: Safari may not tell a page how a hovering pencil is held. The readout's `round` while hovering and swinging the hand would say.
-- **The tail of Smooth without trailing** is what now stands between the plugin and Exact. Shortening it is the next pen work worth doing.
+- **The hover dot cannot turn with the hand.** With Nib turns with the pencil on, strokes turn, but the dot keeps the angle of the last stroke. In the rig the readout's `round` follows a hovering hand when the shell tells the page, and stays put in Safari's own: WebKit does not tell a page how a hovering pencil is held. The help and README now say so (0.4.10).
+- **New in 0.4.10 and never run inside Obsidian or on the iPad:** a tap on the status bar no longer scrolls a notebook to its top (the plugin stops the app's `statusTap` event while a notebook is in front; this leans on listeners that capture being called first, which is how current WebKit orders them); and `obsidian://foolscap?...` with no notebook in front opens the notebook last used (`lastNotebook` in settings) instead of switching tools, at the end of what is written if it had to open a new tab.
+- **The tail of Smooth without trailing** is what now stands between the plugin and Exact. Two things were tried on 28 November, in simulation only (the wavy line of `tests/engine.test.ts`, positions rounded to half a css px, motion smoothing 0):
+  - *Drawing the unsettled stretch where it will probably end up* (a line or a curve fitted to the samples behind it, looking back 1 to 6 times the wait) did not work and was not shipped. How far tail points sat from where they settled, rms: 22 µm as it is; 25 to 58 µm with a line; 27 to 42 µm with a curve. Only on a slow stroke did a curve help, 17 down to 14 µm. The reason is plain once measured: the tail is off by the rounding itself, and the samples behind it are too few and too curved to guess the fraction from.
+  - *Waiting less* works and is in 0.4.10 as **Settling tail**: Long (as before), Medium (70% of the wait), Short (45%). At a writing pace the tail is about 0.43 / 0.33 / 0.25 mm and the lumpiness of the settled line about 15 / 17 / 23 µm, against 12 for exact positions and 39 for rounded ones left alone. The owner is to try them on the iPad and say which should be the default.
 - **A blind test of Exact against rounded with Smooth without trailing**, if the 10 to 15% ever needs proving. The rig would need a hidden, shuffled choice.
 - **The comparison sheet could draw a stroke as Safari would have reported it**, beside the exact one. The rig now supplies exact positions.
 - Of the tests under "Being tested now": holes gone; nib turns (see the dot, above); Lead the pen and width smoothing, the owner cannot tell a difference.

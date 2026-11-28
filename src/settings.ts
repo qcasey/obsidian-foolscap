@@ -32,6 +32,8 @@ export interface FoolscapSettings extends ReaderSettings {
 	sizeWarning: boolean;
 	/** Notebooks whose size warning has been put off, by path, and until when (ms since 1970) */
 	snoozed: Record<string, number>;
+	/** Path of the notebook last written in or looked at: where the squeeze link goes when no notebook is in front */
+	lastNotebook: string;
 }
 
 /** A notebook this big, in bytes, gets the warning. Obsidian Sync's Standard plan takes files up to 5 MB. */
@@ -56,6 +58,7 @@ export function normalizeSettings(raw: unknown): FoolscapSettings {
 		autoRead: r.autoRead !== false,
 		sizeWarning: r.sizeWarning === true,
 		snoozed: normalizeSnoozed(r.snoozed),
+		lastNotebook: typeof r.lastNotebook === 'string' ? r.lastNotebook : '',
 		aiProvider: r.aiProvider === 'claude' ? 'claude' : 'ollama',
 		ollamaUrl: typeof r.ollamaUrl === 'string' ? r.ollamaUrl : '',
 		ollamaVisionModel: typeof r.ollamaVisionModel === 'string' && r.ollamaVisionModel ? r.ollamaVisionModel : DEFAULT_OLLAMA_MODEL,

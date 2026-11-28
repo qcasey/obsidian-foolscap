@@ -88,12 +88,18 @@ export interface ToolState {
 	adaptive: boolean;
 	/** Motion smoothing looks both ways, so the line does not trail; its newest stretch settles as the pen moves on */
 	settle: boolean;
+	/** How long the settling stretch is: the full wait, or shorter with a little more of the pixel staircase left in the line */
+	tail: Tail;
 	/** Show the overview strip down the right-hand side. */
 	overview: boolean;
 	/** Inks added with the colour picker, as #rrggbb */
 	customInks: string[];
 	favorites: Favorite[];
 }
+
+export type Tail = 'long' | 'medium' | 'short';
+/** The share of the full settling wait each tail keeps */
+export const TAIL_WAIT: Record<Tail, number> = { long: 1, medium: 0.7, short: 0.45 };
 
 export function defaultTools(): ToolState {
 	const pens = {} as Record<PenId, PenState>;
@@ -113,6 +119,7 @@ export function defaultTools(): ToolState {
 		nibTurns: false,
 		adaptive: false,
 		settle: true,
+		tail: 'long',
 		overview: false,
 		customInks: [],
 		favorites: [],
@@ -155,6 +162,7 @@ export function normalizeTools(raw: unknown): ToolState {
 	d.nibTurns = r.nibTurns === true;
 	d.adaptive = r.adaptive === true;
 	if (typeof r.settle === 'boolean') d.settle = r.settle;
+	if (r.tail === 'long' || r.tail === 'medium' || r.tail === 'short') d.tail = r.tail;
 	d.overview = r.overview === true;
 	if (Array.isArray(r.customInks)) {
 		d.customInks = r.customInks.filter((c): c is string => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)).slice(0, MAX_CUSTOM_INKS);

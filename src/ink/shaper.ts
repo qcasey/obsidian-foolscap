@@ -37,6 +37,12 @@ export interface Steadying {
 	settle?: boolean;
 	/** The step, in mm, that the pen's positions arrive rounded to. 0 or absent if they are fine. Used when settling. */
 	grain?: number;
+	/**
+	 * Settling over rounded positions only. How long a sample waits to settle, as a share of
+	 * the full wait: 1 or absent is the full wait, less is a shorter tail and a line with a
+	 * little more of the staircase left in it.
+	 */
+	wait?: number;
 }
 
 /** Hundredths of a millimetre per millimetre. */
@@ -95,6 +101,7 @@ export class Shaper {
 	private readonly adaptive: boolean;
 	private readonly settle: boolean;
 	private readonly grain: number;
+	private readonly wait: number;
 
 	/**
 	 * Settling only. The newest stretch of line as it stands, flat x, y, w in the same
@@ -140,6 +147,7 @@ export class Shaper {
 		this.adaptive = steadying.adaptive === true;
 		this.grain = steadying.settle === true && steadying.grain !== undefined && steadying.grain > 0 ? steadying.grain : 0;
 		this.settle = steadying.settle === true && (this.posTau > 0 || this.grain > 0);
+		this.wait = typeof steadying.wait === 'number' && steadying.wait > 0 ? Math.min(1, steadying.wait) : 1;
 		this.widthTau = tuning.widthSmoothing * 80;
 		this.thinning = hasPressure ? pen.speedThinning : pen.speedThinningNoPressure;
 	}
@@ -182,7 +190,7 @@ export class Shaper {
 
 		if (this.settle) {
 			let reach = tau > 0 ? Math.min(MAX_REACH, tau * TWO_SIDED + TWO_SIDED_MORE) : 0;
-			if (this.grain > 0) reach = Math.max(reach, Math.min(GRAIN_MOST, Math.max(GRAIN_LEAST, (GRAIN_STEPS * this.grain) / Math.max(speed, 1e-4))));
+			if (this.grain > 0) reach = Math.max(reach, Math.min(GRAIN_MOST, this.wait * Math.max(GRAIN_LEAST, (GRAIN_STEPS * this.grain) / Math.max(speed, 1e-4))));
 			this.buf.push(x, y, this.width, time, reach);
 			return this.run(time, false);
 		}

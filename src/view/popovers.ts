@@ -263,6 +263,11 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 			};
 			onOff('Ease off with speed', 'adaptive');
 			onOff('Smooth without trailing', 'settle');
+			heading(node, 'Settling tail', info('tail'));
+			segmented(node, [{ id: 'long', label: 'Long' }, { id: 'medium', label: 'Medium' }, { id: 'short', label: 'Short' }], tools.tail, (id) => {
+				tools.tail = id;
+				changed();
+			});
 			button(node, 'foolscap-link', null, () => {
 				surface.showCompare();
 			}).textContent = 'Compare on the last thing written';
@@ -335,6 +340,7 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 				tools.leadFrom = 'own';
 				tools.adaptive = false;
 				tools.settle = true;
+				tools.tail = 'long';
 				tools.nibTurns = false;
 				changed();
 				render();

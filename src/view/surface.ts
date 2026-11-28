@@ -34,7 +34,7 @@ import {
 import { paintPaper, paperLook, type PaperLook } from '../paper/paper';
 import { CardLayer } from './cards';
 import { button, clamp, el, sizeCanvas } from './dom';
-import { DOT_OPACITY, selectTool, type Inserted, type InsertKind, type SurfaceHost, type Tool } from './host';
+import { DOT_OPACITY, selectTool, TAIL_WAIT, type Inserted, type InsertKind, type SurfaceHost, type Tool } from './host';
 import { Hud } from './hud';
 import { openCompare, type Take } from './compare';
 import { openInfo, type InfoKey } from './info';
@@ -381,7 +381,7 @@ export class Surface {
 				() => {
 					const step = this.fineness.get('pen')?.step ?? 0;
 					const grain = tools.settle && step > 0 ? `, steps of ${(step / this.layout.sx).toFixed(2)} mm ironed out` : '';
-					return `${tools.pens[tools.pen].motionSmoothing}${tools.adaptive ? ' eased' : ''}${tools.settle ? ` untrailed${grain}` : ''}`;
+					return `${tools.pens[tools.pen].motionSmoothing}${tools.adaptive ? ' eased' : ''}${tools.settle ? ` untrailed${grain}${tools.tail === 'long' ? '' : `, ${tools.tail} tail`}` : ''}`;
 				},
 			);
 		} else if (!wantHud && this.hud) {
@@ -1103,7 +1103,7 @@ export class Surface {
 			fine.add(e.clientX);
 			fine.add(e.clientY);
 			const grain = fine.step / L.sx;
-			g.shaper = new Shaper(pen, state, state.size, e.pointerType === 'pen', { adaptive: tools.adaptive, settle: tools.settle, grain });
+			g.shaper = new Shaper(pen, state, state.size, e.pointerType === 'pen', { adaptive: tools.adaptive, settle: tools.settle, grain, wait: TAIL_WAIT[tools.tail] });
 			g.take = { pen: tools.pen, size: state.size, color: tools.color, angle: g.nib.angle, force: e.pointerType === 'pen', grain, s: [] };
 		}
 		if (g.shaper) {
@@ -2102,6 +2102,13 @@ export class Surface {
 	/** Bring a sheet (0 is the first) to the top of the view. */
 	showSheet(sheet: number): void {
 		this.scrollY = Math.max(0, sheet) * PAGE_H;
+	}
+
+	/** Bring the end of what is written to the lower part of the view: where the next line would go. */
+	showEnd(): void {
+		const bottom = contentBottom(this.notebook);
+		const tall = this.paneWidth ? this.scroller.clientHeight / this.layout.sy : 200;
+		this.scrollY = Math.max(0, bottom - tall * 0.6);
 	}
 
 	/** Bring a card into view and take hold of it, so it is easy to spot. */

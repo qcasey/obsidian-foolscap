@@ -161,10 +161,29 @@ export default class FoolscapPlugin extends Plugin {
 		});
 
 		// obsidian://foolscap?tool=toggle — what an Apple Pencil squeeze can reach, by way of a shortcut.
+		// With no notebook in front, there is nothing to switch tools on: the link goes to the
+		// notebook last used instead, and leaves the tool as it was.
 		this.registerObsidianProtocolHandler(PROTOCOL_ACTION, (params) => {
+			if (!this.app.workspace.getActiveViewOfType(NotebookView)) {
+				void this.openLast();
+				return;
+			}
 			const tool = params.tool === 'lasso' ? 'select' : params.tool;
 			this.setTool(TOOLS.includes(tool as Tool) ? (tool as Tool) : 'toggle');
 		});
+
+		// On an iPad or iPhone the app scrolls whatever is in front to its top when the clock at
+		// the top of the screen is tapped. In a notebook that is a long way to be thrown by a
+		// stray touch, so the tap is kept from the app while a notebook is in front.
+		this.registerDomEvent(
+			window,
+			'statusTap' as keyof WindowEventMap,
+			(e: Event) => {
+				if (activeDocument.querySelector('.modal-container')) return;
+				if (this.app.workspace.getActiveViewOfType(NotebookView)) e.stopImmediatePropagation();
+			},
+			{ capture: true },
+		);
 
 		this.registerEvent(
 			this.app.workspace.on('file-menu', (menu, file, _source, leaf) => {
@@ -194,7 +213,7 @@ export default class FoolscapPlugin extends Plugin {
 		);
 		this.registerEvent(
 			this.app.workspace.on('active-leaf-change', (leaf) => {
-				if (leaf?.view instanceof NotebookView) this.lastView = leaf.view;
+				if (leaf?.view instanceof NotebookView) this.used(leaf.view);
 			}),
 		);
 
@@ -315,12 +334,12 @@ export default class FoolscapPlugin extends Plugin {
 				return settings().tools;
 			},
 			toolsChanged: () => {
-				this.lastView = view;
+				this.used(view);
 				this.refreshViews();
 				this.persistSoon();
 			},
 			changed: () => {
-				this.lastView = view;
+				this.used(view);
 				view.scheduleSave();
 				this.reading.touch(view);
 			},
@@ -498,6 +517,45 @@ export default class FoolscapPlugin extends Plugin {
 			if (v === this.lastView || !found) found = v;
 		});
 		return found;
+	}
+
+	/** A notebook was written in or brought to the front: commands and the squeeze link mean this one. */
+	private used(view: NotebookView): void {
+		this.lastView = view;
+		const path = view.file?.path;
+		if (path && path !== this.settings.lastNotebook) {
+			this.settings.lastNotebook = path;
+			this.persistSoon();
+		}
+	}
+
+	/**
+	 * Bring the notebook last used to the front. If it is open in a tab it is shown as it was
+	 * left. If not, it is opened in a new tab at the end of what is written, since nothing
+	 * remembers where it was.
+	 */
+	private async openLast(): Promise<void> {
+		const { workspace, vault } = this.app;
+		let open: WorkspaceLeaf | null = null;
+		const path = this.settings.lastNotebook;
+		// A tab the app has not drawn yet has no view of ours to ask, only the state it was saved with.
+		for (const leaf of workspace.getLeavesOfType(VIEW_TYPE)) {
+			const there = (leaf.getViewState().state as { file?: unknown } | undefined)?.file;
+			if (there === path || (!open && (leaf.view === this.lastView || !path))) open = leaf;
+		}
+		if (open) {
+			workspace.setActiveLeaf(open, { focus: true });
+			await workspace.revealLeaf(open);
+			return;
+		}
+		const file = path ? vault.getAbstractFileByPath(path) : null;
+		if (!(file instanceof TFile)) {
+			new Notice('There is no last notebook to open yet.');
+			return;
+		}
+		const leaf = workspace.getLeaf('tab');
+		await leaf.setViewState({ type: VIEW_TYPE, state: { file: file.path }, active: true });
+		if (leaf.view instanceof NotebookView) leaf.view.surface?.showEnd();
 	}
 
 	private setTool(tool: Tool | 'toggle'): void {

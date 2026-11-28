@@ -8,7 +8,7 @@ import { Q, Shaper } from '../ink/shaper';
 import { button, el, sizeCanvas } from './dom';
 import { DOT_OPACITY, DOT_SIZE, type SurfaceHost } from './host';
 
-export type InfoKey = keyof PenTuning | 'lead' | 'dot' | 'adaptive' | 'settle' | 'turns';
+export type InfoKey = keyof PenTuning | 'lead' | 'dot' | 'adaptive' | 'settle' | 'tail' | 'turns';
 
 interface Sample {
 	x: number;
@@ -153,10 +153,16 @@ export function openInfo(root: HTMLElement, host: SurfaceHost, key: InfoKey): ()
 		el(sheet, 'p', undefined, 'With this on, each point is steadied from what came just after it as well as what came before, so the line stays on the pencil\'s path. The cost is that the newest millimetre or so cannot be finished yet: it is drawn up to the pencil straight away and settles, very slightly, over the next few hundredths of a second as the pencil moves on. Lifting the pencil changes nothing: the line stays exactly as it last looked.');
 		el(sheet, 'p', undefined, 'It also mends something the slider cannot mend without trailing. An iPad tells a web page where the pencil is only to the nearest pixel, so the raw path is a fine staircase and a lightly smoothed line has lumpy edges. Looking both ways, the line can be put through the middle of the steps, and it is then held to the pixel the pencil reported, so corners stay where you made them. This happens at any slider setting, 0 included; the slider adds steadiness on top.');
 		el(sheet, 'p', 'foolscap-sheet-default', 'Default: on.');
+	} else if (key === 'tail') {
+		el(sheet, 'div', 'foolscap-sheet-title', 'Settling tail');
+		el(sheet, 'p', undefined, 'With Smooth without trailing on, the newest stretch of the line waits for the pencil to move a few pixels on before it is fixed, and until then it can shift by a hair. That stretch is the tail.');
+		el(sheet, 'p', undefined, 'Long waits the longest, about 0.4 mm at a writing pace, and gives the smoothest line. Medium and Short wait less, about 0.3 and 0.25 mm, so less of the line is still settling under the pencil, and a little more of the pixel staircase is left in it.');
+		el(sheet, 'p', undefined, 'This only matters where the pencil\'s position arrives rounded to a pixel, as it does on an iPad. Elsewhere all three are the same.');
+		el(sheet, 'p', 'foolscap-sheet-default', 'Default: long.');
 	} else if (key === 'turns') {
 		el(sheet, 'div', 'foolscap-sheet-title', 'Nib turns with the pencil');
 		el(sheet, 'p', undefined, 'A broad nib has an edge, and where a stroke comes out thick or thin depends on which way that edge faces. Here the edge is fixed at 40° to the line of writing, however the pencil is held.');
-		el(sheet, 'p', undefined, 'With this on, the edge sits square to the barrel, as it would on a real pen. The pencil reports which way it leans, and each stroke is written with the nib set to the hold it began with. Held the ordinary right-handed way it comes to about the same 40°; swing your hand round and the thicks and thins move with it. The hover dot is the nib, so it shows the angle before you write.');
+		el(sheet, 'p', undefined, 'With this on, the edge sits square to the barrel, as it would on a real pen. The pencil reports which way it leans, and each stroke is written with the nib set to the hold it began with. Held the ordinary right-handed way it comes to about the same 40°; swing your hand round and the thicks and thins move with it. The hover dot shows the nib at the angle of the stroke before: an iPad does not tell a page like this one how a hovering pencil is held, only one that is writing.');
 		el(sheet, 'p', undefined, 'The nib keeps one angle for the length of a stroke. Rolling the barrel between the fingers does not turn it: an iPad does not tell a page like this one about the roll.');
 		el(sheet, 'p', 'foolscap-sheet-default', 'Default: off. The ballpoint is round and has no edge to turn.');
 	} else if (key === 'dot') {

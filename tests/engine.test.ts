@@ -377,6 +377,56 @@ test('smoothing without trailing is on unless it was switched off', () => {
 	assert.equal(normalizeTools({ settle: true }).settle, true);
 });
 
+test('a shorter settling tail: less of the line waits, the staircase is still ironed out, and the full wait is the pen it was', () => {
+	const grain = 0.5 / 5.2;
+	const at = (t: number): [number, number] => [20 + 12 * t + 0.8 * Math.sin(2 * Math.PI * 3.1 * t), 20 + 1.6 * Math.sin(2 * Math.PI * 2.3 * t + 1)];
+	const samples = Array.from({ length: 360 }, (_, i) => {
+		const [x, y] = at(i / 240);
+		return { x: Math.round(x / grain) * grain, y: Math.round(y / grain) * grain, t: 1000 + (i * 1000) / 240 };
+	});
+	const run = (steadying: object, exact = false) => {
+		const sh = new Shaper(PENS.fountain, { ...PENS.fountain.tuning, motionSmoothing: exact ? 2 : 0 }, 0.45, true, steadying);
+		let tail = 0;
+		samples.forEach((s, i) => {
+			const [x, y] = exact ? at(i / 240) : [s.x, s.y];
+			sh.push(x, y, 0.35, s.t);
+			const o = sh.out;
+			const t = sh.tail;
+			if (t.length) tail += Math.hypot(t[t.length - 3]! - o[o.length - 3]!, t[t.length - 2]! - o[o.length - 2]!) / Q;
+		});
+		sh.finish();
+		const o = sh.out;
+		let sum = 0;
+		let n = 0;
+		for (let k = 3; k + 5 < o.length; k += 3) {
+			const len = Math.hypot(o[k + 3]! - o[k - 3]!, o[k + 4]! - o[k - 2]!) || 1;
+			sum += (Math.abs((o[k + 3]! - o[k - 3]!) * (o[k + 1]! - o[k - 2]!) - (o[k + 4]! - o[k - 2]!) * (o[k]! - o[k - 3]!)) / len / Q) ** 2;
+			n++;
+		}
+		return { out: o, tail: tail / samples.length, rough: Math.sqrt(sum / n) };
+	};
+	const long = run({ settle: true, grain });
+	const medium = run({ settle: true, grain, wait: 0.7 });
+	const short = run({ settle: true, grain, wait: 0.45 });
+	const plain = run({});
+	// Not asked for, or asked for in full, nothing changes.
+	assert.deepEqual(run({ settle: true, grain, wait: 1 }).out, long.out);
+	// Each step down leaves less of the line unsettled under the pen...
+	assert.ok(medium.tail < long.tail * 0.9 && short.tail < medium.tail * 0.9, `${long.tail} ${medium.tail} ${short.tail}`);
+	assert.ok(short.tail < long.tail * 0.7, `${short.tail} against ${long.tail}`);
+	// ...and a little more of the staircase in it, but still far less than the plain pen leaves.
+	assert.ok(long.rough <= medium.rough && medium.rough <= short.rough, `${long.rough} ${medium.rough} ${short.rough}`);
+	assert.ok(short.rough < plain.rough * 0.7, `${short.rough} against ${plain.rough}`);
+	// Exact positions have no staircase to wait for: the tail's length does not come into it.
+	assert.deepEqual(run({ settle: true, wait: 0.45 }, true).out, run({ settle: true }, true).out);
+});
+
+test('the settling tail is long unless another was chosen', () => {
+	assert.equal(defaultTools().tail, 'long');
+	assert.equal(normalizeTools({ tail: 'short' }).tail, 'short');
+	assert.equal(normalizeTools({ tail: 'none' }).tail, 'long');
+});
+
 test('a squeeze goes to the eraser and back to the tool that was in hand', () => {
 	const t = defaultTools();
 	selectTool(t, 'highlighter');

@@ -137,6 +137,8 @@ export class Toolbar {
 		home.appendChild(this.bar);
 		this.bar.classList.toggle('is-header', place === 'header');
 		this.bar.classList.toggle('is-right', place === 'right');
+		this.bar.classList.toggle('is-top', place === 'top');
+		this.bar.classList.toggle('is-bottom', place === 'bottom');
 		this.root.dataset.toolbar = place;
 	}
 
@@ -204,6 +206,11 @@ export class Toolbar {
 		if (this.place === 'header') {
 			left = a.left - root.left + a.width / 2 - w / 2;
 			top = 8;
+		} else if (this.place === 'top' || this.place === 'bottom') {
+			// Under a bar along the top, over one along the bottom, centred on the button.
+			left = a.left - root.left + a.width / 2 - w / 2;
+			top = this.place === 'top' ? bar.bottom - root.top + 10 : bar.top - root.top - h - 10;
+			top = Math.max(8, Math.min(top, root.height - h - 8));
 		} else if (this.place === 'right') {
 			left = bar.left - root.left - w - 10;
 		} else {

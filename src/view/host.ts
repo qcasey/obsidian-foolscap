@@ -51,7 +51,9 @@ export interface Clip {
 }
 
 /** Where the toolbar lives: floating at a side of the page, or in the app's title bar. */
-export type ToolbarPlace = 'left' | 'right' | 'header';
+export type ToolbarPlace = 'left' | 'right' | 'top' | 'bottom' | 'header';
+/** The places a toolbar can float; in full screen there is no title bar to sit in */
+export const FLOATING: readonly ToolbarPlace[] = ['left', 'right', 'top', 'bottom'];
 
 /** The kinds of card the Insert button offers. */
 export type InsertKind = 'link' | 'embed' | 'image' | 'photo' | 'text';

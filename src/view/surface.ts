@@ -2253,7 +2253,7 @@ export class Surface {
 		const w = bar.offsetWidth;
 		const h = bar.offsetHeight;
 		let x = (root.width - w) / 2;
-		let y = 10;
+		let y = this.root.dataset.toolbar === 'top' ? 70 : 10;
 		if (this.sel) {
 			const f = this.frame.getBoundingClientRect();
 			x = f.left - root.left + (f.width - w) / 2;

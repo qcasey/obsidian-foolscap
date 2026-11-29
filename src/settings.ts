@@ -12,7 +12,7 @@ import {
 	type PageSettings,
 } from './model/notebook';
 import { DEFAULT_CLAUDE_MODEL, DEFAULT_OLLAMA_MODEL, type ReaderSettings } from './ai/reader';
-import { defaultTools, normalizeTools, type ToolbarPlace, type ToolState } from './view/host';
+import { defaultTools, FLOATING, normalizeTools, type ToolbarPlace, type ToolState } from './view/host';
 import type FoolscapPlugin from './main';
 
 export interface FoolscapSettings extends ReaderSettings {
@@ -26,6 +26,8 @@ export interface FoolscapSettings extends ReaderSettings {
 	diagnostics: boolean;
 	/** Where the toolbar goes */
 	toolbar: ToolbarPlace;
+	/** Where it goes in full screen, where there is no title bar */
+	toolbarFull: ToolbarPlace;
 	/** Read changed pages on their own once the pen has rested, rather than only on command */
 	autoRead: boolean;
 	/** Show a warning sign in the toolbar of a notebook that is nearing the size a sync service will take */
@@ -54,7 +56,9 @@ export function normalizeSettings(raw: unknown): FoolscapSettings {
 		page: normalizePage(r.page, DEFAULT_PAGE),
 		folder: typeof r.folder === 'string' ? r.folder : '',
 		diagnostics: r.diagnostics === true,
-		toolbar: r.toolbar === 'right' || r.toolbar === 'header' ? r.toolbar : 'left',
+		toolbar: r.toolbar === 'header' || FLOATING.includes(r.toolbar as ToolbarPlace) ? (r.toolbar as ToolbarPlace) : 'left',
+		// Until one is chosen, full screen keeps the bar where it floats already, or at the left if it lives in the title bar.
+		toolbarFull: FLOATING.includes(r.toolbarFull as ToolbarPlace) ? (r.toolbarFull as ToolbarPlace) : FLOATING.includes(r.toolbar as ToolbarPlace) ? (r.toolbar as ToolbarPlace) : 'left',
 		autoRead: r.autoRead !== false,
 		sizeWarning: r.sizeWarning === true,
 		snoozed: normalizeSnoozed(r.snoozed),
@@ -102,13 +106,27 @@ export class FoolscapSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Toolbar')
-			.setDesc('Floating beside the page, or in the title bar of the pane, which leaves both margins free to write in.')
+			.setDesc('Floating at a side of the page or along its top or bottom, or in the title bar of the pane, which leaves the whole page free to write on.')
 			.addDropdown((d) =>
 				d
-					.addOptions({ left: 'Floating, left', right: 'Floating, right', header: 'In the title bar' })
+					.addOptions({ left: 'Floating, left', right: 'Floating, right', top: 'Floating, top', bottom: 'Floating, bottom', header: 'In the title bar' })
 					.setValue(s.toolbar)
 					.onChange((v) => {
-						s.toolbar = v === 'right' || v === 'header' ? v : 'left';
+						s.toolbar = v === 'header' || FLOATING.includes(v as ToolbarPlace) ? (v as ToolbarPlace) : 'left';
+						save();
+						this.plugin.refreshViews();
+					}),
+			);
+
+		new Setting(containerEl)
+			.setName('Toolbar in full screen')
+			.setDesc('Full screen hides the title bar, so the toolbar floats. It can float somewhere else than it does the rest of the time.')
+			.addDropdown((d) =>
+				d
+					.addOptions({ left: 'Floating, left', right: 'Floating, right', top: 'Floating, top', bottom: 'Floating, bottom' })
+					.setValue(s.toolbarFull)
+					.onChange((v) => {
+						s.toolbarFull = FLOATING.includes(v as ToolbarPlace) ? (v as ToolbarPlace) : 'left';
 						save();
 						this.plugin.refreshViews();
 					}),

@@ -4,7 +4,7 @@ Written at the end of a long working session, for whoever picks this up next. `C
 
 ## Where it stands
 
-- `master` is at **0.4.12**. 0.4.11 is released (in the rig, Safari's own then looked the same as the rig's rounding; `given twice` inside Obsidian has not been reported yet). 0.4.12 is committed and not yet pushed or tagged when this was written. Everything below is on it.
+- `master` is at **0.4.13**. 0.4.12 is released and the owner has used it on the iPad: full screen and the rest "worked really well". 0.4.13 is committed and not yet pushed or tagged when this was written.
 - The owner writes with the fountain pen on an iPad Pro with an Apple Pencil, installs through BRAT, and tests by feel. He is part-way through the tests listed under "Being tested now".
 - Nothing from 0.4.4 onward has been confirmed on the iPad except where it says so.
 
@@ -73,6 +73,7 @@ Also: "Compare on the last thing written" (redraws recent strokes each way from 
 ## Not done
 
 - **0.4.12, a list from the owner, none of it yet run inside Obsidian or on the iPad.** Checked in Chrome (`dev/checks/lasso-ways.mjs`) and by unit test: a `[` or `(` lasso takes the lines beside it (`bracketSide`), a finger moves a selection, a selection held at the edge of the view carries the page, a Let go button, full screen. Only type-checked: the Report lag command; other files opening in a new tab when a notebook is in front (a patch on `WorkspaceLeaf.openFile`; going back and forward in a tab's history is left alone); full screen's hiding of the app's own bars (class `foolscap-full` on the body, selectors guessed from the desktop app); the `touchstart` that keeps the page from scrolling under a finger drag. The owner saw a searched note "render lines on top" when opened over a notebook; why was not found, and the new-tab rule sidesteps it.
+- **0.4.13:** the toolbar can also float along the top or bottom, and full screen has a place of its own for it (`toolbarFull`). Seen in Chrome only. It also takes out a strip the height of the status bar that covered the top of the page in full screen on the iPad: the app already keeps clear of the status bar, and 0.4.12 kept clear of it a second time.
 - **Asked for and left until full screen has been tried:** blending the app's tab bar and the toolbar better (a shadow, say).
 - Something on the owner's Mac rewrites `manifest.json` in this folder onto one line now and then (the folder may be a live plugin folder). `git checkout manifest.json` before bumping the version.
 

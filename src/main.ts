@@ -379,9 +379,9 @@ export default class FoolscapPlugin extends Plugin {
 			set clip(c) {
 				clip.set(c);
 			},
-			// In full screen the title bar is hidden, so a bar that lives there comes out to the side.
+			// Full screen hides the title bar and has a place of its own for the bar.
 			toolbar: () => {
-				const place = this.full && this.settings.toolbar === 'header' ? 'left' : this.settings.toolbar;
+				const place = this.full ? this.settings.toolbarFull : this.settings.toolbar;
 				return { place, slot: place === 'header' ? view.headerSlot() : null };
 			},
 			full: { on: () => this.full, set: (on) => this.setFull(on) },

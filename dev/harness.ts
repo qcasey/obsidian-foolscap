@@ -154,7 +154,7 @@ const host: SurfaceHost = {
 	set clip(c) {
 		clip = c;
 	},
-	toolbar: () => ({ place: (q.get('toolbar') ?? 'left') as ToolbarPlace, slot: document.getElementById('slot') }),
+	toolbar: () => ({ place: (document.body.classList.contains('foolscap-full') ? (q.get('toolbarFull') ?? 'left') : (q.get('toolbar') ?? 'left')) as ToolbarPlace, slot: document.getElementById('slot') }),
 	alert: () => (alerting ? { label: 'This notebook is getting large', open: () => void alerts.push('opened') } : null),
 	extract: (nb) => {
 		extracted.push(nb);

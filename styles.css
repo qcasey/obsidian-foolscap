@@ -695,6 +695,43 @@ svg.foolscap-pen-icon {
 	right: calc(var(--foolscap-overview) + 10px);
 }
 
+/* Along the top or bottom of the page: the same card, lying down. */
+.foolscap-toolbar.is-top,
+.foolscap-toolbar.is-bottom {
+	top: 10px;
+	left: 50%;
+	flex-direction: row;
+	max-width: calc(100% - 16px);
+	max-height: none;
+	overflow-x: auto;
+	overflow-y: hidden;
+	transform: translateX(-50%);
+}
+
+.foolscap-toolbar.is-bottom {
+	top: auto;
+	bottom: 10px;
+}
+
+.foolscap-root.has-overview .foolscap-toolbar.is-top,
+.foolscap-root.has-overview .foolscap-toolbar.is-bottom {
+	left: calc(50% - var(--foolscap-overview) / 2);
+	max-width: calc(100% - var(--foolscap-overview) - 16px);
+}
+
+.foolscap-toolbar.is-top .foolscap-toolbar-sep,
+.foolscap-toolbar.is-bottom .foolscap-toolbar-sep {
+	width: 1px;
+	height: 22px;
+	margin: 0 2px;
+}
+
+/* The way out of full screen sits in the top corner; a bar along the top is the way out itself. */
+.foolscap-root[data-toolbar='top'] .foolscap-leave-full {
+	top: auto;
+	bottom: 8px;
+}
+
 /* In the app's title bar: a plain row of the same buttons, no card around them. */
 .foolscap-header-slot {
 	display: flex;
@@ -1274,14 +1311,11 @@ body.foolscap-full .titlebar {
 	display: none !important;
 }
 
-/* With the app's own bars gone, keep clear of the clock and the home indicator. */
-body.foolscap-full .foolscap-scroller {
-	top: env(safe-area-inset-top, 0px);
-}
+
 
 .foolscap-leave-full {
 	position: absolute;
-	top: calc(8px + env(safe-area-inset-top, 0px));
+	top: 8px;
 	right: 10px;
 	z-index: 5;
 	display: none;

@@ -24,6 +24,9 @@ const ICONS: Record<string, string[]> = {
 	lasso: ['M7 22a5 5 0 0 1-2-4', 'M3.3 14A6.8 6.8 0 0 1 2 10c0-4.4 4.5-8 10-8s10 3.6 10 8-4.5 8-10 8a12 12 0 0 1-5-1', 'M5 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4z'],
 	'move-vertical': ['M12 2v20', 'm8 18 4 4 4-4', 'm8 6 4-4 4 4'],
 	plus: ['M5 12h14', 'M12 5v14'],
+	x: ['M18 6 6 18', 'm6 6 12 12'],
+	maximize: ['M8 3H5a2 2 0 0 0-2 2v3', 'M21 8V5a2 2 0 0 0-2-2h-3', 'M3 16v3a2 2 0 0 0 2 2h3', 'M16 21h3a2 2 0 0 0 2-2v-3'],
+	minimize: ['M8 3v3a2 2 0 0 1-2 2H3', 'M21 8h-3a2 2 0 0 1-2-2V3', 'M3 16h3a2 2 0 0 1 2 2v3', 'M16 21v-3a2 2 0 0 1 2-2h3'],
 	copy: ['M8 8h12v12H8z', 'M4 16V4h12'],
 	files: ['M9 2h8l4 4v12H9z', 'M5 6v16h12'],
 	'trash-2': ['M3 6h18', 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6', 'M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2', 'M10 11v6', 'M14 11v6'],
@@ -158,6 +161,13 @@ const host: SurfaceHost = {
 		return Promise.resolve(`![[Drawing ${extracted.length}]]`);
 	},
 	scrolled: () => void rests.push(surface.scrollY),
+	full: {
+		on: () => document.body.classList.contains('foolscap-full'),
+		set: (on) => {
+			document.body.classList.toggle('foolscap-full', on);
+			surface.refreshTools();
+		},
+	},
 };
 
 const app = document.getElementById('app');

@@ -452,6 +452,31 @@ test('samples handed over twice, as an iPad web view does, leave the line they w
 	assert.equal(sh.out.length, 9);
 });
 
+test('a lasso left open like a bracket is told from a loop, and says which way it opens', () => {
+	const side = (pts: [number, number][]) => {
+		const loop = pts.flat();
+		return bracketSide(loop, polyBox(loop));
+	};
+	const run = (from: [number, number], to: [number, number], n = 12): [number, number][] =>
+		Array.from({ length: n + 1 }, (_, i) => [from[0] + ((to[0] - from[0]) * i) / n, from[1] + ((to[1] - from[1]) * i) / n]);
+	// [ beside two lines of writing: in along the top, down the back, out along the foot.
+	assert.equal(side([...run([24, 40], [20, 40], 4), ...run([20, 40], [20, 56]), ...run([20, 56], [24, 56], 4)]), 1);
+	// ] at the far side opens the other way.
+	assert.equal(side([...run([180, 40], [184, 40], 4), ...run([184, 40], [184, 56]), ...run([184, 56], [180, 56], 4)]), -1);
+	// ( and ) by their curve.
+	const arc = (cx: number, bulge: number): [number, number][] => Array.from({ length: 21 }, (_, i) => [cx - bulge * Math.sin((Math.PI * i) / 20), 40 + (8 * i) / 20]);
+	assert.equal(side(arc(20, 2)), 1);
+	assert.equal(side(arc(20, -2)), -1);
+	// A plain upright stroke takes what is to its right.
+	assert.equal(side(run([20, 40], [20.3, 48])), 1);
+	// A loop that comes back to where it began is a loop, however tall and narrow.
+	const ring: [number, number][] = Array.from({ length: 41 }, (_, i) => [30 + 4 * Math.cos((2 * Math.PI * i) / 40), 50 + 12 * Math.sin((2 * Math.PI * i) / 40)]);
+	assert.equal(side(ring), 0);
+	// So is a wide sweep across the page, and a mark too small to mean anything.
+	assert.equal(side(run([20, 40], [120, 52])), 0);
+	assert.equal(side(run([20, 40], [20, 42])), 0);
+});
+
 test('the settling tail is long unless another was chosen', () => {
 	assert.equal(defaultTools().tail, 'long');
 	assert.equal(normalizeTools({ tail: 'short' }).tail, 'short');
@@ -503,7 +528,7 @@ test('zooming divides the page into tiles that meet exactly', () => {
 
 // ------------------------------------------------------------------ 0.3: Markdown notebooks, lasso, tools
 
-import { copyStroke, inside, lassoed, polyBox, scaleStroke, shiftStroke } from '../src/ink/select';
+import { bracketSide, copyStroke, inside, lassoed, polyBox, scaleStroke, shiftStroke } from '../src/ink/select';
 import { packLine, packPoints, packStroke, packText, unpackLine, unpackStroke, unpackText } from '../src/model/codec';
 import { hasBlock, locate, NEW_HEAD, readMarkdown, writeMarkdown } from '../src/model/markdown';
 import { comparePages, inkHashes, type Card, type Notebook } from '../src/model/notebook';

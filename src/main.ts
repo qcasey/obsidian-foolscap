@@ -10,6 +10,7 @@ import {
 	type Menu,
 	moment,
 	normalizePath,
+	type OpenViewState,
 	Notice,
 	Plugin,
 	setIcon,
@@ -136,6 +137,8 @@ export default class FoolscapPlugin extends Plugin {
 		onNotebook('read-handwriting', 'Read handwriting now', (v) => void this.reading.run(v, true));
 		onNotebook('show-text', 'Show handwriting text', (v) => this.showText(v));
 		onNotebook('copy-diagnostics', 'Copy diagnostics', (v) => void this.copyDiagnostics(v));
+		onNotebook('report-lag', 'Report lag', (v) => void this.reportLag(v));
+		onNotebook('full-screen', 'Full screen on or off', () => this.setFull(!this.full));
 		onNotebook('open-as-markdown', 'Open as Markdown', (v) => this.openAsMarkdown(v), (v) => v.isMarkdown);
 		onNotebook('convert', 'Convert to a Markdown notebook', (v) => void this.convert(v.file), (v) => !v.isMarkdown);
 		this.addCommand({
@@ -214,6 +217,8 @@ export default class FoolscapPlugin extends Plugin {
 		this.registerEvent(
 			this.app.workspace.on('active-leaf-change', (leaf) => {
 				if (leaf?.view instanceof NotebookView) this.used(leaf.view);
+				// Full screen hides the app's tabs and title bar; anything but a notebook needs them back.
+				else if (this.full) this.setFull(false);
 			}),
 		);
 
@@ -221,6 +226,7 @@ export default class FoolscapPlugin extends Plugin {
 	}
 
 	onunload(): void {
+		activeDocument.body.classList.remove('foolscap-full');
 		// A notebook note left open would be a dead tab once this view type is gone: hand it back as Markdown.
 		this.eachView((v) => {
 			if (v.isMarkdown && v.file) void v.leaf.setViewState({ type: 'markdown', state: { file: v.file.path } });
@@ -245,6 +251,7 @@ export default class FoolscapPlugin extends Plugin {
 	 * Excalidraw and Kanban plugins do for their notes.
 	 */
 	private openNotesAsNotebooks(): void {
+		const workspace = this.app.workspace;
 		const wants = (leaf: WorkspaceLeaf, state: ViewState): boolean => {
 			const path = (state.state as { file?: unknown } | undefined)?.file;
 			return state.type === 'markdown' && typeof path === 'string' && this.asMarkdown.get(leaf) !== path && this.isNotebook(path);
@@ -254,6 +261,15 @@ export default class FoolscapPlugin extends Plugin {
 				setViewState(next) {
 					return function (this: WorkspaceLeaf, state: ViewState, eState?: unknown) {
 						return next.call(this, wants(this, state) ? { ...state, type: VIEW_TYPE } : state, eState);
+					};
+				},
+				// A tab holding a notebook keeps it: any other file asked for there (a search result,
+				// today's daily note, a file tapped in the list) opens in a tab of its own beside it.
+				openFile(next) {
+					return function (this: WorkspaceLeaf, file: TFile, openState?: OpenViewState) {
+						const here = this.view instanceof NotebookView ? this.view.file : null;
+						const leaf = here && file instanceof TFile && here.path !== file.path ? workspace.getLeaf('tab') : this;
+						return next.call(leaf, file, openState);
 					};
 				},
 			}),
@@ -363,7 +379,12 @@ export default class FoolscapPlugin extends Plugin {
 			set clip(c) {
 				clip.set(c);
 			},
-			toolbar: () => ({ place: this.settings.toolbar, slot: this.settings.toolbar === 'header' ? view.headerSlot() : null }),
+			// In full screen the title bar is hidden, so a bar that lives there comes out to the side.
+			toolbar: () => {
+				const place = this.full && this.settings.toolbar === 'header' ? 'left' : this.settings.toolbar;
+				return { place, slot: place === 'header' ? view.headerSlot() : null };
+			},
+			full: { on: () => this.full, set: (on) => this.setFull(on) },
 			alert: () => {
 				const path = sourcePath();
 				if (!this.settings.sizeWarning || view.bytes < SIZE_WARNING || (this.settings.snoozed[path] ?? 0) > Date.now()) return null;
@@ -421,16 +442,57 @@ export default class FoolscapPlugin extends Plugin {
 	}
 
 	/** What a report of trouble needs: the version, the notebook's size, what is switched on, and any late ink. */
-	private async copyDiagnostics(view: NotebookView): Promise<void> {
+	private diagnosticsText(view: NotebookView): string {
 		const s = this.settings;
 		const nb = view.surface?.notebook;
-		const text = [
+		return [
 			`Foolscap ${this.manifest.version}`,
 			`notebook: ${nb?.strokes.length ?? 0} strokes, ${nb?.cards.length ?? 0} cards, ${(view.bytes / 1e6).toFixed(2)} MB`,
 			`reader: ${this.reading.reader.enabled ? s.aiProvider : 'off'}${s.autoRead ? ', reads on its own' : ', on command'}${this.reading.lastError ? `, last error: ${this.reading.lastError}` : ''}`,
 			`lead ${s.tools.lead} ms, toolbar ${s.toolbar}, pen ${s.tools.pen}`,
 			stallReport(),
 		].join('\n');
+	}
+
+	/**
+	 * The pen just lagged: write down everything that might say why, in a note of its own,
+	 * while it is fresh. The late-ink record is kept whether or not diagnostics is showing.
+	 */
+	private async reportLag(view: NotebookView): Promise<void> {
+		const t = this.settings.tools;
+		const pen = t.pens[t.pen];
+		const win = view.containerEl.win;
+		const readout = view.surface?.root.querySelector('.foolscap-hud')?.textContent;
+		const text = [
+			`Written ${moment().format('YYYY-MM-DD HH:mm:ss')}, in [[${view.file?.path ?? ''}]].`,
+			'',
+			'```',
+			this.diagnosticsText(view),
+			`pen settings: size ${pen.size}, pressure ${pen.pressure}, min width ${pen.minWidth}, width smoothing ${pen.widthSmoothing}, motion smoothing ${pen.motionSmoothing}`,
+			`steadying: ${t.adaptive ? 'eases off with speed, ' : ''}${t.settle ? `without trailing, ${t.tail} tail` : 'plain'}; lead from ${t.leadFrom}; nib turns ${t.nibTurns ? 'on' : 'off'}`,
+			`window: ${win.innerWidth} x ${win.innerHeight} at ${win.devicePixelRatio}x, zoom ${view.surface?.zoomLevel.toFixed(2) ?? '?'}, ${this.app.workspace.getLeavesOfType(VIEW_TYPE).length} notebook tabs open`,
+			`device: ${win.navigator.userAgent}`,
+			'```',
+			'',
+			readout ? 'The readout as it stood:' : 'The readout was not showing. Turn on "Toggle pen diagnostics" to have it in the next report.',
+			...(readout ? ['', '```', readout.trim(), '```'] : []),
+			'',
+			'What I was doing when it lagged: ',
+			'',
+		].join('\n');
+		try {
+			const dir = this.app.fileManager.getNewFileParent(view.file?.path ?? '').path;
+			const path = this.freePath(dir === '/' ? '' : dir, `Foolscap lag ${moment().format('YYYY-MM-DD HHmmss')}`, 'md');
+			const file = await this.app.vault.create(path, text);
+			await this.app.workspace.getLeaf('tab').openFile(file);
+		} catch (e) {
+			new Notice(`Could not write the report: ${e instanceof Error ? e.message : String(e)}`);
+		}
+	}
+
+	private async copyDiagnostics(view: NotebookView): Promise<void> {
+		const s = this.settings;
+		const text = this.diagnosticsText(view);
 		try {
 			await navigator.clipboard.writeText(text);
 			new Notice('Diagnostics copied.');
@@ -517,6 +579,16 @@ export default class FoolscapPlugin extends Plugin {
 			if (v === this.lastView || !found) found = v;
 		});
 		return found;
+	}
+
+	/** Is the notebook being given the whole window? Not kept between sessions. */
+	private full = false;
+
+	private setFull(on: boolean): void {
+		if (on === this.full) return;
+		this.full = on;
+		activeDocument.body.classList.toggle('foolscap-full', on);
+		this.refreshViews();
 	}
 
 	/** A notebook was written in or brought to the front: commands and the squeeze link mean this one. */

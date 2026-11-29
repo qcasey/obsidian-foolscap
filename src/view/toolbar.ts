@@ -37,6 +37,9 @@ export class Toolbar {
 	private readonly pageBtn: HTMLElement;
 	private readonly overviewBtn: HTMLElement;
 	private readonly zoomBtn: HTMLElement;
+	private readonly fullBtn: HTMLElement | null = null;
+	private readonly leaveFull: HTMLElement | null = null;
+	private shownFull: boolean | null = null;
 	private readonly inkDot: HTMLElement;
 	private readonly alertBtn: HTMLElement;
 	private popover: { kind: PopoverKind; node: HTMLElement; anchor: HTMLElement; refresh: () => void } | null = null;
@@ -84,6 +87,13 @@ export class Toolbar {
 		host.icon(this.overviewBtn, 'map');
 		this.zoomBtn = this.button('Pinch to zoom', () => surface.setPinch(!surface.pinch));
 		host.icon(this.zoomBtn, 'zoom-in');
+		const full = host.full;
+		if (full) {
+			this.fullBtn = this.button('Full screen', () => full.set(!full.on()));
+			// The way back, in the corner, for when the bar is out of reach.
+			this.leaveFull = button(root, 'foolscap-leave-full', 'Leave full screen', () => full.set(false));
+			host.icon(this.leaveFull, 'minimize');
+		}
 
 		el(this.bar, 'div', 'foolscap-toolbar-sep');
 		const ink = this.button('Ink', () => {
@@ -142,6 +152,15 @@ export class Toolbar {
 		for (const kind of Object.keys(this.toolBtns) as Tool[]) this.toolBtns[kind].classList.toggle('is-active', t.tool === kind);
 		this.overviewBtn.classList.toggle('is-on', t.overview);
 		this.zoomBtn.classList.toggle('is-on', this.surface.pinch);
+		const full = this.surface.host.full?.on() ?? false;
+		if (this.fullBtn && full !== this.shownFull) {
+			this.shownFull = full;
+			this.fullBtn.replaceChildren();
+			this.surface.host.icon(this.fullBtn, full ? 'minimize' : 'maximize');
+			this.fullBtn.classList.toggle('is-on', full);
+			this.fullBtn.setAttribute('aria-label', full ? 'Leave full screen' : 'Full screen');
+			this.leaveFull?.classList.toggle('is-visible', full);
+		}
 		setDisabled(this.undoBtn, !this.surface.canUndo);
 		setDisabled(this.redoBtn, !this.surface.canRedo);
 		this.inkDot.style.background =

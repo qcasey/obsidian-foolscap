@@ -232,4 +232,6 @@ export interface SurfaceHost {
 	extract?(notebook: Notebook): Promise<string | null>;
 	/** The view moved to another part of the notebook and has come to rest. */
 	scrolled?(): void;
+	/** Give the notebook the whole window, or give the window back. Absent where there is nothing to hide. */
+	full?: { on(): boolean; set(on: boolean): void };
 }

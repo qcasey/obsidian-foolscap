@@ -14,7 +14,7 @@
 
 import { inkColor } from '../ink/colors';
 import { cut, touches } from '../ink/erase';
-import { copyCard, copyStroke, inside, lassoed, polyBox, scaleStroke, shiftStroke } from '../ink/select';
+import { bracketSide, copyCard, copyStroke, inside, lassoed, polyBox, scaleStroke, shiftStroke } from '../ink/select';
 import { boxIsEmpty, emptyBox, joinBox, nibsBox, StrokePainter, strokePath, Sweep, type Box, type Nib } from '../ink/painter';
 import { HIGHLIGHTER, nibAngleHeld, PENS, type PenDef } from '../ink/pens';
 import { Q, Shaper } from '../ink/shaper';
@@ -98,6 +98,10 @@ interface Aux {
 	strokes: Stroke[];
 	cards: Card[];
 	room: number;
+	/** Moving a selection: where the pointer last was in the window, and how hard it is pushing at the top (below 0) or bottom edge of the view */
+	cx: number;
+	cy: number;
+	push: number;
 }
 
 /** What the lasso holds. Its strokes are lifted off the page into `float` so they can be dragged. */
@@ -196,6 +200,8 @@ interface LiveZoom {
 
 /** A contact wider than this (css px radius) is a resting hand, not a fingertip. */
 const PALM_RADIUS = 38;
+/** How near the top or bottom of the view, css px, a held selection starts to pull the page along */
+const EDGE = 64;
 /** Longest predicted tip, mm. Keeps a flick from throwing ink across the page. */
 const MAX_LEAD_MM = 4;
 /** Side of the squares the page is backed up in while a stroke crosses it, device px */
@@ -266,6 +272,9 @@ export class Surface {
 	/** The browser tags a pencil's touches, so native finger scrolling can stay on */
 	private readonly tagsStylus: boolean;
 	private pan: { id: number; x: number; y: number } | null = null;
+	/** The frame request that is carrying the page along under a held selection, and when it last ran */
+	private carrying = 0;
+	private carried = 0;
 	/** A finger that has just come down and may turn out to be a tap */
 	private tap: { id: number; x: number; y: number; t: number } | null = null;
 	private sel: Selection | null = null;
@@ -474,6 +483,11 @@ export class Surface {
 		// Before the pane has a size there is nothing to scroll; keep it for the first layout.
 		if (!this.paneWidth) this.pendingScroll = mm;
 		else this.restore(mm);
+	}
+
+	/** How far the page is zoomed in: 1 is the whole width. */
+	get zoomLevel(): number {
+		return this.zoom;
 	}
 
 	/** True while the pen is on the page. Saving waits for this to clear. */
@@ -1037,7 +1051,10 @@ export class Surface {
 			// A fingertip, not a resting hand, and not while the pen is at work.
 			const finger = e.isPrimary && Math.max(e.width, e.height) < PALM_RADIUS * 2 && performance.now() - this.lastPen > 400;
 			this.tap = finger ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() } : null;
-			return;
+			// A fingertip on what the lasso holds moves it, as the pen would. Anywhere else it scrolls.
+			if (!finger || !this.overSelection(e.clientX, e.clientY)) return;
+			this.tap = null;
+			this.pan = null;
 		}
 		if (e.pointerType === 'mouse' && e.button !== 0) return;
 		// With a mouse every click is the pen; holding ctrl or cmd follows a link in a card instead.
@@ -1230,6 +1247,12 @@ export class Surface {
 			return;
 		}
 		if (e.type !== 'touchstart' || !e.cancelable) return;
+		// A finger landing on the selection is about to move it: the page must not scroll under it.
+		const first = touches[0];
+		if (!palm && e.touches.length === 1 && first && this.overSelection(first.clientX, first.clientY)) {
+			e.preventDefault();
+			return;
+		}
 		const penBusy = this.gesture !== null || performance.now() - this.lastPen < 150;
 		if (penBusy || palm) {
 			e.preventDefault();
@@ -1595,7 +1618,7 @@ export class Surface {
 
 	private auxStart(g: Gesture, x: number, y: number): void {
 		const root = this.root.getBoundingClientRect();
-		const aux: Aux = { kind: 'lasso', x0: x, y0: y, loop: [], trail: '', left: root.left, top: root.top, dx: 0, dy: 0, scale: 1, strokes: [], cards: [], room: 0 };
+		const aux: Aux = { kind: 'lasso', x0: x, y0: y, loop: [], trail: '', left: root.left, top: root.top, dx: 0, dy: 0, scale: 1, strokes: [], cards: [], room: 0, cx: 0, cy: 0, push: 0 };
 		g.aux = aux;
 		if (this.host.tools.tool === 'space') {
 			aux.kind = 'space';
@@ -1617,13 +1640,58 @@ export class Surface {
 			aux.room = top === Infinity ? 0 : Math.max(0, top - above);
 			return;
 		}
+		if (!this.sel) return;
+		const grip = this.gripAt(x, y);
+		if (grip) aux.kind = grip;
+		else this.deselect();
+	}
+
+	/** What a pointer landing here, mm, takes hold of: the selection to move it, its corner to resize it, or nothing. */
+	private gripAt(x: number, y: number): 'move' | 'resize' | null {
 		const sel = this.sel;
-		if (!sel) return;
+		if (!sel) return null;
 		const b = sel.box;
 		// The corner handle is a comfortable target whatever the zoom.
-		if (Math.hypot(x - b.maxX, y - b.maxY) <= 16 / this.layout.sx) aux.kind = 'resize';
-		else if (x >= b.minX - 1 && x <= b.maxX + 1 && y >= b.minY - 1 && y <= b.maxY + 1) aux.kind = 'move';
-		else this.deselect();
+		if (Math.hypot(x - b.maxX, y - b.maxY) <= 16 / this.layout.sx) return 'resize';
+		if (x >= b.minX - 1 && x <= b.maxX + 1 && y >= b.minY - 1 && y <= b.maxY + 1) return 'move';
+		return null;
+	}
+
+	/** Is this place in the window on what the lasso holds? A finger there moves it instead of scrolling. */
+	private overSelection(clientX: number, clientY: number): boolean {
+		if (!this.sel || this.host.tools.tool !== 'select') return false;
+		const c = this.column.getBoundingClientRect();
+		const y = this.layout.toDoc(clientY - c.top, this.sel.page);
+		return y !== null && this.gripAt((clientX - c.left) / this.layout.sx, y) !== null;
+	}
+
+	/**
+	 * A selection held near the top or bottom of the view pulls the page along, faster the
+	 * nearer the edge, so it can be carried further than one screen.
+	 */
+	private readonly carry = (now: number): void => {
+		this.carrying = 0;
+		const g = this.gesture;
+		const aux = g?.aux;
+		if (!g || !aux || aux.kind !== 'move' || !aux.push) return;
+		const dt = Math.min(50, now - this.carried || 16);
+		this.carried = now;
+		const was = this.scroller.scrollTop;
+		this.scroller.scrollTop = was + aux.push * dt;
+		if (this.scroller.scrollTop !== was) {
+			this.measure(g);
+			this.dragTo(g, aux);
+		}
+		this.carrying = this.win.requestAnimationFrame(this.carry);
+	};
+
+	/** Slide the selection to where the pointer last was. */
+	private dragTo(g: Gesture, aux: Aux): void {
+		const sel = this.sel;
+		if (!sel) return;
+		const p = this.where(g, { clientX: aux.cx, clientY: aux.cy });
+		[aux.dx, aux.dy] = this.heldIn(sel, p.x - aux.x0, p.y - aux.y0);
+		this.layoutSelection(aux.dx, aux.dy, 1);
 	}
 
 	private auxMove(g: Gesture, aux: Aux, e: PointerEvent): void {
@@ -1638,11 +1706,21 @@ export class Surface {
 				this.lasso.setAttribute('d', aux.trail);
 				break;
 			}
-			case 'move':
+			case 'move': {
 				if (!sel) return;
-				[aux.dx, aux.dy] = this.heldIn(sel, p.x - aux.x0, p.y - aux.y0);
-				this.layoutSelection(aux.dx, aux.dy, 1);
+				aux.cx = e.clientX;
+				aux.cy = e.clientY;
+				this.dragTo(g, aux);
+				// Within a finger's width of the top or bottom of the view: up to about a screen a second.
+				const view = this.scroller.getBoundingClientRect();
+				const past = Math.min(0, e.clientY - (view.top + EDGE)) + Math.max(0, e.clientY - (view.bottom - EDGE));
+				aux.push = clamp(past / EDGE, -1.5, 1.5) * 0.8;
+				if (aux.push && !this.carrying) {
+					this.carried = 0;
+					this.carrying = this.win.requestAnimationFrame(this.carry);
+				}
 				break;
+			}
 			case 'resize': {
 				if (!sel) return;
 				const b = sel.box;
@@ -1668,6 +1746,9 @@ export class Surface {
 	}
 
 	private auxEnd(g: Gesture, aux: Aux, finish: boolean): void {
+		aux.push = 0;
+		if (this.carrying) this.win.cancelAnimationFrame(this.carrying);
+		this.carrying = 0;
 		this.lasso.removeAttribute('d');
 		this.band.classList.remove('is-visible');
 		switch (aux.kind) {
@@ -1692,6 +1773,20 @@ export class Surface {
 							return;
 						}
 					}
+					return;
+				}
+				// An open bracket takes the lines it stands beside: everything level with it, out to the edge of the page.
+				const side = bracketSide(loop, box);
+				if (side) {
+					const level = (top: number, bottom: number, left: number, right: number): boolean => {
+						const y = (top + bottom) / 2;
+						return y >= box.minY && y <= box.maxY && (side > 0 ? (left + right) / 2 >= box.minX : (left + right) / 2 <= box.maxX);
+					};
+					this.select(
+						nb.strokes.filter((s) => level(s.box.minY, s.box.maxY, s.box.minX, s.box.maxX)),
+						nb.cards.filter((c) => level(c.y, c.y + cardHeight(c), c.x, c.x + c.w)),
+						g.page,
+					);
 					return;
 				}
 				const strokes = nb.strokes.filter((s) => lassoed(s, loop, box));
@@ -2142,6 +2237,7 @@ export class Surface {
 			add('files', 'Duplicate', () => this.duplicateSelection());
 			if (this.host.extract && sel.strokes.length && !sel.cards.length) add('file-output', 'Move to a notebook of its own', () => void this.extractSelection());
 			add('trash-2', 'Delete', () => this.removeSelection());
+			add('x', 'Let go', () => this.deselect());
 		} else if (this.host.tools.tool === 'select' && this.canPaste) {
 			el(add('clipboard-paste', 'Paste', () => this.paste()), 'span', undefined, 'Paste');
 		}

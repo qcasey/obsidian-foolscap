@@ -94,3 +94,27 @@ export function scaleStroke(s: Stroke, ox: number, oy: number, k: number): Strok
 export function copyCard(c: Card, dx = 0, dy = 0): Card {
 	return { x: c.x + dx, y: c.y + dy, w: c.w, md: c.md, h: c.h };
 }
+
+/**
+ * A lasso left open like a [ or a ( is a quick way to say "these lines": tall, narrow, and
+ * ending far from where it began. Says which way it opens: 1 to the right, -1 to the left,
+ * 0 if the line is not a bracket and should be closed into a loop as usual. A plain
+ * upright stroke counts, and opens to the right.
+ */
+export function bracketSide(loop: ArrayLike<number>, box: Box): -1 | 0 | 1 {
+	const n = loop.length;
+	if (n < 6) return 0;
+	const h = box.maxY - box.minY;
+	const w = box.maxX - box.minX;
+	if (h < 3 || w > h || Math.abs((loop[n - 1] as number) - (loop[1] as number)) < 0.7 * h) return 0;
+	// The back of the bracket is its middle stretch; the ends point the way it opens.
+	const pts = n / 2;
+	let back = 0;
+	let count = 0;
+	for (let i = Math.floor(pts / 4); i < Math.ceil((pts * 3) / 4); i++) {
+		back += loop[i * 2] as number;
+		count++;
+	}
+	const ends = ((loop[0] as number) + (loop[n - 2] as number)) / 2;
+	return ends >= back / Math.max(1, count) - 0.2 ? 1 : -1;
+}

@@ -1261,3 +1261,51 @@ svg.foolscap-pen-icon {
 .foolscap-compare .foolscap-demo {
 	margin-top: 6px;
 }
+
+/* Full screen: the notebook has the window. The app's tabs, title bar, ribbon and side panes step aside. */
+body.foolscap-full .workspace-tab-header-container,
+body.foolscap-full .view-header,
+body.foolscap-full .workspace-ribbon,
+body.foolscap-full .workspace-split.mod-left-split,
+body.foolscap-full .workspace-split.mod-right-split,
+body.foolscap-full .status-bar,
+body.foolscap-full .mobile-navbar,
+body.foolscap-full .titlebar {
+	display: none !important;
+}
+
+/* With the app's own bars gone, keep clear of the clock and the home indicator. */
+body.foolscap-full .foolscap-scroller {
+	top: env(safe-area-inset-top, 0px);
+}
+
+.foolscap-leave-full {
+	position: absolute;
+	top: calc(8px + env(safe-area-inset-top, 0px));
+	right: 10px;
+	z-index: 5;
+	display: none;
+	align-items: center;
+	justify-content: center;
+	width: 34px;
+	height: 34px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 10px;
+	background: var(--background-primary);
+	color: var(--text-muted);
+	opacity: 0.75;
+	touch-action: manipulation;
+}
+
+.foolscap-leave-full.is-visible {
+	display: flex;
+}
+
+.foolscap-leave-full svg {
+	width: 18px;
+	height: 18px;
+}
+
+.foolscap-root.has-overview .foolscap-leave-full {
+	right: calc(var(--foolscap-overview) + 10px);
+}

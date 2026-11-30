@@ -2,18 +2,25 @@
 // "converted": a model is shown a picture of a sheet and its answer is kept, hidden,
 // alongside the ink (see model/markdown.ts).
 //
-// Two backends, chosen in settings: an Ollama server of your own, or Claude through the
-// Anthropic API. Nothing here imports Obsidian; the host passes in how to make a request,
+// Three backends, chosen in settings: an Ollama server of your own, Claude through the
+// Anthropic API, or anything that speaks the OpenAI chat API (OpenAI itself, a LiteLLM or
+// OpenRouter gateway, LM Studio, an Ollama server's /v1). Nothing here imports Obsidian; the host passes in how to make a request,
 // which in the app is requestUrl (no CORS, and the same on desktop and iPad).
 
 export interface ReaderSettings {
-	/** Which backend reads. Ollama with an empty URL means reading is off. */
-	aiProvider: 'ollama' | 'claude';
+	/** Which backend reads. One that is not filled in means reading is off. */
+	aiProvider: 'ollama' | 'claude' | 'openai';
 	ollamaUrl: string;
 	ollamaVisionModel: string;
 	/** Anthropic API key; stored in this plugin's data.json */
 	anthropicApiKey: string;
 	anthropicModel: string;
+	/** Where an OpenAI-compatible server answers, up to and usually including /v1 */
+	openaiUrl: string;
+	/** Its key, if it wants one; stored in this plugin's data.json */
+	openaiApiKey: string;
+	/** The model to ask for. There is no default: every server names its own. */
+	openaiModel: string;
 }
 
 export const DEFAULT_CLAUDE_MODEL = 'claude-opus-5-5';
@@ -61,7 +68,8 @@ function withTimeout<T>(p: Promise<T>, what: string): Promise<T> {
 }
 
 function tidy(reply: string): string {
-	const text = reply.trim();
+	// Some local models think aloud first, between tags; that is not the page.
+	const text = reply.replace(/^\s*<think>[\s\S]*?<\/think>/i, '').trim();
 	return text === NOTHING ? '' : text;
 }
 
@@ -74,17 +82,73 @@ export class Reader {
 	/** Is a backend set up? */
 	get enabled(): boolean {
 		const s = this.settings();
-		return s.aiProvider === 'claude' ? s.anthropicApiKey.trim() !== '' : s.ollamaUrl.trim() !== '';
+		if (s.aiProvider === 'claude') return s.anthropicApiKey.trim() !== '';
+		if (s.aiProvider === 'openai') return s.openaiUrl.trim() !== '' && s.openaiModel.trim() !== '';
+		return s.ollamaUrl.trim() !== '';
 	}
 
 	get backend(): string {
-		return this.settings().aiProvider === 'claude' ? 'Claude' : 'Ollama';
+		const p = this.settings().aiProvider;
+		return p === 'claude' ? 'Claude' : p === 'openai' ? 'The reader' : 'Ollama';
 	}
 
 	/** Read one sheet. `jpegBase64` is the picture; the result is its text, empty if there is none. Throws a readable Error. */
 	async read(jpegBase64: string): Promise<string> {
 		if (!this.enabled) throw new Error('Handwriting reading is not set up in settings');
-		return this.settings().aiProvider === 'claude' ? this.claude(jpegBase64) : this.ollama(jpegBase64);
+		const p = this.settings().aiProvider;
+		return p === 'claude' ? this.claude(jpegBase64) : p === 'openai' ? this.openai(jpegBase64) : this.ollama(jpegBase64);
+	}
+
+	/**
+	 * The OpenAI chat API, as OpenAI and a good many other servers speak it. Nothing is asked
+	 * for beyond the model and the message: servers disagree about the name of the length
+	 * limit and whether the temperature may be set, and all of them answer without either.
+	 */
+	private async openai(image: string): Promise<string> {
+		const s = this.settings();
+		// The address may be given with or without the last step of the way.
+		const base = s.openaiUrl.trim().replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
+		const headers: Record<string, string> = { 'content-type': 'application/json' };
+		const key = s.openaiApiKey.trim();
+		if (key) headers.authorization = `Bearer ${key}`;
+		const res = await withTimeout(
+			this.http({
+				url: `${base}/chat/completions`,
+				method: 'POST',
+				headers,
+				body: JSON.stringify({
+					model: s.openaiModel.trim(),
+					messages: [
+						{
+							role: 'user',
+							content: [
+								{ type: 'text', text: PROMPT },
+								{ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${image}` } },
+							],
+						},
+					],
+				}),
+			}),
+			'The reader',
+		);
+		const body = res.json as { choices?: { message?: { content?: unknown; refusal?: unknown } }[]; error?: { message?: unknown } | string } | null;
+		const said = typeof body?.error === 'string' ? body.error : typeof body?.error?.message === 'string' ? body.error.message : '';
+		if (res.status === 401) throw new Error('The reader rejected the API key');
+		if (res.status === 404) throw new Error(`The reader has nothing at that address or does not know that model${said ? `: ${said}` : ''}`);
+		if (res.status === 429) throw new Error('The reader is over its rate limit or out of credit; try again shortly');
+		if (res.status >= 400) throw new Error(`The reader answered with error ${res.status}${said ? `: ${said}` : ''}`);
+		const message = body?.choices?.[0]?.message;
+		if (typeof message?.refusal === 'string' && message.refusal) throw new Error('The reader declined to read this page');
+		// The answer is a string, or with some servers a list of parts.
+		const content = message?.content;
+		const text =
+			typeof content === 'string'
+				? content
+				: Array.isArray(content)
+					? (content as { type?: unknown; text?: unknown }[]).map((part) => (typeof part.text === 'string' ? part.text : '')).join('')
+					: '';
+		if (!text.trim()) throw new Error('The reader returned no answer; is it a model that can read images?');
+		return tidy(text);
 	}
 
 	private async claude(image: string): Promise<string> {

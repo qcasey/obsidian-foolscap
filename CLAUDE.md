@@ -13,7 +13,7 @@ An Obsidian plugin for handwritten notebooks, built to feel right under an Apple
 ```
 npm run build      type-check, then bundle main.js
 npm test           the engine tests (tests/engine.test.ts), Node's own runner
-npm run lint       eslint; warnings about sentence case in UI text are expected (11 of them)
+npm run lint       eslint; warnings are expected (14 of them: sentence case in UI text, which would have it mangle names and URLs, and the settings tab's older API)
 npm run harness    bundle dev/harness.js: the notebook surface in a bare page, no Obsidian
 ```
 

@@ -771,7 +771,7 @@ import { Reader, type HttpRequest, type ReaderSettings } from '../src/ai/reader'
 test('the reader asks each backend the way it expects, and reads the answer', async () => {
 	(globalThis as { window?: unknown }).window ??= globalThis;
 	const sent: HttpRequest[] = [];
-	const base: ReaderSettings = { aiProvider: 'ollama', ollamaUrl: '', ollamaVisionModel: 'qwen3-vl', anthropicApiKey: '', anthropicModel: '' };
+	const base: ReaderSettings = { aiProvider: 'ollama', ollamaUrl: '', ollamaVisionModel: 'qwen3-vl', anthropicApiKey: '', anthropicModel: '', openaiUrl: '', openaiApiKey: '', openaiModel: '' };
 	let reply: { status: number; json: unknown } = { status: 200, json: { response: ' hello\nworld ' } };
 	const make = (s: Partial<ReaderSettings>) =>
 		new Reader(
@@ -799,6 +799,31 @@ test('the reader asks each backend the way it expects, and reads the answer', as
 	assert.equal(body.messages[0]?.content[0]?.source?.data, 'BBBB');
 	reply = { status: 401, json: { error: { message: 'bad key' } } };
 	await assert.rejects(claude.read('BBBB'), /API key/);
+
+	// The OpenAI chat API: off until it has an address and a model; a key only if one is given.
+	assert.equal(make({ aiProvider: 'openai', openaiUrl: 'http://gate:4000/v1' }).enabled, false);
+	assert.equal(make({ aiProvider: 'openai', openaiModel: 'm' }).enabled, false);
+	const before = sent.length;
+	reply = { status: 200, json: { choices: [{ message: { content: '<think>ruled paper, two lines</think>\n milk\neggs ' } }] } };
+	assert.equal(await make({ aiProvider: 'openai', openaiUrl: 'http://gate:4000/v1/', openaiModel: 'vision-1' }).read('CCCC'), 'milk\neggs');
+	const open = sent[before];
+	assert.equal(open?.url, 'http://gate:4000/v1/chat/completions');
+	assert.equal(open?.headers.authorization, undefined, 'no key, no header');
+	const asked = JSON.parse(open?.body ?? '{}') as { model: string; messages: { content: { type: string; image_url?: { url: string } }[] }[] };
+	assert.equal(asked.model, 'vision-1');
+	assert.equal(asked.messages[0]?.content.find((c) => c.type === 'image_url')?.image_url?.url, 'data:image/jpeg;base64,CCCC');
+	// With a key, and with the whole address pasted in; an answer that comes in parts.
+	reply = { status: 200, json: { choices: [{ message: { content: [{ type: 'text', text: 'two ' }, { type: 'text', text: 'parts' }] } }] } };
+	const keyed = make({ aiProvider: 'openai', openaiUrl: 'https://api.openai.com/v1/chat/completions', openaiApiKey: ' sk-1 ', openaiModel: 'm' });
+	assert.equal(await keyed.read('DDDD'), 'two parts');
+	assert.equal(sent[before + 1]?.url, 'https://api.openai.com/v1/chat/completions');
+	assert.equal(sent[before + 1]?.headers.authorization, 'Bearer sk-1');
+	reply = { status: 401, json: { error: { message: 'no' } } };
+	await assert.rejects(keyed.read('DDDD'), /API key/);
+	reply = { status: 404, json: { error: { message: 'model m not found' } } };
+	await assert.rejects(keyed.read('DDDD'), /model m not found/);
+	reply = { status: 200, json: { choices: [{ message: { content: '' } }] } };
+	await assert.rejects(keyed.read('DDDD'), /no answer/);
 });
 
 // ------------------------------------------------------------------ importing from Noteful

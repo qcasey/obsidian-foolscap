@@ -29,7 +29,7 @@ Foolscap was written by someone who had found one handwriting app he liked and w
 
 ### The notebook
 
-- **Handwriting stays handwriting.** It is never converted to type. A hidden text copy can be kept beside it so that search finds what you wrote, made by a reader you choose: an Ollama server of your own, or Claude with your own key. With none set up, nothing is sent anywhere.
+- **Handwriting stays handwriting.** It is never converted to type. A hidden text copy can be kept beside it so that search finds what you wrote, made by a reader you choose: an Ollama server of your own, Claude with your own key, or any OpenAI-compatible server. With none set up, nothing is sent anywhere.
 - **A notebook is a note.** It is a Markdown file, so it has properties, tags, links, backlinks and embeds like any other, and the ink is stored so that a search never lands in it.
 - **What you put on the page is Markdown too.** A link, an embedded note, a picture or a line of text is a card drawn by Obsidian itself. Its links are real links, and the pen writes straight over it.
 - **Easy in, easy out.** Notebooks from Noteful come across stroke for stroke, erasures included. Any notebook exports as PNG or as a PDF that can be searched.
@@ -78,7 +78,7 @@ Obsidian's search cannot read ink. If you set up a reader (Settings → Handwrit
 
 - The ink is never converted, replaced or changed. The text is only ever a hidden copy.
 - If a page cannot be read while you write (no network, say), nothing interrupts you and it is tried again later. Only *Read handwriting now* reports a failure.
-- A page is read about a minute after you stop writing on it (or only on command, if you prefer), by sending a picture of that page to the reader: an **Ollama** server of your own with a vision model, or **Claude** through the Anthropic API with your own key. With no reader set up, nothing is sent anywhere.
+- A page is read about a minute after you stop writing on it (or only on command, if you prefer), by sending a picture of that page to the reader: an **Ollama** server of your own with a vision model, **Claude** through the Anthropic API with your own key, or anything that speaks the **OpenAI** chat API (OpenAI itself, a LiteLLM or OpenRouter gateway, LM Studio, an Ollama server's `/v1`): give its base URL, a key if it wants one, and the name of a model that can read images. With no reader set up, nothing is sent anywhere.
 - *Show handwriting text* shows what has been read. A misread word can be corrected by opening the notebook as Markdown and editing the text at the bottom; it is kept until that page's ink changes.
 - `[[My notebook#Page 3]]` links to a page.
 

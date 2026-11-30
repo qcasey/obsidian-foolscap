@@ -63,11 +63,14 @@ export function normalizeSettings(raw: unknown): FoolscapSettings {
 		sizeWarning: r.sizeWarning === true,
 		snoozed: normalizeSnoozed(r.snoozed),
 		lastNotebook: typeof r.lastNotebook === 'string' ? r.lastNotebook : '',
-		aiProvider: r.aiProvider === 'claude' ? 'claude' : 'ollama',
+		aiProvider: r.aiProvider === 'claude' || r.aiProvider === 'openai' ? r.aiProvider : 'ollama',
 		ollamaUrl: typeof r.ollamaUrl === 'string' ? r.ollamaUrl : '',
 		ollamaVisionModel: typeof r.ollamaVisionModel === 'string' && r.ollamaVisionModel ? r.ollamaVisionModel : DEFAULT_OLLAMA_MODEL,
 		anthropicApiKey: typeof r.anthropicApiKey === 'string' ? r.anthropicApiKey : '',
 		anthropicModel: typeof r.anthropicModel === 'string' && r.anthropicModel ? r.anthropicModel : DEFAULT_CLAUDE_MODEL,
+		openaiUrl: typeof r.openaiUrl === 'string' ? r.openaiUrl : '',
+		openaiApiKey: typeof r.openaiApiKey === 'string' ? r.openaiApiKey : '',
+		openaiModel: typeof r.openaiModel === 'string' ? r.openaiModel : '',
 	};
 }
 
@@ -231,14 +234,15 @@ export class FoolscapSettingTab extends PluginSettingTab {
 		});
 		new Setting(containerEl)
 			.setName('Reader')
-			.setDesc('Ollama runs on your own server. Claude sends the page pictures to Anthropic.')
+			.setDesc('Ollama runs on your own server. Claude sends the page pictures to Anthropic. OpenAI-compatible is OpenAI itself or any server that speaks the same way, such as a LiteLLM or OpenRouter gateway or LM Studio; the pictures go wherever its address points.')
 			.addDropdown((d) =>
 				d
 					.addOption('ollama', 'Ollama (local)')
 					.addOption('claude', 'Claude (Anthropic API)')
+					.addOption('openai', 'OpenAI-compatible')
 					.setValue(s.aiProvider)
 					.onChange((v) => {
-						s.aiProvider = v === 'claude' ? 'claude' : 'ollama';
+						s.aiProvider = v === 'claude' || v === 'openai' ? v : 'ollama';
 						save();
 						this.display();
 					}),
@@ -267,6 +271,38 @@ export class FoolscapSettingTab extends PluginSettingTab {
 							s.anthropicModel = v.trim();
 							save();
 						}),
+				);
+		} else if (s.aiProvider === 'openai') {
+			new Setting(containerEl)
+				.setName('Server address')
+				.setDesc('The base URL, usually ending in /v1: https://api.openai.com/v1 for OpenAI, or the address of your own gateway. Page pictures are sent there. Leave empty to turn reading off.')
+				.addText((t) =>
+					t
+						.setPlaceholder('https://api.openai.com/v1')
+						.setValue(s.openaiUrl)
+						.onChange((v) => {
+							s.openaiUrl = v.trim().replace(/\/+$/, '');
+							save();
+						}),
+				);
+			new Setting(containerEl)
+				.setName('API key')
+				.setDesc("Leave empty if the server does not ask for one. Stored unencrypted in this plugin's data.json inside your vault, so it syncs wherever the vault does.")
+				.addText((t) => {
+					t.inputEl.type = 'password';
+					t.setValue(s.openaiApiKey).onChange((v) => {
+						s.openaiApiKey = v.trim();
+						save();
+					});
+				});
+			new Setting(containerEl)
+				.setName('Model')
+				.setDesc('The name the server knows a model by; it must be one that can read images. There is no default. Reading stays off until this is filled in.')
+				.addText((t) =>
+					t.setValue(s.openaiModel).onChange((v) => {
+						s.openaiModel = v.trim();
+						save();
+					}),
 				);
 		} else {
 			new Setting(containerEl)

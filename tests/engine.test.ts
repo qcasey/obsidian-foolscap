@@ -477,19 +477,23 @@ test('a lasso left open like a bracket is told from a loop, and says which way i
 	assert.equal(side(run([20, 40], [20, 42])), 0);
 });
 
-test('the pages of a document go one to a sheet, full width, and a tall one takes the sheets it needs', () => {
+test('the pages of a document go one under another, full width, each as tall as its own shape', () => {
 	const a4 = 297 / 210;
-	const letter = 11 / 8.5;
+	const sideways = 8.5 / 11;
 	const cards = sheetCards([
 		{ md: 'a', aspect: a4 },
-		{ md: 'b', aspect: letter },
-		{ md: 'c', aspect: 2 }, // a long receipt: more than one sheet
+		{ md: 'b', aspect: sideways },
+		{ md: 'c', aspect: 2 }, // a long receipt
 		{ md: 'd', aspect: a4 },
 	]);
-	assert.deepEqual(cards.map((c) => c.y), [0, PAGE_H, 2 * PAGE_H, 4 * PAGE_H]);
 	assert.ok(cards.every((c) => c.x === 0 && c.w === PAGE_W));
 	assert.deepEqual(cards.map((c) => c.md), ['a', 'b', 'c', 'd']);
-	assert.ok(Math.abs((cards[1]?.h ?? 0) - PAGE_W * letter) < 0.01);
+	// No page leaves more than the thin strip between it and the next, whatever its shape.
+	for (let i = 1; i < cards.length; i++) {
+		const above = cards[i - 1]!;
+		assert.ok(Math.abs(cards[i]!.y - (above.y + (above.h ?? 0) + 3)) < 0.02, `page ${i + 1} starts ${cards[i]!.y}`);
+	}
+	assert.ok(Math.abs((cards[1]?.h ?? 0) - PAGE_W * sideways) < 0.01);
 	assert.deepEqual(sheetCards([]), []);
 });
 

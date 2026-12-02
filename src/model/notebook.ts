@@ -127,21 +127,25 @@ export function pdfPageOf(md: string): { link: string; page: number } | null {
 	return m ? { link: m[1] as string, page: Number(m[2]) } : null;
 }
 
+/** The strip of paper left showing between one page of a document and the next, mm. */
+export const PAGE_GAP = 3;
+
 /**
- * The pages of a document as cards down a notebook in the pages layout, each the full width
- * of the page: one to a sheet, from the top of it. A page too tall for a sheet runs on over
- * the next, and what follows starts on the first sheet clear of it.
- * @param pages each page's Markdown (a picture of it), its height over its width, and its words if they are known
+ * The pages of a document as cards down a scrolling notebook, each the full width of the
+ * page and as tall as its own shape makes it, one under another with a thin strip of paper
+ * between. Whatever size and way round the pages are, none leaves a stretch of empty paper
+ * after it, as a fixed sheet would.
+ * @param pages each page's Markdown, its height over its width, and its words if they are known
  */
 export function sheetCards(pages: readonly { md: string; aspect: number; text?: string }[]): Card[] {
 	const cards: Card[] = [];
-	let sheet = 0;
+	let y = 0;
 	for (const p of pages) {
 		const h = Math.round(PAGE_W * p.aspect * 100) / 100;
-		const card: Card = { x: 0, y: sheet * PAGE_H, w: PAGE_W, md: p.md, h };
+		const card: Card = { x: 0, y: Math.round(y * 100) / 100, w: PAGE_W, md: p.md, h };
 		if (p.text?.trim()) card.text = p.text.trim();
 		cards.push(card);
-		sheet += Math.max(1, Math.ceil((h - 0.5) / PAGE_H));
+		y += h + PAGE_GAP;
 	}
 	return cards;
 }

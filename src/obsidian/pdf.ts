@@ -7,8 +7,10 @@
 import { loadPdfJs, type App, type TFile } from 'obsidian';
 import { PDF_ALT } from '../model/notebook';
 
-/** Width a page is drawn at, px: A4 at 200 dots to the inch, sharp at the width of a tablet screen. */
+/** Width a page is drawn at when nothing says how big it will be seen, px: A4 at 200 dots to the inch. */
 const PAGE_PX = 1654;
+/** Most pixels one drawn page may have: an upright A4 page at the full width of a large tablet screen, and no more. */
+const MOST_PX = 8_500_000;
 /** Most characters kept of one page's words. */
 const MAX_PAGE_TEXT = 20_000;
 /** How long an opened PDF is kept after the last page of it has gone from view, ms. */
@@ -186,7 +188,12 @@ export class PdfPages {
 			const p = page;
 			void this.queued(async () => {
 				if (gone || !wanted) return;
-				await this.paint(p, fresh, PAGE_PX);
+				// As many pixels as the screen will show it with, so print is as sharp as in the PDF.
+				// The element's size on screen takes in the scale of the page it sits on.
+				const shape = p.getViewport({ scale: 1 });
+				const seen = box.getBoundingClientRect().width * ((el.win ?? window).devicePixelRatio || 1);
+				const most = Math.sqrt((MOST_PX * shape.width) / shape.height);
+				await this.paint(p, fresh, Math.round(Math.min(most, seen > 200 ? Math.max(seen, 800) : PAGE_PX)));
 				if (gone || !wanted) {
 					fresh.width = fresh.height = 0;
 					return;

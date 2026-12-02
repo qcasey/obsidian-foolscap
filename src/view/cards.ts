@@ -23,8 +23,12 @@ interface Mounted {
 	pictures: string;
 }
 
-/** How far outside the view, mm, a card stays in the page: about two sheets either way, so a quick scroll finds it there. */
-const KEEP = 600;
+/**
+ * How far outside the view, mm, a card stays in the page: a little over a sheet either way,
+ * so an ordinary scroll finds it there. Not further: a page of a PDF drawn sharp enough for
+ * the screen is tens of megabytes, and a tablet allows a web page only so much of that.
+ */
+const KEEP = 350;
 
 /** A card that is one picture and nothing else. Until the picture has arrived its element is only a sliver. */
 const pictureOnly = (md: string): boolean => /^!\[\[[^\]\n]+\]\]$/.test(md.trim());

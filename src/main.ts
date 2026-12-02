@@ -677,8 +677,8 @@ export default class FoolscapPlugin extends Plugin {
 			const facts = await this.pdfs.facts(file, (page, of) => notice.setMessage(`Making a notebook of ${file.name}: page ${page} of ${of}…`));
 			if (!facts.length) throw new Error('it has no pages');
 			const link = this.app.metadataCache.fileToLinktext(file, path);
-			// Plain paper in sheets: the document brings its own lines, and a page is a sheet.
-			const notebook = emptyNotebook({ ...this.settings.page, layout: 'pages', ruling: 'blank' });
+			// One long plain page: the document brings its own lines and margins, and its pages are whatever size they are.
+			const notebook = emptyNotebook({ ...this.settings.page, layout: 'scroll', ruling: 'blank', margin: false });
 			notebook.cards = sheetCards(facts.map((f, i) => ({ md: pdfPageCard(link, i + 1), aspect: f.aspect, text: f.text })));
 			const made = await this.app.vault.create(path, writeMarkdown(notebook, NEW_HEAD));
 			await this.app.workspace.getLeaf('tab').setViewState({ type: VIEW_TYPE, state: { file: made.path }, active: true });

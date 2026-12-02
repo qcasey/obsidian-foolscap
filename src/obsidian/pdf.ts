@@ -31,8 +31,22 @@ interface PdfDocument {
 	getPage(n: number): Promise<PdfPage>;
 }
 interface PdfLib {
-	getDocument(o: { data: Uint8Array }): { promise: Promise<PdfDocument>; destroy?: () => Promise<void> | void };
+	getDocument(o: { data: Uint8Array } & Record<string, unknown>): { promise: Promise<PdfDocument>; destroy?: () => Promise<void> | void };
 }
+
+/**
+ * Where the app keeps the parts of PDF.js that are not in its main file: the decoders for
+ * scanned pages (JPEG 2000 and JBIG2, which is most scanned books), the fonts a PDF may
+ * leave out, and the tables for East Asian text. These are the places the app's own PDF
+ * viewer gives; without them a scanned page comes out blank and no error is raised.
+ */
+const PARTS = {
+	wasmUrl: '/lib/pdfjs/wasm/',
+	cMapUrl: '/lib/pdfjs/cmaps/',
+	cMapPacked: true,
+	standardFontDataUrl: '/lib/pdfjs/standard_fonts/',
+	iccUrl: '/lib/pdfjs/iccs/',
+};
 
 /** What a notebook needs to know of a page before anyone has looked at it. */
 export interface PdfPageFacts {
@@ -95,7 +109,7 @@ export class PdfPages {
 			let close = (): void => undefined;
 			const doc = (async () => {
 				const lib = (await loadPdfJs()) as PdfLib;
-				const task = lib.getDocument({ data: new Uint8Array(await this.app.vault.readBinary(file)) });
+				const task = lib.getDocument({ data: new Uint8Array(await this.app.vault.readBinary(file)), ...PARTS });
 				close = () => void task.destroy?.();
 				return task.promise;
 			})();

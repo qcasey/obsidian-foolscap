@@ -104,7 +104,27 @@ function renderCard(el: HTMLElement, md: string): () => void {
 			if (!m) break;
 			p.append(rest.slice(0, m.index));
 			const target = m[2] ?? '';
-			if (m[1] && /\.(png|jpe?g|pdf#page=\d+)$/i.test(target)) {
+			if (m[1] && /\.pdf#page=\d+$/i.test(target)) {
+				// A page of a PDF as the app makes one: a box of the page's shape with a canvas in it, not an img.
+				const box = document.createElement('div');
+				box.className = 'foolscap-pdf-page';
+				box.setAttribute('alt', 'pdf page');
+				box.setAttribute('data-ready', '');
+				box.style.aspectRatio = '8.5 / 11';
+				const c = document.createElement('canvas');
+				c.width = 170;
+				c.height = 220;
+				const ctx = c.getContext('2d');
+				if (ctx) {
+					ctx.fillStyle = '#fff';
+					ctx.fillRect(0, 0, 170, 220);
+					ctx.fillStyle = '#333';
+					for (let y = 20; y < 200; y += 14) ctx.fillRect(16, y, 138, 2);
+				}
+				box.append(c);
+				el.append(box);
+				return () => el.replaceChildren();
+			} else if (m[1] && /\.(png|jpe?g)$/i.test(target)) {
 				const img = document.createElement('img');
 				const c = document.createElement('canvas');
 				c.width = 240;

@@ -812,13 +812,16 @@ svg.foolscap-pen-icon {
 	--foolscap-card-ink: #dcdcd6;
 }
 
-/* A picture lets the ink under it show through, so writing over a picture stays visible. */
-.foolscap-card:has(img) {
+/* A picture, or a page of a PDF, lets the ink under it show through, so writing over it stays visible. */
+.foolscap-card:has(img),
+.foolscap-card:has(.foolscap-pdf-page) {
 	mix-blend-mode: multiply;
 }
 
 .foolscap-root.is-dark-paper .foolscap-card:has(img),
-.foolscap-embed.is-dark-paper .foolscap-card:has(img) {
+.foolscap-embed.is-dark-paper .foolscap-card:has(img),
+.foolscap-root.is-dark-paper .foolscap-card:has(.foolscap-pdf-page),
+.foolscap-embed.is-dark-paper .foolscap-card:has(.foolscap-pdf-page) {
 	mix-blend-mode: screen;
 }
 

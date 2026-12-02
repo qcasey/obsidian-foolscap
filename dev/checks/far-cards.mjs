@@ -22,12 +22,17 @@ const r = await page.evaluate(async () => {
 
 	// far down: page 90
 	S.showCard(89); await settle();
-	const here = [...document.querySelectorAll('.foolscap-column .foolscap-card img')].length;
+	const here = [...document.querySelectorAll('.foolscap-column .foolscap-card .foolscap-pdf-page canvas')].length;
 	out.inPageAtSheet90 = inPage();
 	out.picturesThere = here > 0;
 	const c90 = S.notebook.cards[89];
 	out.sheet90InView = Math.abs(S.scrollY - (c90.y - 30)) < 40;
 	out.awayHeightStillKept = S.notebook.cards[50].h === 280;
+
+	// ink under a page shows through it, and the page lies edge to edge in its card
+	const card90 = document.querySelector('.foolscap-column .foolscap-card');
+	out.inkShowsThrough = getComputedStyle(card90).mixBlendMode; // want multiply
+	out.pageFillsCard = getComputedStyle(card90).paddingTop === '0px' && !!card90.querySelector('.foolscap-pdf-page canvas');
 
 	// write on it, scroll away and back: the ink is where it was, the picture is back
 	await window.ink.play([window.ink.pen(window.ink.gen.loops(40, 89 * SHEET + 60, 5, 5, 8))]);

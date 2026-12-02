@@ -23,9 +23,9 @@ import { FILE_EXT, PROTOCOL_ACTION, VIEW_TYPE } from './constants';
 import { exportPdf, exportPng, type ExportHost } from './export/export';
 import { importNoteful, type ImportReport } from './import/noteful';
 import { hasBlock, NEW_HEAD, PROPERTY, readBlock, readMarkdown, writeMarkdown } from './model/markdown';
-import { emptyNotebook, parse, sheetCards, type Notebook } from './model/notebook';
-import { askConvertPdf, editMarkdown, ImportModal, isPdf, pickFile, pickFiles, pickLink, pickPhoto, SizeModal, TextModal } from './obsidian/modals';
-import { MAX_PDF_PAGES, PDF_ALT, pdfToPictures, removePictures, type PdfPicture } from './obsidian/pdf';
+import { emptyNotebook, parse, pdfPageCard, pdfPageOf, sheetCards, type Notebook } from './model/notebook';
+import { editMarkdown, ImportModal, isPdf, pickFile, pickFiles, pickLink, pickPhoto, SizeModal, TextModal } from './obsidian/modals';
+import { PdfPages } from './obsidian/pdf';
 import { NotebookView } from './obsidian/notebook-view';
 import { Reading } from './obsidian/reading';
 import { paperLook } from './paper/paper';
@@ -81,6 +81,8 @@ class Embed extends MarkdownRenderChild {
 export default class FoolscapPlugin extends Plugin {
 	settings: FoolscapSettings = normalizeSettings(null);
 	reading: Reading = new Reading(this);
+	/** The PDFs that notebooks are showing pages of */
+	readonly pdfs = new PdfPages(this.app);
 	readonly embeds = new Set<Embed>();
 	/** What was last copied in any notebook */
 	private clip: Clip | null = null;
@@ -243,6 +245,7 @@ export default class FoolscapPlugin extends Plugin {
 	}
 
 	onunload(): void {
+		this.pdfs.destroy();
 		activeDocument.body.classList.remove('foolscap-full');
 		// A notebook note left open would be a dead tab once this view type is gone: hand it back as Markdown.
 		this.eachView((v) => {
@@ -339,8 +342,23 @@ export default class FoolscapPlugin extends Plugin {
 
 	// ---------------------------------------------------------------- the surface's host
 
+	/**
+	 * A card that is a page of a PDF, drawn from the PDF. Null if the card is anything else.
+	 * @param lazy draw the page only while it is in view: for a notebook shown inside a note, which may be long
+	 */
+	private renderPdfPage(el: HTMLElement, md: string, sourcePath: string, lazy: boolean): (() => void) | null {
+		const at = pdfPageOf(md);
+		if (!at) return null;
+		const file = this.app.metadataCache.getFirstLinkpathDest(at.link, sourcePath);
+		if (file) return this.pdfs.show(el, file, at.page, lazy);
+		const gone = el.createDiv({ cls: 'foolscap-pdf-page is-missing', text: `This sheet is page ${at.page} of ${at.link}, which is no longer in the vault.` });
+		return () => gone.remove();
+	}
+
 	/** Render Markdown the app's way into an element. Returns what undoes it. */
 	renderMarkdown(el: HTMLElement, md: string, sourcePath: string, owner: Component): () => void {
+		const page = this.renderPdfPage(el, md, sourcePath, true);
+		if (page) return page;
 		const child = new Component();
 		owner.addChild(child);
 		void MarkdownRenderer.render(this.app, md, el, sourcePath, child);
@@ -427,6 +445,9 @@ export default class FoolscapPlugin extends Plugin {
 	 * looks as if it had never left.
 	 */
 	private renderCard(el: HTMLElement, md: string, sourcePath: string, owner: Component): () => void {
+		// On the notebook's own page only the cards near the view exist at all, so a page is drawn as soon as it does.
+		const page = this.renderPdfPage(el, md, sourcePath, false);
+		if (page) return page;
 		const link = /^!\[\[([^\]|#]+)(?:\|[^\]]*)?\]\]$/.exec(md.trim())?.[1];
 		const file = link ? this.app.metadataCache.getFirstLinkpathDest(link, sourcePath) : null;
 		if (!link || !file || file.extension !== 'md') return this.renderMarkdown(el, md, sourcePath, owner);
@@ -643,43 +664,25 @@ export default class FoolscapPlugin extends Plugin {
 	// ---------------------------------------------------------------- files
 
 	/**
-	 * A PDF made into a notebook to write on: a picture of each page, one to a sheet. The
-	 * notebook goes beside the PDF under the same name. The PDF is trashed only if that was
-	 * asked for, the notebook exists, and no page was left behind.
+	 * A PDF made into a notebook to write on. The notebook goes beside the PDF under the same
+	 * name and does not copy it: each sheet names a page of the PDF, which is drawn from the
+	 * PDF when it comes into view. The words of each page are kept in the notebook for search.
 	 */
 	private async convertPdf(file: TFile): Promise<void> {
-		const choice = await askConvertPdf(this.app, file.name, MAX_PDF_PAGES);
-		if (!choice) return;
 		const notice = new Notice(`Making a notebook of ${file.name}…`, 0);
-		// Pictures made for a notebook that does not yet exist: taken away again if it never does.
-		let loose: PdfPicture[] = [];
-		let made: TFile | null = null;
 		try {
 			const dir = file.parent?.path ?? '';
 			const path = this.freePath(dir === '/' ? '' : dir, file.basename, 'md');
-			const { pages, total } = await pdfToPictures(this.app, await this.app.vault.readBinary(file), file.name, path, (page, of) =>
-				notice.setMessage(`Making a notebook of ${file.name}: page ${page} of ${of}…`),
-			);
-			loose = pages;
-			if (!pages.length) throw new Error('it has no pages');
+			const facts = await this.pdfs.facts(file, (page, of) => notice.setMessage(`Making a notebook of ${file.name}: page ${page} of ${of}…`));
+			if (!facts.length) throw new Error('it has no pages');
+			const link = this.app.metadataCache.fileToLinktext(file, path);
 			// Plain paper in sheets: the document brings its own lines, and a page is a sheet.
 			const notebook = emptyNotebook({ ...this.settings.page, layout: 'pages', ruling: 'blank' });
-			notebook.cards = sheetCards(pages.map((p) => ({ md: `![[${this.app.metadataCache.fileToLinktext(p.file, path)}|${PDF_ALT}]]`, aspect: p.aspect, text: p.text })));
-			made = await this.app.vault.create(path, writeMarkdown(notebook, NEW_HEAD));
-			loose = [];
+			notebook.cards = sheetCards(facts.map((f, i) => ({ md: pdfPageCard(link, i + 1), aspect: f.aspect, text: f.text })));
+			const made = await this.app.vault.create(path, writeMarkdown(notebook, NEW_HEAD));
 			await this.app.workspace.getLeaf('tab').setViewState({ type: VIEW_TYPE, state: { file: made.path }, active: true });
-			const short = total > pages.length;
-			if (short) new Notice(`${file.name} has ${total} pages. The first ${pages.length} are in the notebook${choice.discard ? ', and the PDF has been kept' : ''}.`, 10000);
-			else if (choice.discard) await this.app.fileManager.trashFile(file);
 		} catch (e) {
-			await removePictures(this.app, loose);
-			const why = e instanceof Error ? e.message : String(e);
-			new Notice(
-				made
-					? `The notebook ${made.basename} was made, but something went wrong after that: ${why}. The PDF has been kept.`
-					: `Could not make a notebook of ${file.name}: ${why}. Nothing was left behind, and the PDF is as it was.`,
-				10000,
-			);
+			new Notice(`Could not make a notebook of ${file.name}: ${e instanceof Error ? e.message : String(e)}`, 10000);
 		} finally {
 			notice.hide();
 		}
@@ -776,9 +779,12 @@ export default class FoolscapPlugin extends Plugin {
 			const host: ExportHost = {
 				doc: view.containerEl.doc,
 				// Read from the vault and decoded here, so the picture can be drawn into the export.
-				image: async (link) => {
-					const target = this.app.metadataCache.getFirstLinkpathDest(link, file.path);
-					return target ? await createImageBitmap(new Blob([await this.app.vault.readBinary(target)])) : null;
+				image: async (link, width) => {
+					const page = /^(.*\.pdf)#page=(\d+)$/i.exec(link);
+					const target = this.app.metadataCache.getFirstLinkpathDest(page?.[1] ?? link, file.path);
+					if (!target) return null;
+					if (page) return this.pdfs.picture(target, Number(page[2]), width);
+					return await createImageBitmap(new Blob([await this.app.vault.readBinary(target)]));
 				},
 			};
 			const dir = file.parent?.path ?? '';

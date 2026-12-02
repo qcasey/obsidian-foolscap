@@ -9,7 +9,7 @@ const r = await page.evaluate(async () => {
 	const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r)); await new Promise((r) => setTimeout(r, 60)); };
 	const inPage = () => document.querySelectorAll('.foolscap-column .foolscap-card').length;
 	const SHEET = 297; const N = 120;
-	S.notebook.cards = Array.from({ length: N }, (_, i) => ({ x: 0, y: i * SHEET, w: 210, md: `![[doc p${i + 1}.png|pdf page]]`, h: 280, text: `words of page ${i + 1}` }));
+	S.notebook.cards = Array.from({ length: N }, (_, i) => ({ x: 0, y: i * SHEET, w: 210, md: `![[doc.pdf#page=${i + 1}|pdf page]]`, h: 280, text: `words of page ${i + 1}` }));
 	const note = F.markdown();
 	out.noteHasWords = note.includes('words of page 87');
 	F.loadMarkdown(note);

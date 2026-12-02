@@ -63,7 +63,11 @@ export class CardLayer {
 						const h = node.offsetHeight / CARD_PX;
 						let changed = false;
 						// A picture that has been here before and is on its way back: the sliver it is for now is not its size.
-						const arriving = h < (card.h ?? 0) && pictureOnly(card.md) && !Array.from(node.querySelectorAll('img')).some((img) => img.complete && img.naturalHeight > 0);
+						const arriving =
+							h < (card.h ?? 0) &&
+							pictureOnly(card.md) &&
+							!node.querySelector('.foolscap-pdf-page[data-ready]') &&
+							!Array.from(node.querySelectorAll('img')).some((img) => img.complete && img.naturalHeight > 0);
 						if (h > 0 && !arriving && Math.abs(h - (card.h ?? 0)) > 0.05) {
 							card.h = h;
 							changed = true;
@@ -170,7 +174,8 @@ export class CardLayer {
 		// However the card is scaled just now, this many px of screen are a millimetre of page.
 		const k = node.offsetWidth ? (box.width / node.offsetWidth) * CARD_PX : 0;
 		if (!k) return out;
-		for (const img of Array.from(node.querySelectorAll('img'))) {
+		// A page of a PDF is a picture too, whether or not it has been drawn yet.
+		for (const img of Array.from(node.querySelectorAll('img, .foolscap-pdf-page'))) {
 			const r = img.getBoundingClientRect();
 			if (r.width < k || r.height < k) continue;
 			out.push([(r.left - box.left) / k, (r.top - box.top) / k, r.width / k, r.height / k].map((v) => Math.round(v * 20) / 20));

@@ -496,9 +496,9 @@ test('the pages of a document go one to a sheet, full width, and a tall one take
 test('a card keeps its height and a printed page its words in the note, and search lands on the page', () => {
 	const nb = emptyNotebook(DEFAULT_PAGE);
 	nb.cards = sheetCards([
-		{ md: '![[doc p1.png|pdf page]]', aspect: 1.4, text: 'Shopping\nmilk  eggs\n:: 2 ::\nflour %% and more' },
-		{ md: '![[doc p2.png|pdf page]]', aspect: 1.4 },
-		{ md: '![[doc p3.png|pdf page]]', aspect: 1.4, text: 'Sudoku number seven' },
+		{ md: pdfPageCard('doc.pdf', 1), aspect: 1.4, text: 'Shopping\nmilk  eggs\n:: 2 ::\nflour %% and more' },
+		{ md: pdfPageCard('doc.pdf', 2), aspect: 1.4 },
+		{ md: pdfPageCard('doc.pdf', 3), aspect: 1.4, text: 'Sudoku number seven' },
 	]);
 	nb.cards.push({ x: 10, y: 900, w: 60, md: 'a note to self' });
 	nb.text = { 0: { hash: 'h0', text: 'handwritten on the first sheet' } };
@@ -517,6 +517,23 @@ test('a card keeps its height and a printed page its words in the note, and sear
 	assert.deepEqual(locate(note, note.indexOf('handwritten on')), { sheet: 0 });
 	// Saved again from what was read, it is the same note.
 	assert.equal(writeMarkdown(back, NEW_HEAD), note);
+	// A page of a PDF is named the one way, and told from an ordinary embed of a PDF.
+	assert.equal(pdfPageCard('doc.pdf', 3), '![[doc.pdf#page=3|pdf page]]');
+	assert.deepEqual(pdfPageOf('![[Folder/My doc.pdf#page=12|pdf page]]'), { link: 'Folder/My doc.pdf', page: 12 });
+	assert.deepEqual(pdfPageOf('[[doc.pdf#page=3|pdf page]]'), { link: 'doc.pdf', page: 3 }, 'as a nested notebook is handed it');
+	assert.equal(pdfPageOf('![[doc.pdf#page=3]]'), null);
+	assert.equal(pdfPageOf('![[doc p3.png|pdf page]]'), null);
+	// The PDF is renamed: the app rewrites the links it can see, in the comment, and the pages follow.
+	const renamed = note.replace(/\[\[doc\.pdf#/g, (m, at: number) => (at > note.indexOf('%%') ? '[[Archive/Report 2026.pdf#' : m));
+	assert.notEqual(renamed, note);
+	const moved = readMarkdown(renamed, DEFAULT_PAGE).notebook;
+	assert.deepEqual(moved.cards.slice(0, 3).map((c) => c.md), [1, 2, 3].map((n) => pdfPageCard('Archive/Report 2026.pdf', n)));
+	assert.equal(moved.cards[3]?.md, 'a note to self');
+	assert.equal(moved.cards[2]?.text, 'Sudoku number seven');
+	// If the comment does not have the same pages in the same order, the cards are left as they are.
+	const odd = readMarkdown(renamed.replace('[[Archive/Report 2026.pdf#page=2|', '[[Archive/Report 2026.pdf#page=7|'), DEFAULT_PAGE).notebook;
+	assert.equal(odd.cards[0]?.md, pdfPageCard('doc.pdf', 1));
+
 	// A notebook with no printed pages is written as it always was.
 	const plain = emptyNotebook(DEFAULT_PAGE);
 	plain.cards = [{ x: 10, y: 20, w: 60, md: 'only a card' }];
@@ -577,7 +594,7 @@ test('zooming divides the page into tiles that meet exactly', () => {
 import { bracketSide, copyStroke, inside, lassoed, polyBox, scaleStroke, shiftStroke } from '../src/ink/select';
 import { packLine, packPoints, packStroke, packText, unpackLine, unpackStroke, unpackText } from '../src/model/codec';
 import { hasBlock, locate, NEW_HEAD, readMarkdown, writeMarkdown } from '../src/model/markdown';
-import { comparePages, inkHashes, sheetCards, type Card, type Notebook } from '../src/model/notebook';
+import { comparePages, inkHashes, pdfPageCard, pdfPageOf, sheetCards, type Card, type Notebook } from '../src/model/notebook';
 import { arrived, stallLines, timed } from '../src/view/stalls';
 import { sameFavorite } from '../src/view/host';
 

@@ -5,7 +5,7 @@
 // The PDF's pages are images, not vector outlines: a stroke here is the union of
 // thousands of nib shapes, which makes for enormous, slow vector files.
 
-import { contentBottom, PAGE_H, PAGE_W, type Card, type Notebook } from '../model/notebook';
+import { cardHeight, contentBottom, PAGE_H, PAGE_W, type Card, type Notebook } from '../model/notebook';
 import { lookOf, paperLook, type PaperLook } from '../paper/paper';
 import { imageOf, paintCards, paintRegion, type Region } from '../view/static';
 
@@ -13,8 +13,11 @@ export type Picture = CanvasImageSource & { width: number; height: number };
 
 export interface ExportHost {
 	doc: Document;
-	/** Load the image a card embeds, by the link text in the card. */
-	image(link: string): Promise<Picture | null>;
+	/**
+	 * Load the image a card embeds, by the link text in the card. For a page of a PDF the
+	 * link ends `#page=n`, and the page is wanted about `width` px wide.
+	 */
+	image(link: string, width: number): Promise<Picture | null>;
 }
 
 const MM_PER_INCH = 25.4;
@@ -28,13 +31,18 @@ export function sheetCount(nb: Notebook): number {
 	return Math.max(1, Math.ceil((contentBottom(nb) - 0.01) / PAGE_H));
 }
 
-async function loadImages(nb: Notebook, host: ExportHost): Promise<Map<Card, Picture>> {
+/**
+ * The pictures on one stretch of the notebook, at `k` px to the mm. One stretch at a time:
+ * a notebook made from a long document has a picture on every sheet, and they would not
+ * all fit in memory together.
+ */
+async function loadImages(nb: Notebook, host: ExportHost, r: Region, k: number): Promise<Map<Card, Picture>> {
 	const out = new Map<Card, Picture>();
 	for (const card of nb.cards) {
 		const link = imageOf(card);
-		if (!link) continue;
+		if (!link || card.y > r.y + r.h || card.y + cardHeight(card) < r.y) continue;
 		try {
-			const img = await host.image(link);
+			const img = await host.image(link, Math.round(card.w * k));
 			if (img) out.set(card, img);
 		} catch {
 			// A picture that will not load is drawn as its link text instead.
@@ -70,17 +78,17 @@ function toBytes(canvas: HTMLCanvasElement, type: string, quality?: number): Pro
 /** The notebook as PNG files: one tall image when it fits in one, otherwise one per sheet. */
 export async function exportPng(nb: Notebook, host: ExportHost, dpi = 150): Promise<Uint8Array[]> {
 	const look = exportLook(nb);
-	const images = await loadImages(nb, host);
 	const k = dpi / MM_PER_INCH;
 	const paged = nb.page.layout === 'pages';
 	const bottom = Math.max(40, contentBottom(nb) + 10);
 	if (!paged && bottom * k <= 12000) {
-		return [await toBytes(draw(host.doc, nb, { x: 0, y: 0, w: PAGE_W, h: bottom }, k, look, images, true, 0), 'image/png')];
+		const all = { x: 0, y: 0, w: PAGE_W, h: bottom };
+		return [await toBytes(draw(host.doc, nb, all, k, look, await loadImages(nb, host, all, k), true, 0), 'image/png')];
 	}
 	const out: Uint8Array[] = [];
 	for (let i = 0; i < sheetCount(nb); i++) {
 		const r = { x: 0, y: i * PAGE_H, w: PAGE_W, h: PAGE_H };
-		out.push(await toBytes(draw(host.doc, nb, r, k, look, images, true, paged ? r.y : 0), 'image/png'));
+		out.push(await toBytes(draw(host.doc, nb, r, k, look, await loadImages(nb, host, r, k), true, paged ? r.y : 0), 'image/png'));
 	}
 	return out;
 }
@@ -178,7 +186,6 @@ function latin(s: string): Uint8Array {
 /** The notebook as an A4 PDF. */
 export async function exportPdf(nb: Notebook, host: ExportHost, dpi = 200): Promise<Uint8Array> {
 	const look = exportLook(nb);
-	const images = await loadImages(nb, host);
 	const k = dpi / MM_PER_INCH;
 	const paged = nb.page.layout === 'pages';
 	const W = (PAGE_W * PT_PER_MM).toFixed(2);
@@ -193,7 +200,7 @@ export async function exportPdf(nb: Notebook, host: ExportHost, dpi = 200): Prom
 	const count = sheetCount(nb);
 	for (let i = 0; i < count; i++) {
 		const r = { x: 0, y: i * PAGE_H, w: PAGE_W, h: PAGE_H };
-		const canvas = draw(host.doc, nb, r, k, look, images, true, paged ? r.y : 0);
+		const canvas = draw(host.doc, nb, r, k, look, await loadImages(nb, host, r, k), true, paged ? r.y : 0);
 		const jpeg = await toBytes(canvas, 'image/jpeg', 0.9);
 		const image = pdf.reserve();
 		pdf.object(image, `/Type /XObject /Subtype /Image /Width ${canvas.width} /Height ${canvas.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode`, jpeg);
@@ -201,7 +208,9 @@ export async function exportPdf(nb: Notebook, host: ExportHost, dpi = 200): Prom
 		canvas.width = canvas.height = 0;
 
 		let content = `q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q\n`;
-		const lines = (nb.text[i]?.text ?? '').split('\n').filter((l) => l.trim());
+		// What was read from the handwriting, and the words of any printed page on this sheet.
+		const print = nb.cards.filter((c) => c.text && c.y >= r.y - 0.5 && c.y < r.y + PAGE_H - 0.5).map((c) => c.text ?? '');
+		const lines = [nb.text[i]?.text ?? '', ...print].join('\n').split('\n').filter((l) => l.trim());
 		if (lines.length) {
 			// Text mode 3 is invisible: there to be found by a search, not seen.
 			content += `BT /F1 9 Tf 3 Tr 14 TL 40 ${(PAGE_H * PT_PER_MM - 50).toFixed(2)} Td\n`;

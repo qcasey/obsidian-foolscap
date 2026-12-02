@@ -5,7 +5,7 @@
 import { inkColor } from '../ink/colors';
 import { strokePath } from '../ink/painter';
 import { Q } from '../ink/shaper';
-import { cardHeight, contentBottom, PAGE_H, PAGE_W, type Card, type Notebook, type Stroke } from '../model/notebook';
+import { cardHeight, contentBottom, PAGE_H, PAGE_W, pdfPageOf, type Card, type Notebook, type Stroke } from '../model/notebook';
 import { paintPaper, type PaperLook } from '../paper/paper';
 import { CARD_PX } from './cards';
 import { el } from './dom';
@@ -68,10 +68,10 @@ export function paintInk(
 }
 
 const IMAGE = /^!\[\[([^\]|#]+\.(?:png|jpe?g|gif|webp|bmp|avif|svg))(?:\|[^\]]*)?\]\]$/i;
-
-/** The file a card shows, if the card is nothing but one embedded image. */
+/** What a card shows, if the card is nothing but one embedded image or one page of a PDF: the file, with `#page=n` after a PDF. */
 export function imageOf(card: Card): string | null {
-	return IMAGE.exec(card.md.trim())?.[1] ?? null;
+	const page = pdfPageOf(card.md);
+	return IMAGE.exec(card.md.trim())?.[1] ?? (page ? `${page.link}#page=${page.page}` : null);
 }
 
 /** A card's Markdown as the plain words a reader would see. */
@@ -108,6 +108,8 @@ export function paintCards(
 			ctx.drawImage(img, c.x, c.y, c.w, (c.w * img.height) / img.width);
 			continue;
 		}
+		// A page that could not be had is left out; its two words of a label would only be clutter.
+		if (pdfPageOf(c.md)) continue;
 		ctx.fillStyle = look.dark ? '#dcdcd6' : '#26262a';
 		let y = c.y + 1;
 		for (const para of plainText(c.md).split('\n')) {

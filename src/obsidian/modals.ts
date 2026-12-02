@@ -300,53 +300,6 @@ export class ImportModal extends Modal {
 	}
 }
 
-/** Before a PDF is made into a notebook: what will happen, and whether the PDF is to be kept. Resolves to null if called off. */
-export function askConvertPdf(app: App, name: string, most: number): Promise<{ discard: boolean } | null> {
-	return new Promise((resolve) => new ConvertPdfModal(app, name, most, resolve).open());
-}
-
-class ConvertPdfModal extends Modal {
-	private discard = false;
-	private answered = false;
-
-	constructor(
-		app: App,
-		private readonly name: string,
-		private readonly most: number,
-		private readonly done: (choice: { discard: boolean } | null) => void,
-	) {
-		super(app);
-	}
-
-	onOpen(): void {
-		this.setTitle('Convert into a notebook');
-		const el = this.contentEl;
-		el.createEl('p', {
-			text: `A notebook is made beside ${this.name}, with each page of it as a sheet to write and highlight on. The pages are kept as pictures with your attachments, up to ${this.most} of them. What you write is kept in the notebook; nothing is written into the PDF.`,
-		});
-		new Setting(el)
-			.setName('Move the PDF to the trash afterwards')
-			.setDesc('Only once the notebook has been made, and only if every page came across.')
-			.addToggle((t) => t.setValue(this.discard).onChange((v) => (this.discard = v)));
-		new Setting(el)
-			.addButton((b) => b.setButtonText('Cancel').onClick(() => this.close()))
-			.addButton((b) =>
-				b
-					.setButtonText('Convert')
-					.setCta()
-					.onClick(() => {
-						this.answered = true;
-						this.close();
-					}),
-			);
-	}
-
-	onClose(): void {
-		this.contentEl.empty();
-		this.done(this.answered ? { discard: this.discard } : null);
-	}
-}
-
 /** Why the warning sign is showing, what can be done, and a way to put it off. */
 export class SizeModal extends Modal {
 	constructor(

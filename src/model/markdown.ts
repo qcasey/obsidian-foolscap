@@ -23,6 +23,8 @@ import {
 	emptyNotebook,
 	normalizeCard,
 	normalizePage,
+	pdfPageCard,
+	pdfPageOf,
 	type Card,
 	type Notebook,
 	type PageSettings,
@@ -190,6 +192,26 @@ export function readBlock(lines: readonly string[], defaults: PageSettings): { n
 }
 
 /**
+ * A PDF that is renamed or moved: the app rewrites every link to it in the note, which here
+ * means the copies of the cards in the comment. The cards themselves are in the ink block,
+ * where the app does not look. So the pages named in the comment, in order, are taken as
+ * the names to use, provided they are the same pages in the same order as the cards have.
+ */
+function followRenames(cards: readonly Card[], tail: string): void {
+	const mine = cards.filter((c) => pdfPageOf(c.md));
+	if (!mine.length) return;
+	const named: { link: string; page: number }[] = [];
+	for (const line of tail.split(/\r?\n/)) {
+		if (line === PRINT_START || line === TEXT_START) break;
+		const at = line.startsWith('!') ? pdfPageOf(line) : null;
+		if (at) named.push(at);
+	}
+	if (named.length !== mine.length) return;
+	if (!mine.every((c, i) => pdfPageOf(c.md)?.page === named[i]?.page)) return;
+	mine.forEach((c, i) => (c.md = pdfPageCard((named[i] as { link: string }).link, (named[i] as { page: number }).page)));
+}
+
+/**
  * Read a notebook note. A note with no ink block yet is a new notebook, and all of its
  * text is kept as the head.
  */
@@ -197,6 +219,7 @@ export function readMarkdown(text: string, defaults: PageSettings): { notebook: 
 	const parts = split(text);
 	if (!parts) return { notebook: emptyNotebook(defaults), head: text.trim() ? `${text.trimEnd()}\n\n` : NEW_HEAD };
 	const { notebook, hashes } = readBlock(parts.block, defaults);
+	followRenames(notebook.cards, parts.tail);
 	const sheets = readSection(parts.tail, TEXT_START);
 	for (const [card, text] of readSection(parts.tail, PRINT_START)) {
 		const c = notebook.cards[card];

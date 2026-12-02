@@ -826,6 +826,8 @@ svg.foolscap-pen-icon {
  * A page of a PDF is paper, not a photograph: black on white. On night paper it is turned
  * over to light on dark, or its white would wash out the page and the ink with it.
  */
+.foolscap-root.is-dark-paper .foolscap-card .foolscap-pdf-page canvas,
+.foolscap-embed.is-dark-paper .foolscap-card .foolscap-pdf-page canvas,
 .foolscap-root.is-dark-paper .foolscap-card img[alt='pdf page'],
 .foolscap-root.is-dark-paper .foolscap-card [alt='pdf page'] img,
 .foolscap-embed.is-dark-paper .foolscap-card img[alt='pdf page'],
@@ -1342,4 +1344,24 @@ body.foolscap-full .titlebar {
 
 .foolscap-root.has-overview .foolscap-leave-full {
 	right: calc(var(--foolscap-overview) + 10px);
+}
+
+/* A page of a PDF, drawn from the PDF. It has the page's shape before it has the page. */
+.foolscap-pdf-page {
+	width: 100%;
+}
+
+.foolscap-pdf-page canvas {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+
+/* The PDF is gone, or has no such page: say so where the page would be. */
+.foolscap-pdf-page.is-missing {
+	box-sizing: border-box;
+	padding: 12px;
+	border: 1px dashed var(--background-modifier-border-hover);
+	color: var(--text-muted);
+	font-size: 13px;
 }

@@ -101,7 +101,7 @@ function renderCard(el: HTMLElement, md: string): () => void {
 			if (!m) break;
 			p.append(rest.slice(0, m.index));
 			const target = m[2] ?? '';
-			if (m[1] && /\.(png|jpe?g)$/i.test(target)) {
+			if (m[1] && /\.(png|jpe?g|pdf#page=\d+)$/i.test(target)) {
 				const img = document.createElement('img');
 				const c = document.createElement('canvas');
 				c.width = 240;

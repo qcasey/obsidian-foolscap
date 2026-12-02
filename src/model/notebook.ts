@@ -105,6 +105,21 @@ export const CARD_MIN_W = 12;
 const FORMAT = 'foolscap';
 const VERSION = 1;
 
+/** How a card says what it shows is a page of a document: paper to be written on, not a photograph. */
+export const PDF_ALT = 'pdf page';
+
+/** A card's Markdown for one page of a PDF. `link` is the PDF as a link would name it. */
+export const pdfPageCard = (link: string, page: number): string => `![[${link}#page=${page}|${PDF_ALT}]]`;
+
+/**
+ * The PDF and page a card shows, if that is all the card is. Read with or without the `!`:
+ * a notebook shown inside another is handed its embeds as links.
+ */
+export function pdfPageOf(md: string): { link: string; page: number } | null {
+	const m = /^!?\[\[([^\]|#]+\.pdf)#page=(\d+)\|pdf page\]\]$/i.exec(md.trim());
+	return m ? { link: m[1] as string, page: Number(m[2]) } : null;
+}
+
 /**
  * The pages of a document as cards down a notebook in the pages layout, each the full width
  * of the page: one to a sheet, from the top of it. A page too tall for a sheet runs on over

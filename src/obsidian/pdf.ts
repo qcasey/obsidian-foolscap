@@ -1,24 +1,18 @@
-// A PDF made into a notebook: each page becomes a picture in the vault, and each picture
-// a card to write on. The words on a page are taken down too, so the notebook can be searched. Pictures, because a card is drawn by Obsidian and a picture card lets
-// the ink under it show through; a live PDF viewer would sit on top of the writing.
+// A PDF made into a notebook to write on. The notebook does not copy the document: each of
+// its sheets carries a card that names a page of the PDF, and the page is drawn from the
+// PDF itself whenever it comes into view. So the PDF stays the one file there is, the
+// vault gains no pictures, and the notebook holds only the ink and the words of each page
+// (for search).
 
 import { loadPdfJs, type App, type TFile } from 'obsidian';
+import { PDF_ALT } from '../model/notebook';
 
-/** Width a page is drawn at, px: about the width of a notebook page on a tablet screen. */
-const PAGE_PX = 2000;
-/** A PNG over this many bytes is worth trying as a JPEG. */
-const BIG_PNG = 700_000;
-/**
- * Most pages taken from one PDF. Every page is a picture kept in the vault, so this is a
- * backstop against a book being turned into a thousand files by a slip of the finger; the
- * notebook itself only ever holds the few pages near the view.
- */
-export const MAX_PDF_PAGES = 500;
+/** Width a page is drawn at, px: A4 at 200 dots to the inch, sharp at the width of a tablet screen. */
+const PAGE_PX = 1654;
 /** Most characters kept of one page's words. */
 const MAX_PAGE_TEXT = 20_000;
-
-/** How a card says its picture is a page of a document: paper to be written on, not a photograph. */
-export const PDF_ALT = 'pdf page';
+/** How long an opened PDF is kept after the last page of it has gone from view, ms. */
+const LINGER = 20_000;
 
 interface PdfViewport {
 	width: number;
@@ -38,8 +32,8 @@ interface PdfLib {
 	getDocument(o: { data: Uint8Array }): { promise: Promise<PdfDocument>; destroy?: () => Promise<void> | void };
 }
 
-export interface PdfPicture {
-	file: TFile;
+/** What a notebook needs to know of a page before anyone has looked at it. */
+export interface PdfPageFacts {
 	/** Height over width */
 	aspect: number;
 	/** The words on the page, if it has any that can be read off it (a scan has none) */
@@ -63,80 +57,227 @@ async function wordsOf(page: PdfPage): Promise<string> {
 			.trim()
 			.slice(0, MAX_PAGE_TEXT);
 	} catch {
-		// The picture is what matters; a page whose words cannot be had is still a page.
+		// The page itself is what matters; one whose words cannot be had is still a page.
 		return '';
 	}
 }
 
-export interface PdfPictures {
-	pages: PdfPicture[];
-	/** Pages the PDF has, which may be more than were taken */
-	total: number;
+interface Opened {
+	/** The file as it was when opened: a PDF saved again since is opened afresh */
+	stamp: number;
+	doc: Promise<PdfDocument>;
+	close: () => void;
+	users: number;
+	timer: number;
 }
 
 /**
- * Draw the pages of a PDF and keep each as a picture beside the notebook's other attachments.
- * If it cannot be finished, the pictures made so far are taken away again and it throws.
- * @param progress called before each page with its number and how many there will be
+ * The PDFs that notebooks are showing pages of. Each is opened once however many of its
+ * pages are in view, drawn one page at a time so the pen is never kept waiting for long,
+ * and closed a little while after its last page has gone.
  */
-export async function pdfToPictures(app: App, data: ArrayBuffer, name: string, source: string, progress?: (page: number, of: number) => void): Promise<PdfPictures> {
-	const lib = (await loadPdfJs()) as PdfLib;
-	const task = lib.getDocument({ data: new Uint8Array(data) });
-	const pdf = await task.promise;
-	const pages: PdfPicture[] = [];
-	const base = name.replace(/\.pdf$/i, '') || 'PDF';
-	try {
-		const count = Math.min(pdf.numPages, MAX_PDF_PAGES);
-		for (let i = 1; i <= count; i++) {
-			progress?.(i, count);
-			const page = await pdf.getPage(i);
-			const natural = page.getViewport({ scale: 1 });
-			const viewport = page.getViewport({ scale: PAGE_PX / natural.width });
-			const canvas = createEl('canvas');
-			canvas.width = Math.round(viewport.width);
-			canvas.height = Math.round(viewport.height);
-			const ctx = canvas.getContext('2d');
-			if (!ctx) throw new Error('no canvas to draw the page on');
-			// A PDF page has no paper of its own.
-			ctx.fillStyle = '#fff';
-			ctx.fillRect(0, 0, canvas.width, canvas.height);
-			// Older versions of PDF.js ask for the context and newer ones for the canvas; given both, each takes its own.
-			await page.render({ canvasContext: ctx, canvas, viewport }).promise;
-			const as = (type: string, quality?: number) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
-			// Exact for a page of print or a puzzle, which is small either way. A page that is mostly
-			// photograph is several megabytes that way, so it is kept as a JPEG when that is much smaller.
-			let blob = await as('image/png');
-			let ext = 'png';
-			if (blob && blob.size > BIG_PNG) {
-				const jpeg = await as('image/jpeg', 0.88);
-				if (jpeg && jpeg.size < blob.size * 0.6) {
-					blob = jpeg;
-					ext = 'jpg';
-				}
-			}
-			if (!blob) throw new Error(`page ${i} could not be saved as a picture`);
-			const path = await app.fileManager.getAvailablePathForAttachment(`${base} p${i}.${ext}`, source);
-			pages.push({ file: await app.vault.createBinary(path, await blob.arrayBuffer()), aspect: canvas.height / canvas.width, text: await wordsOf(page) });
-			page.cleanup();
-			// Hand the memory back now; a long PDF would otherwise hold every page until collected.
-			canvas.width = canvas.height = 0;
-		}
-		return { pages, total: pdf.numPages };
-	} catch (e) {
-		await removePictures(app, pages);
-		throw e;
-	} finally {
-		void task.destroy?.();
-	}
-}
+export class PdfPages {
+	private readonly open = new Map<string, Opened>();
+	/** Pages are drawn one after another, in the order they were asked for. */
+	private line: Promise<unknown> = Promise.resolve();
 
-/** Take away pictures made for a notebook that was never finished: to the trash, the way the app is set to remove files. */
-export async function removePictures(app: App, pages: readonly PdfPicture[]): Promise<void> {
-	for (const p of pages) {
+	constructor(private readonly app: App) {}
+
+	private take(file: TFile): Opened {
+		let o = this.open.get(file.path);
+		if (o && o.stamp !== file.stat.mtime) {
+			this.shut(file.path, o);
+			o = undefined;
+		}
+		if (!o) {
+			let close = (): void => undefined;
+			const doc = (async () => {
+				const lib = (await loadPdfJs()) as PdfLib;
+				const task = lib.getDocument({ data: new Uint8Array(await this.app.vault.readBinary(file)) });
+				close = () => void task.destroy?.();
+				return task.promise;
+			})();
+			o = { stamp: file.stat.mtime, doc, close: () => close(), users: 0, timer: 0 };
+			// A PDF that will not open is forgotten, so the next asking tries again.
+			doc.catch(() => {
+				if (this.open.get(file.path)?.doc === doc) this.open.delete(file.path);
+			});
+			this.open.set(file.path, o);
+		}
+		window.clearTimeout(o.timer);
+		o.users++;
+		return o;
+	}
+
+	private release(path: string, o: Opened): void {
+		o.users--;
+		if (o.users > 0) return;
+		window.clearTimeout(o.timer);
+		o.timer = window.setTimeout(() => {
+			if (o.users <= 0 && this.open.get(path) === o) this.shut(path, o);
+		}, LINGER);
+	}
+
+	private shut(path: string, o: Opened): void {
+		window.clearTimeout(o.timer);
+		if (this.open.get(path) === o) this.open.delete(path);
+		o.close();
+	}
+
+	/** Close everything. For when the plugin is switched off. */
+	destroy(): void {
+		for (const [path, o] of Array.from(this.open)) this.shut(path, o);
+	}
+
+	private queued<T>(job: () => Promise<T>): Promise<T> {
+		const next = this.line.then(job, job);
+		this.line = next.catch(() => undefined);
+		return next;
+	}
+
+	private async paint(page: PdfPage, canvas: HTMLCanvasElement, width: number): Promise<void> {
+		const natural = page.getViewport({ scale: 1 });
+		const viewport = page.getViewport({ scale: width / natural.width });
+		canvas.width = Math.round(viewport.width);
+		canvas.height = Math.round(viewport.height);
+		const ctx = canvas.getContext('2d');
+		if (!ctx) throw new Error('no canvas to draw the page on');
+		// A PDF page has no paper of its own.
+		ctx.fillStyle = '#fff';
+		ctx.fillRect(0, 0, canvas.width, canvas.height);
+		// Older versions of PDF.js ask for the context and newer ones for the canvas; given both, each takes its own.
+		await page.render({ canvasContext: ctx, canvas, viewport }).promise;
+		page.cleanup();
+	}
+
+	/**
+	 * Show one page of a PDF in an element, as wide as the element. The page is drawn when
+	 * it is wanted: at once, or, if `lazy`, when the element comes into view, and then let
+	 * go again when it leaves (a notebook shown inside a note may have hundreds of pages
+	 * and nobody looking at most of them).
+	 * @returns what takes it away again
+	 */
+	show(el: HTMLElement, file: TFile, n: number, lazy: boolean): () => void {
+		const box = el.createDiv({ cls: 'foolscap-pdf-page', attr: { alt: PDF_ALT } });
+		const opened = this.take(file);
+		let gone = false;
+		let page: PdfPage | null = null;
+		let canvas: HTMLCanvasElement | null = null;
+		let wanted = !lazy;
+		let drawing = false;
+
+		const say = (text: string): void => {
+			box.empty();
+			box.addClass('is-missing');
+			box.setText(text);
+			box.setAttr('data-ready', '');
+		};
+		const drop = (): void => {
+			if (!canvas) return;
+			// Hand the memory back now rather than when the collector gets round to it.
+			canvas.width = canvas.height = 0;
+			canvas.remove();
+			canvas = null;
+		};
+		const draw = (): void => {
+			if (gone || !page || !wanted || canvas || drawing) return;
+			drawing = true;
+			const fresh = createEl('canvas');
+			const p = page;
+			void this.queued(async () => {
+				if (gone || !wanted) return;
+				await this.paint(p, fresh, PAGE_PX);
+				if (gone || !wanted) {
+					fresh.width = fresh.height = 0;
+					return;
+				}
+				canvas = fresh;
+				box.appendChild(fresh);
+			})
+				.catch(() => say(`Page ${n} of ${file.name} could not be drawn.`))
+				.finally(() => {
+					drawing = false;
+					// Asked for again while a drawing that was no longer wanted was being thrown away.
+					if (wanted && !canvas && !gone) draw();
+				});
+		};
+
+		opened.doc
+			.then(async (doc) => {
+				if (gone) return;
+				if (n < 1 || n > doc.numPages) {
+					say(`${file.name} has no page ${n}.`);
+					return;
+				}
+				page = await doc.getPage(n);
+				if (gone) return;
+				const v = page.getViewport({ scale: 1 });
+				// The page's shape is known before it is drawn, so the card has its size from the start.
+				box.style.aspectRatio = `${v.width} / ${v.height}`;
+				box.setAttr('data-ready', '');
+				draw();
+			})
+			.catch(() => {
+				if (!gone) say(`${file.name} could not be opened.`);
+			});
+
+		const IO = lazy ? (el.win as Window & { IntersectionObserver?: typeof IntersectionObserver }).IntersectionObserver : undefined;
+		const watcher = IO
+			? new IO(
+					(entries: IntersectionObserverEntry[]) => {
+						wanted = entries.some((e) => e.isIntersecting);
+						if (wanted) draw();
+						else drop();
+					},
+					{ rootMargin: '600px' },
+				)
+			: null;
+		if (lazy && !watcher) wanted = true;
+		watcher?.observe(box);
+
+		return () => {
+			gone = true;
+			watcher?.disconnect();
+			drop();
+			box.remove();
+			this.release(file.path, opened);
+		};
+	}
+
+	/** One page as a picture `width` px wide, for an export. Null if the PDF has no such page. */
+	async picture(file: TFile, n: number, width: number): Promise<HTMLCanvasElement | null> {
+		const opened = this.take(file);
 		try {
-			await app.fileManager.trashFile(p.file);
-		} catch {
-			// Already gone, or not ours to remove: leave it.
+			const doc = await opened.doc;
+			if (n < 1 || n > doc.numPages) return null;
+			const page = await doc.getPage(n);
+			const canvas = createEl('canvas');
+			await this.queued(() => this.paint(page, canvas, width));
+			return canvas;
+		} finally {
+			this.release(file.path, opened);
+		}
+	}
+
+	/**
+	 * The shape and the words of every page, without drawing any.
+	 * @param progress called before each page with its number and how many there are
+	 */
+	async facts(file: TFile, progress?: (page: number, of: number) => void): Promise<PdfPageFacts[]> {
+		const opened = this.take(file);
+		try {
+			const doc = await opened.doc;
+			const out: PdfPageFacts[] = [];
+			for (let i = 1; i <= doc.numPages; i++) {
+				progress?.(i, doc.numPages);
+				const page = await doc.getPage(i);
+				const v = page.getViewport({ scale: 1 });
+				out.push({ aspect: v.height / v.width, text: await wordsOf(page) });
+				page.cleanup();
+			}
+			return out;
+		} finally {
+			this.release(file.path, opened);
 		}
 	}
 }

@@ -39,6 +39,9 @@ const ICONS: Record<string, string[]> = {
 	image: ['M3 3h18v18H3z', 'm21 15-5-5L5 21', 'M9 9h.01'],
 	camera: ['M3 7h4l2-3h6l2 3h4v13H3z', 'M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z'],
 	type: ['M4 7V4h16v3', 'M9 20h6', 'M12 4v16'],
+	'rotate-cw': ['M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8', 'M21 3v5h-5'],
+	bookmark: ['m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z'],
+	'eye-off': ['M9.9 5.1A10.4 10.4 0 0 1 12 5c7 0 10 7 10 7a13.2 13.2 0 0 1-1.7 2.7', 'M6.6 6.6A13.5 13.5 0 0 0 2 12s3 7 10 7a9.7 9.7 0 0 0 5.4-1.6', 'm2 2 20 20', 'M14.1 14.1a3 3 0 0 1-4.2-4.2'],
 	'notepad-text': ['M8 2v4', 'M12 2v4', 'M16 2v4', 'M6 4h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', 'M8 10h6', 'M8 14h8', 'M8 18h5'],
 };
 
@@ -161,6 +164,7 @@ const host: SurfaceHost = {
 		return Promise.resolve(`![[Drawing ${extracted.length}]]`);
 	},
 	scrolled: () => void rests.push(surface.scrollY),
+	dim: () => q.get('dim') === '1',
 	full: {
 		on: () => document.body.classList.contains('foolscap-full'),
 		set: (on) => {

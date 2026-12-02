@@ -86,6 +86,12 @@ export interface Card {
 	text?: string;
 }
 
+/** A place kept in the notebook: a tab at the left edge of the page, this far down it. */
+export interface Bookmark {
+	/** mm from the top of the notebook */
+	y: number;
+}
+
 /** What a page of handwriting says, and the ink it was read from. */
 export interface PageText {
 	hash: string;
@@ -96,6 +102,7 @@ export interface Notebook {
 	page: PageSettings;
 	strokes: Stroke[];
 	cards: Card[];
+	bookmarks: Bookmark[];
 	/** Text read from the handwriting, by sheet (0 is the first 297 mm). Never shown on the page. */
 	text: Record<number, PageText>;
 }
@@ -140,7 +147,7 @@ export function sheetCards(pages: readonly { md: string; aspect: number; text?: 
 }
 
 export function emptyNotebook(page: PageSettings): Notebook {
-	return { page: { ...page }, strokes: [], cards: [], text: {} };
+	return { page: { ...page }, strokes: [], cards: [], bookmarks: [], text: {} };
 }
 
 export function boxOf(pts: ArrayLike<number>): Box {
@@ -258,8 +265,9 @@ function decodeStroke(raw: unknown): Stroke | null {
 
 export function serialize(nb: Notebook): string {
 	const strokes = nb.strokes.map((s) => (s.json ??= encodeStroke(s)));
-	const extra: { cards?: unknown; text?: unknown } = {};
+	const extra: { cards?: unknown; marks?: unknown; text?: unknown } = {};
 	if (nb.cards.length) extra.cards = nb.cards.map(cardData);
+	if (nb.bookmarks.length) extra.marks = bookmarkData(nb.bookmarks);
 	if (Object.keys(nb.text).length) extra.text = nb.text;
 	const head = JSON.stringify({ format: FORMAT, version: VERSION, page: nb.page, ...extra });
 	// One stroke per line: a sync conflict or a diff then touches only the strokes that changed.
@@ -273,7 +281,7 @@ export function parse(text: string, defaults: PageSettings): Notebook {
 	if (!raw || typeof raw !== 'object' || (raw as { format?: unknown }).format !== FORMAT) {
 		throw new Error('Not a Foolscap notebook');
 	}
-	const r = raw as { page?: unknown; strokes?: unknown; cards?: unknown; text?: unknown };
+	const r = raw as { page?: unknown; strokes?: unknown; cards?: unknown; marks?: unknown; text?: unknown };
 	const strokes: Stroke[] = [];
 	if (Array.isArray(r.strokes)) {
 		for (const s of r.strokes) {
@@ -281,7 +289,7 @@ export function parse(text: string, defaults: PageSettings): Notebook {
 			if (stroke) strokes.push(stroke);
 		}
 	}
-	return { page: normalizePage(r.page, defaults), strokes, cards: normalizeCards(r.cards), text: normalizeText(r.text) };
+	return { page: normalizePage(r.page, defaults), strokes, cards: normalizeCards(r.cards), bookmarks: normalizeBookmarks(r.marks), text: normalizeText(r.text) };
 }
 
 export function normalizeCards(raw: unknown): Card[] {
@@ -293,6 +301,21 @@ export function normalizeCards(raw: unknown): Card[] {
 		}
 	}
 	return cards;
+}
+
+export const MAX_BOOKMARKS = 200;
+
+/** Bookmarks as the file keeps them: how far down each is, mm. */
+export const bookmarkData = (marks: readonly Bookmark[]): number[] => marks.map((m) => Math.round(m.y * 100) / 100);
+
+export function normalizeBookmarks(raw: unknown): Bookmark[] {
+	const marks: Bookmark[] = [];
+	if (Array.isArray(raw)) {
+		for (const y of raw as unknown[]) {
+			if (typeof y === 'number' && Number.isFinite(y) && y >= 0 && marks.length < MAX_BOOKMARKS) marks.push({ y });
+		}
+	}
+	return marks;
 }
 
 export function normalizeText(raw: unknown): Record<number, PageText> {
@@ -323,6 +346,7 @@ function sameStroke(x: Stroke, y: Stroke): boolean {
 export function comparePages(arrived: Notebook, here: Notebook): 'same' | 'behind' | 'different' {
 	if (arrived.strokes.length > here.strokes.length || arrived.cards.length !== here.cards.length) return 'different';
 	if (JSON.stringify(arrived.page) !== JSON.stringify(here.page)) return 'different';
+	if (JSON.stringify(bookmarkData(arrived.bookmarks)) !== JSON.stringify(bookmarkData(here.bookmarks))) return 'different';
 	for (let i = 0; i < arrived.cards.length; i++) {
 		const x = arrived.cards[i] as Card;
 		const y = here.cards[i] as Card;

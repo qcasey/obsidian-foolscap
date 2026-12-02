@@ -454,7 +454,7 @@ export function buildSelectPopover(node: HTMLElement, surface: Surface): () => v
 	const render = () => {
 		node.replaceChildren();
 		el(node, 'div', 'foolscap-popover-title', 'Lasso');
-		el(node, 'div', 'foolscap-note', 'Draw a loop around writing or cards to take hold of them, or tap a single one. Drag what you hold to move it, or its corner to resize it. Tap elsewhere to let go.');
+		el(node, 'div', 'foolscap-note', 'Draw a loop around writing or cards to take hold of them, or tap a single one. Drag what you hold to move it, its corner to resize it, or the arm that stands off it to turn it. Tap elsewhere to let go.');
 		if (surface.canPaste) {
 			const paste = button(node, 'foolscap-row', null, () => surface.paste());
 			surface.host.icon(paste, 'clipboard-paste');
@@ -488,6 +488,10 @@ export function buildInsertPopover(node: HTMLElement, surface: Surface): () => v
 		el(b, 'span', undefined, item.label);
 	}
 	el(node, 'div', 'foolscap-note', 'Each becomes a card on the page. The pen writes straight over cards; pick one up with the lasso to move, resize or edit it. Tap a link with a finger to follow it.');
+	const mark = button(node, 'foolscap-row', null, () => surface.addBookmark());
+	surface.host.icon(mark, 'bookmark');
+	el(mark, 'span', undefined, 'Bookmark');
+	el(node, 'div', 'foolscap-note', 'A tab at the left edge of the page that keeps a place, and shows as a line in the overview. Drag it up or down with a finger, or with the pen while the lasso is in hand. Tap it to remove it.');
 	return () => undefined;
 }
 

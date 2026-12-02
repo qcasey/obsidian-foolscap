@@ -591,7 +591,7 @@ test('zooming divides the page into tiles that meet exactly', () => {
 
 // ------------------------------------------------------------------ 0.3: Markdown notebooks, lasso, tools
 
-import { bracketSide, copyStroke, inside, lassoed, polyBox, scaleStroke, shiftStroke } from '../src/ink/select';
+import { bracketSide, copyStroke, inside, lassoed, polyBox, rotateStroke, scaleStroke, shiftStroke } from '../src/ink/select';
 import { packLine, packPoints, packStroke, packText, unpackLine, unpackStroke, unpackText } from '../src/model/codec';
 import { hasBlock, locate, NEW_HEAD, readMarkdown, writeMarkdown } from '../src/model/markdown';
 import { comparePages, inkHashes, pdfPageCard, pdfPageOf, sheetCards, type Card, type Notebook } from '../src/model/notebook';
@@ -792,6 +792,63 @@ test('moving ink is exactly undone; scaling and copying leave the original alone
 	const copy = copyStroke(s, 100, 100);
 	assert.equal(copy.pts[0], (s.pts[0] as number) + 100);
 	assert.deepEqual(s.pts, original);
+});
+
+test('turning ink turns its nib with it, comes back after a full turn, and leaves the original alone', () => {
+	const s = stroke('navy', 20, 30);
+	const original = s.pts.slice();
+	const cx = (s.box.minX + s.box.maxX) / 2;
+	const cy = (s.box.minY + s.box.maxY) / 2;
+	const quarter = rotateStroke(s, cx, cy, Math.PI / 2);
+	assert.deepEqual(s.pts, original);
+	assert.equal(s.angle, 40);
+	// A quarter turn clockwise: what ran across now runs down, at the same widths.
+	assert.ok(Math.abs(quarter.box.maxY - quarter.box.minY - (s.box.maxX - s.box.minX)) < 0.05);
+	assert.ok(Math.abs(quarter.box.maxX - quarter.box.minX - (s.box.maxY - s.box.minY)) < 0.05);
+	for (let i = 2; i < original.length; i += 3) assert.equal(quarter.pts[i], original[i]);
+	// Clockwise: the left-hand end, which was level with the middle, is now at the top.
+	assert.ok(Math.abs((quarter.pts[1] as number) / Q - quarter.box.minY) < 0.5 && Math.abs((quarter.pts[0] as number) / Q - cx) < 1);
+	// The nib goes round with the writing. Its angle counts anticlockwise, and half a turn on is the same nib.
+	assert.equal(quarter.angle, -50);
+	assert.equal(rotateStroke(s, cx, cy, Math.PI).angle, 40);
+	assert.equal(rotateStroke(s, cx, cy, -Math.PI / 2).angle, -50);
+	assert.equal(rotateStroke(s, cx, cy, Math.PI / 6).angle, 10);
+	// Four quarter turns: back where it was, to the rounding of a hundredth of a millimetre each time.
+	let round = s;
+	for (let i = 0; i < 4; i++) round = rotateStroke(round, cx, cy, Math.PI / 2);
+	assert.equal(round.angle, 40);
+	for (let i = 0; i < original.length; i++) assert.ok(Math.abs((round.pts[i] as number) - (original[i] as number)) <= 2);
+	// Any angle it lands on is one the file can hold: what is drawn is what is saved.
+	const odd = rotateStroke(s, cx, cy, 1.2345);
+	assert.equal(unpackLine(packLine(odd, undefined), undefined)?.angle, odd.angle);
+	// A round nib has no angle to turn, and a highlight stays a highlight.
+	const dot: Stroke = { ...stroke('hl-pink', 5, 12, 12, true), aspect: 1, angle: 0 };
+	const turnedDot = rotateStroke(dot, 0, 0, 1);
+	assert.equal(turnedDot.angle, 0);
+	assert.equal(turnedDot.hl, true);
+});
+
+test('bookmarks are kept in the note and in the old JSON form, and a notebook without any is written as before', () => {
+	const nb = sampleNotebook();
+	const plain = writeMarkdown(nb, NEW_HEAD);
+	nb.bookmarks.push({ y: 12.5 }, { y: 640 }, { y: 0 });
+	const text = writeMarkdown(nb, NEW_HEAD);
+	const back = readMarkdown(text, DEFAULT_PAGE).notebook;
+	assert.deepEqual(back.bookmarks, [{ y: 12.5 }, { y: 640 }, { y: 0 }]);
+	assert.deepEqual(strip(back), strip(nb));
+	assert.equal(writeMarkdown(back, NEW_HEAD), text);
+	// Still nothing in the ink block for a search to land on.
+	assert.doesNotMatch(text.slice(text.indexOf('```foolscap') + 11, text.indexOf('\n```\n')), /[A-Za-z0-9]/);
+	assert.deepEqual(parse(serialize(nb), DEFAULT_PAGE).bookmarks, nb.bookmarks);
+	// A bookmark moved on another device is a different page; none at all is the file it always was.
+	assert.equal(comparePages(back, nb), 'same');
+	(back.bookmarks[0] as { y: number }).y += 1;
+	assert.equal(comparePages(back, nb), 'different');
+	nb.bookmarks = [];
+	assert.equal(writeMarkdown(nb, NEW_HEAD), plain);
+	assert.deepEqual(readMarkdown(plain, DEFAULT_PAGE).notebook.bookmarks, []);
+	// Rubbish where the bookmarks should be is left out, not kept.
+	assert.deepEqual(parse(JSON.stringify({ format: 'foolscap', version: 1, marks: [5, -1, 'x', null, 7.25] }), DEFAULT_PAGE).bookmarks, [{ y: 5 }, { y: 7.25 }]);
 });
 
 test('a lasso takes what is mostly inside it', () => {

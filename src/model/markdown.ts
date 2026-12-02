@@ -18,9 +18,11 @@
 
 import { packLine, packText, unpackLine, unpackText } from './codec';
 import {
+	bookmarkData,
 	cardData,
 	DEFAULT_PAGE,
 	emptyNotebook,
+	normalizeBookmarks,
 	normalizeCard,
 	normalizePage,
 	pdfPageCard,
@@ -64,7 +66,8 @@ function hidden(text: string): string {
 function blockLines(nb: Notebook): string[] {
 	const hashes: Record<number, string> = {};
 	for (const [sheet, t] of Object.entries(nb.text)) hashes[Number(sheet)] = t.hash;
-	const lines = [`${HEAD_MARK}${packText(JSON.stringify({ v: FORMAT, page: nb.page, read: hashes }))}`];
+	const marks = nb.bookmarks.length ? { marks: bookmarkData(nb.bookmarks) } : {};
+	const lines = [`${HEAD_MARK}${packText(JSON.stringify({ v: FORMAT, page: nb.page, read: hashes, ...marks }))}`];
 	let prev: Stroke | undefined;
 	for (const s of nb.strokes) {
 		lines.push(packLine(s, prev));
@@ -176,11 +179,12 @@ export function readBlock(lines: readonly string[], defaults: PageSettings): { n
 				const card = normalizeCard(data);
 				if (card) cards.push(card);
 			} else if (data && typeof data === 'object') {
-				const d = data as { v?: unknown; page?: unknown; read?: unknown };
+				const d = data as { v?: unknown; page?: unknown; read?: unknown; marks?: unknown };
 				// Better to say so than to open what can be read of it and save the rest away.
 				if (typeof d.v === 'number' && d.v > FORMAT) throw new Error('it was written by a newer version of Foolscap; update the plugin on this device');
 				nb.page = normalizePage(d.page, defaults);
 				if (d.read && typeof d.read === 'object') hashes = d.read as Record<string, unknown>;
+				nb.bookmarks = normalizeBookmarks(d.marks);
 				sawHead = true;
 			}
 		}

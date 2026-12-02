@@ -234,6 +234,8 @@ export interface SurfaceHost {
 	extract?(notebook: Notebook): Promise<string | null>;
 	/** The view moved to another part of the notebook and has come to rest. */
 	scrolled?(): void;
+	/** Is there a button in the toolbar that dims the screen? Off unless the settings say so. */
+	dim?(): boolean;
 	/** Give the notebook the whole window, or give the window back. Absent where there is nothing to hide. */
 	full?: { on(): boolean; set(on: boolean): void };
 }

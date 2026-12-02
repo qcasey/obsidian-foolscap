@@ -41,6 +41,7 @@ export class Toolbar {
 	private readonly leaveFull: HTMLElement | null = null;
 	private shownFull: boolean | null = null;
 	private readonly inkDot: HTMLElement;
+	private readonly dimBtn: HTMLElement;
 	private readonly alertBtn: HTMLElement;
 	private popover: { kind: PopoverKind; node: HTMLElement; anchor: HTMLElement; refresh: () => void } | null = null;
 	private shownPen = '';
@@ -68,6 +69,8 @@ export class Toolbar {
 		tool('eraser', 'Eraser', 'eraser');
 		tool('select', 'Lasso', 'lasso');
 		tool('space', 'Add or remove space', 'move-vertical');
+		this.insertBtn = this.button('Insert', () => this.toggle('insert', this.insertBtn));
+		host.icon(this.insertBtn, 'plus');
 
 		el(this.bar, 'div', 'foolscap-toolbar-sep');
 		this.undoBtn = this.button('Undo', () => surface.undo());
@@ -76,8 +79,6 @@ export class Toolbar {
 		host.icon(this.redoBtn, 'redo-2');
 
 		el(this.bar, 'div', 'foolscap-toolbar-sep');
-		this.insertBtn = this.button('Insert', () => this.toggle('insert', this.insertBtn));
-		host.icon(this.insertBtn, 'plus');
 		this.pageBtn = this.button('Page', () => this.toggle('page', this.pageBtn));
 		host.icon(this.pageBtn, 'notepad-text');
 		this.overviewBtn = this.button('Overview', () => {
@@ -103,6 +104,10 @@ export class Toolbar {
 			if (this.popover?.kind !== kind) this.toggle(kind, this.toolBtns[kind]);
 		});
 		this.inkDot = el(ink, 'span', 'foolscap-ink-dot');
+
+		// Only there when the settings ask for it.
+		this.dimBtn = this.button('Dim the screen', () => surface.dim());
+		host.icon(this.dimBtn, 'eye-off');
 
 		// Only there when the host has something to say about this notebook.
 		this.alertBtn = this.button('Warning', () => host.alert?.()?.open());
@@ -167,6 +172,7 @@ export class Toolbar {
 		setDisabled(this.redoBtn, !this.surface.canRedo);
 		this.inkDot.style.background =
 			t.marker === 'highlighter' ? inkColor(t.highlighter.color, false) : inkColor(t.color, this.root.classList.contains('is-dark-paper'));
+		this.dimBtn.hidden = !this.surface.host.dim?.();
 		const alert = this.surface.host.alert?.() ?? null;
 		this.alertBtn.hidden = !alert;
 		if (alert) this.alertBtn.setAttribute('aria-label', alert.label);
@@ -218,6 +224,12 @@ export class Toolbar {
 		}
 		node.style.left = `${Math.max(8, Math.min(left, root.width - w - 8))}px`;
 		node.style.top = `${top}px`;
+	}
+
+	/** How far in from the left of the view the bar reaches, css px, when it floats there; 0 when it is anywhere else. */
+	get leftReach(): number {
+		if (this.place !== 'left') return 0;
+		return this.bar.getBoundingClientRect().right - this.root.getBoundingClientRect().left;
 	}
 
 	closePopover(): void {

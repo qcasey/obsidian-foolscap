@@ -1365,3 +1365,135 @@ body.foolscap-full .titlebar {
 	color: var(--text-muted);
 	font-size: 13px;
 }
+
+/* ---- turning a selection ---- */
+
+/* The arm stands 30px off the middle of the top edge (ARM in surface.ts), or the bottom edge when there is no paper above. */
+.foolscap-selection-arm {
+	position: absolute;
+	top: -30px;
+	left: 50%;
+	width: 0;
+	height: 30px;
+	border-left: 1.5px solid var(--interactive-accent);
+}
+
+.foolscap-selection-arm.is-below {
+	top: auto;
+	bottom: -30px;
+}
+
+.foolscap-selection-arm[hidden] {
+	display: none;
+}
+
+.foolscap-selection-turn {
+	position: absolute;
+	top: -11px;
+	left: -12px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	box-sizing: border-box;
+	width: 22px;
+	height: 22px;
+	border: 2px solid var(--interactive-accent);
+	border-radius: 50%;
+	background: var(--background-primary);
+	box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+	color: var(--interactive-accent);
+}
+
+.foolscap-selection-arm.is-below .foolscap-selection-turn {
+	top: auto;
+	bottom: -11px;
+}
+
+.foolscap-selection-turn svg {
+	width: 12px;
+	height: 12px;
+	stroke-width: 3;
+}
+
+/* ---- bookmarks ---- */
+
+/* A tab at the left edge of the page; its middle is the place it keeps. The colour is the overview's too (overview.ts). */
+.foolscap-bookmark {
+	position: absolute;
+	left: 0;
+	z-index: 4;
+	display: flex;
+	align-items: center;
+	height: 36px;
+	margin-top: -18px;
+	touch-action: none;
+	cursor: ns-resize;
+}
+
+/* As long as the surface says (it is longer where a toolbar lies over the edge of the page), with a point 10px deep. */
+.foolscap-bookmark-tab {
+	width: var(--foolscap-bookmark, 34px);
+	height: 20px;
+	background: #e5484d;
+	clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%);
+	filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+}
+
+.foolscap-bookmark.is-dragging .foolscap-bookmark-tab,
+.foolscap-bookmark.is-open .foolscap-bookmark-tab {
+	width: calc(var(--foolscap-bookmark, 34px) + 10px);
+}
+
+/* While it is dragged, a line across the page shows the place it will keep. */
+.foolscap-bookmark.is-dragging::after {
+	content: '';
+	position: absolute;
+	top: 50%;
+	left: 0;
+	width: 100vw;
+	border-top: 1.5px dashed #e5484d;
+	pointer-events: none;
+}
+
+.foolscap-bookmark-remove {
+	display: none;
+	align-items: center;
+	justify-content: center;
+	width: 36px;
+	height: 36px;
+	margin-left: 6px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 10px;
+	background: var(--background-primary);
+	box-shadow: 0 4px 18px rgba(0, 0, 0, 0.18);
+	color: var(--text-muted);
+}
+
+.foolscap-bookmark.is-open .foolscap-bookmark-remove {
+	display: flex;
+}
+
+.foolscap-bookmark-remove svg {
+	width: 18px;
+	height: 18px;
+}
+
+/* ---- the screen dimmed ---- */
+
+/* Over the whole window, the app's own bars included, until it is touched. */
+.foolscap-dim {
+	position: fixed;
+	inset: 0;
+	z-index: 10000;
+	display: flex;
+	align-items: flex-end;
+	justify-content: center;
+	padding-bottom: 12vh;
+	background: rgba(0, 0, 0, 0.95);
+	color: rgba(255, 255, 255, 0.25);
+	font-size: 13px;
+	touch-action: none;
+	user-select: none;
+	-webkit-user-select: none;
+	cursor: pointer;
+}

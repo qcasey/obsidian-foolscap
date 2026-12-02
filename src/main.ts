@@ -420,6 +420,7 @@ export default class FoolscapPlugin extends Plugin {
 				return { place, slot: place === 'header' ? view.headerSlot() : null };
 			},
 			full: { on: () => this.full, set: (on) => this.setFull(on) },
+			dim: () => this.settings.dimButton,
 			alert: () => {
 				const path = sourcePath();
 				if (!this.settings.sizeWarning || view.bytes < SIZE_WARNING || (this.settings.snoozed[path] ?? 0) > Date.now()) return null;
@@ -535,7 +536,7 @@ export default class FoolscapPlugin extends Plugin {
 			await navigator.clipboard.writeText(text);
 			new Notice('Diagnostics copied.');
 		} catch {
-			new TextModal(this.app, { page: s.page, strokes: [], cards: [], text: {} }, text).open();
+			new TextModal(this.app, { page: s.page, strokes: [], cards: [], bookmarks: [], text: {} }, text).open();
 		}
 	}
 

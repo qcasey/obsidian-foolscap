@@ -28,6 +28,8 @@ export interface FoolscapSettings extends ReaderSettings {
 	toolbar: ToolbarPlace;
 	/** Where it goes in full screen, where there is no title bar */
 	toolbarFull: ToolbarPlace;
+	/** Put a button in the toolbar that dims the screen */
+	dimButton: boolean;
 	/** Read changed pages on their own once the pen has rested, rather than only on command */
 	autoRead: boolean;
 	/** Show a warning sign in the toolbar of a notebook that is nearing the size a sync service will take */
@@ -59,6 +61,7 @@ export function normalizeSettings(raw: unknown): FoolscapSettings {
 		toolbar: r.toolbar === 'header' || FLOATING.includes(r.toolbar as ToolbarPlace) ? (r.toolbar as ToolbarPlace) : 'left',
 		// Until one is chosen, full screen keeps the bar where it floats already, or at the left if it lives in the title bar.
 		toolbarFull: FLOATING.includes(r.toolbarFull as ToolbarPlace) ? (r.toolbarFull as ToolbarPlace) : FLOATING.includes(r.toolbar as ToolbarPlace) ? (r.toolbar as ToolbarPlace) : 'left',
+		dimButton: r.dimButton === true,
 		autoRead: r.autoRead !== false,
 		sizeWarning: r.sizeWarning === true,
 		snoozed: normalizeSnoozed(r.snoozed),
@@ -133,6 +136,17 @@ export class FoolscapSettingTab extends PluginSettingTab {
 						save();
 						this.plugin.refreshViews();
 					}),
+			);
+
+		new Setting(containerEl)
+			.setName('Dim button')
+			.setDesc('Adds a button to the toolbar that darkens the whole window, so nothing on it can be read, until the screen is tapped again.')
+			.addToggle((t) =>
+				t.setValue(s.dimButton).onChange((v) => {
+					s.dimButton = v;
+					save();
+					this.plugin.refreshViews();
+				}),
 			);
 
 		new Setting(containerEl).setName('Paper for new notebooks').setHeading();

@@ -91,6 +91,34 @@ export function scaleStroke(s: Stroke, ox: number, oy: number, k: number): Strok
 	return out;
 }
 
+/**
+ * The stroke turned about (ox, oy) mm by `turn` radians, clockwise as the page is seen.
+ * A broad nib turns with the writing, to the tenth of a degree the file keeps.
+ */
+export function rotateStroke(s: Stroke, ox: number, oy: number, turn: number): Stroke {
+	const qx = ox * Q;
+	const qy = oy * Q;
+	const cos = Math.cos(turn);
+	const sin = Math.sin(turn);
+	const pts = s.pts.slice();
+	for (let i = 0; i + 2 < pts.length; i += 3) {
+		const dx = (pts[i] as number) - qx;
+		const dy = (pts[i + 1] as number) - qy;
+		pts[i] = Math.round(qx + dx * cos - dy * sin);
+		pts[i + 1] = Math.round(qy + dx * sin + dy * cos);
+	}
+	// A nib's angle counts the other way round, and a nib half a turn round is the same nib.
+	let angle = s.angle;
+	if (s.aspect <= 0.995) {
+		angle = Math.round((s.angle - (turn * 180) / Math.PI) * 10) / 10;
+		angle -= Math.floor((angle + 90) / 180) * 180;
+		angle = Math.round(angle * 10) / 10;
+	}
+	const out: Stroke = { color: s.color, aspect: s.aspect, angle, pts, box: boxOf(pts) };
+	if (s.hl) out.hl = true;
+	return out;
+}
+
 export function copyCard(c: Card, dx = 0, dy = 0): Card {
 	return { x: c.x + dx, y: c.y + dy, w: c.w, md: c.md, h: c.h, ...(c.text ? { text: c.text } : {}) };
 }

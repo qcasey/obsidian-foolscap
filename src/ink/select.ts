@@ -92,7 +92,7 @@ export function scaleStroke(s: Stroke, ox: number, oy: number, k: number): Strok
 }
 
 export function copyCard(c: Card, dx = 0, dy = 0): Card {
-	return { x: c.x + dx, y: c.y + dy, w: c.w, md: c.md, h: c.h };
+	return { x: c.x + dx, y: c.y + dy, w: c.w, md: c.md, h: c.h, ...(c.text ? { text: c.text } : {}) };
 }
 
 /**

@@ -23,6 +23,7 @@ node dev/checks/basics.mjs
 | `hover-copies` | Copies made under a hovering pencil are never used stale. |
 | `told-pen` | `foolscap.pen()`, the door for a native shell (see `dev/HANDOVER.md`). |
 | `lasso-ways` | A `[` takes the lines beside it, a finger moves what the lasso holds, a selection held at the edge carries the page, the Let go button, full screen on and off. |
+| `far-cards` | A notebook of 120 picture pages keeps only the few near the view in the page; heights, words and ink over them survive the coming and going. |
 | `rig-shim` | The page-side half of the native test rig (`dev/rig`): told strokes land once, the web view's own pen is stopped over the page only. |
 | `redraw-toolbar-pdf`, `extract-size-scroll`, `picture-ruling`, `link-width`, `pen-settings-shot` | Page features, each named for what it covers. |
 

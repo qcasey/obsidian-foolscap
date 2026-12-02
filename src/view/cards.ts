@@ -2,6 +2,10 @@
 // element laid over the paper and rendered by the host (Obsidian's own renderer in the
 // app), so a link in a card is a real link and an embed a real embed.
 //
+// Only the cards near the view are in the page at any time. A notebook made from a long
+// document has a picture on every sheet, and a tablet cannot hold hundreds of those at
+// once. A card that is away keeps its place and its size, which is why its height is saved.
+//
 // Cards never take the pen. They ignore every pointer, so writing goes straight
 // through to the page; the surface works out for itself when a tap lands on one.
 
@@ -19,6 +23,12 @@ interface Mounted {
 	pictures: string;
 }
 
+/** How far outside the view, mm, a card stays in the page: about two sheets either way, so a quick scroll finds it there. */
+const KEEP = 600;
+
+/** A card that is one picture and nothing else. Until the picture has arrived its element is only a sliver. */
+const pictureOnly = (md: string): boolean => /^!\[\[[^\]\n]+\]\]$/.test(md.trim());
+
 /** A card that is one link and nothing else: it is as wide as the link's words, not as wide as a card. */
 const linkOnly = (md: string): boolean => /^(\[\[[^\]\n]+\]\]|\[[^\]\n]*\]\([^)\n]+\))$/.test(md.trim());
 
@@ -28,6 +38,14 @@ export class CardLayer {
 	private readonly byNode = new WeakMap<Element, Card>();
 	private sx = 1;
 	private top: (y: number) => number = (y) => y;
+	private cards: readonly Card[] = [];
+	/** The stretch of the notebook in view, mm. Everything, until someone says. */
+	private from = -Infinity;
+	private to = Infinity;
+	/** Cards the lasso holds: they stay in the page wherever the view goes. */
+	private readonly held = new Set<Card>();
+	/** Where each card's pictures were when last seen, kept while the card is away */
+	private readonly seen = new WeakMap<Card, string>();
 
 	constructor(
 		private readonly parent: HTMLElement,
@@ -44,7 +62,9 @@ export class CardLayer {
 						const node = e.target as HTMLElement;
 						const h = node.offsetHeight / CARD_PX;
 						let changed = false;
-						if (h > 0 && Math.abs(h - (card.h ?? 0)) > 0.05) {
+						// A picture that has been here before and is on its way back: the sliver it is for now is not its size.
+						const arriving = h < (card.h ?? 0) && pictureOnly(card.md) && !Array.from(node.querySelectorAll('img')).some((img) => img.complete && img.naturalHeight > 0);
+						if (h > 0 && !arriving && Math.abs(h - (card.h ?? 0)) > 0.05) {
 							card.h = h;
 							changed = true;
 						}
@@ -59,8 +79,9 @@ export class CardLayer {
 						}
 						const m = this.mounted.get(card);
 						const pictures = JSON.stringify(this.pictureRects(node));
-						if (m && m.pictures !== pictures) {
+						if (m && m.pictures !== pictures && !(arriving && pictures === '[]')) {
 							m.pictures = pictures;
+							this.seen.set(card, pictures);
 							changed = true;
 						}
 						if (changed) this.resized(card);
@@ -69,15 +90,20 @@ export class CardLayer {
 			: null;
 	}
 
-	/** Bring the elements in line with the cards there are, at the current page scale. */
-	sync(cards: readonly Card[], sx: number, top: (y: number) => number): void {
+	/**
+	 * Bring the elements in line with the cards there are, at the current page scale.
+	 * `from` and `to` are the stretch of the notebook in view, mm; left out, it is as it was.
+	 */
+	sync(cards: readonly Card[], sx: number, top: (y: number) => number, from = this.from, to = this.to): void {
 		this.sx = sx;
 		this.top = top;
+		this.cards = cards;
+		this.from = from;
+		this.to = to;
 		const live = new Set(cards);
+		for (const card of Array.from(this.held)) if (!live.has(card)) this.held.delete(card);
 		for (const [card, m] of this.mounted) {
-			if (!live.has(card)) {
-				this.unmount(card, m);
-			}
+			if (!live.has(card) || !this.near(card)) this.unmount(card, m);
 		}
 		for (const card of cards) {
 			let m = this.mounted.get(card);
@@ -86,15 +112,32 @@ export class CardLayer {
 				m = undefined;
 			}
 			if (!m) {
+				if (!this.near(card)) continue;
 				const node = el(this.parent, 'div', 'foolscap-card markdown-rendered');
 				node.classList.toggle('is-link', linkOnly(card.md));
-				m = { node, md: card.md, dispose: this.render(node, card.md), pictures: '[]' };
+				node.classList.toggle('is-selected', this.held.has(card));
+				m = { node, md: card.md, dispose: this.render(node, card.md), pictures: this.seen.get(card) ?? '[]' };
 				this.mounted.set(card, m);
 				this.byNode.set(node, card);
 				this.observer?.observe(node);
 			}
 			this.place(card, card.x, card.y, card.w);
 		}
+	}
+
+	/** The view moved: this stretch of the notebook, mm, is what can be seen now. */
+	view(from: number, to: number): void {
+		if (from === this.from && to === this.to) return;
+		this.from = from;
+		this.to = to;
+		// Most of the time nothing comes or goes, and there is nothing to do.
+		if (this.cards.some((c) => this.mounted.has(c) !== this.near(c))) this.sync(this.cards, this.sx, this.top);
+	}
+
+	/** Should this card be in the page? One whose height is not known has to be, to be measured. */
+	private near(card: Card): boolean {
+		if (!card.h || this.held.has(card)) return true;
+		return card.y + card.h >= this.from - KEEP && card.y <= this.to + KEEP;
 	}
 
 	private unmount(card: Card, m: Mounted): void {
@@ -141,12 +184,14 @@ export class CardLayer {
 	 * through too, so the surface leaves the ruling out there.
 	 */
 	pictures(card: Card): { minX: number; minY: number; maxX: number; maxY: number }[] {
-		const m = this.mounted.get(card);
-		if (!m || m.pictures === '[]') return [];
-		return (JSON.parse(m.pictures) as number[][]).map(([x = 0, y = 0, w = 0, h = 0]) => ({ minX: card.x + x, minY: card.y + y, maxX: card.x + x + w, maxY: card.y + y + h }));
+		const pictures = this.mounted.get(card)?.pictures ?? this.seen.get(card) ?? '[]';
+		if (pictures === '[]') return [];
+		return (JSON.parse(pictures) as number[][]).map(([x = 0, y = 0, w = 0, h = 0]) => ({ minX: card.x + x, minY: card.y + y, maxX: card.x + x + w, maxY: card.y + y + h }));
 	}
 
 	mark(card: Card, selected: boolean): void {
+		if (selected) this.held.add(card);
+		else this.held.delete(card);
 		this.mounted.get(card)?.node.classList.toggle('is-selected', selected);
 	}
 

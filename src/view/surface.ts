@@ -559,7 +559,7 @@ export class Surface {
 		this.bands = Math.max(this.bands, this.inkBands());
 		this.sizeColumn();
 		this.syncTiles();
-		this.cards.sync(this.notebook.cards, L.sx, (y) => L.toCss(y));
+		this.cards.sync(this.notebook.cards, L.sx, (y) => L.toCss(y), ...this.seenMm());
 		this.refloat();
 		this.toolbar.refresh();
 		this.overview?.invalidate(true);
@@ -607,9 +607,17 @@ export class Surface {
 		return true;
 	}
 
+	/** The stretch of the notebook in the view, mm from its top. */
+	private seenMm(): [number, number] {
+		const sc = this.scroller;
+		if (!this.paneWidth) return [0, PAGE_H];
+		return [this.layout.toDocNear(sc.scrollTop), this.layout.toDocNear(sc.scrollTop + sc.clientHeight)];
+	}
+
 	private syncTiles(): void {
 		if (this.destroyed || !this.paneWidth) return;
 		this.grow();
+		this.cards.view(...this.seenMm());
 		const L = this.layout;
 		const sc = this.scroller;
 		const viewH = sc.clientHeight;
@@ -986,7 +994,7 @@ export class Surface {
 			this.sizeColumn();
 		}
 		const L = this.layout;
-		this.cards.sync(this.notebook.cards, L.sx, (y) => L.toCss(y));
+		this.cards.sync(this.notebook.cards, L.sx, (y) => L.toCss(y), ...this.seenMm());
 		this.syncPictures();
 		this.toolbar.refresh();
 		this.overview?.invalidate();

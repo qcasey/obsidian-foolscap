@@ -80,8 +80,10 @@ export interface Card {
 	y: number;
 	w: number;
 	md: string;
-	/** Measured height, mm. Not saved. */
+	/** Height, mm, as last measured on screen. Saved, so a card that is not on screen still has its size. */
 	h?: number;
+	/** Words that go with the card but are not shown: what a picture of a printed page says. Kept so that search finds them. */
+	text?: string;
 }
 
 /** What a page of handwriting says, and the ink it was read from. */
@@ -107,14 +109,16 @@ const VERSION = 1;
  * The pages of a document as cards down a notebook in the pages layout, each the full width
  * of the page: one to a sheet, from the top of it. A page too tall for a sheet runs on over
  * the next, and what follows starts on the first sheet clear of it.
- * @param pages each page's Markdown (a picture of it) and its height over its width
+ * @param pages each page's Markdown (a picture of it), its height over its width, and its words if they are known
  */
-export function sheetCards(pages: readonly { md: string; aspect: number }[]): Card[] {
+export function sheetCards(pages: readonly { md: string; aspect: number; text?: string }[]): Card[] {
 	const cards: Card[] = [];
 	let sheet = 0;
 	for (const p of pages) {
 		const h = Math.round(PAGE_W * p.aspect * 100) / 100;
-		cards.push({ x: 0, y: sheet * PAGE_H, w: PAGE_W, md: p.md, h });
+		const card: Card = { x: 0, y: sheet * PAGE_H, w: PAGE_W, md: p.md, h };
+		if (p.text?.trim()) card.text = p.text.trim();
+		cards.push(card);
 		sheet += Math.max(1, Math.ceil((h - 0.5) / PAGE_H));
 	}
 	return cards;
@@ -164,7 +168,10 @@ export function normalizeCard(raw: unknown): Card | null {
 	const y = num(r.y);
 	const w = num(r.w);
 	if (x === null || y === null || w === null || typeof r.md !== 'string') return null;
-	return { x: Math.min(PAGE_W - CARD_MIN_W, Math.max(0, x)), y: Math.max(0, y), w: Math.min(PAGE_W, Math.max(CARD_MIN_W, w)), md: r.md };
+	const card: Card = { x: Math.min(PAGE_W - CARD_MIN_W, Math.max(0, x)), y: Math.max(0, y), w: Math.min(PAGE_W, Math.max(CARD_MIN_W, w)), md: r.md };
+	const h = num(r.h);
+	if (h !== null && h > 0) card.h = h;
+	return card;
 }
 
 export const cardData = (c: Card): Pick<Card, 'x' | 'y' | 'w' | 'md'> => ({ x: c.x, y: c.y, w: c.w, md: c.md });

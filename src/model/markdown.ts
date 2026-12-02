@@ -7,12 +7,14 @@
 //      plugin to open it as a notebook) and anything else you put there. Kept as it is.
 //   2. A `foolscap` code block holding the ink (see codec.ts). Embedding the note in
 //      another shows this block, drawn.
-//   3. A comment, hidden wherever the note is shown, holding the text of the cards and
-//      the text read from the handwriting. Search finds a notebook through it, and the
-//      links in it are the notebook's links: they appear as backlinks on their targets.
+//   3. A comment, hidden wherever the note is shown, holding the text of the cards, the
+//      words of any printed pages among them, and the text read from the handwriting.
+//      Search finds a notebook through it, and the links in it are the notebook's links:
+//      they appear as backlinks on their targets.
 //
-// The comment is rewritten from the cards on every save. The handwriting text in it is
-// the one copy there is, so a misread word can be corrected by editing it there.
+// The comment is rewritten from the cards on every save. The printed words and the
+// handwriting text in it are the one copy there is, so a misread word can be corrected by
+// editing it there.
 
 import { packLine, packText, unpackLine, unpackText } from './codec';
 import {
@@ -33,6 +35,8 @@ const OPEN = '```foolscap';
 const CLOSE = '```';
 /** Starts the handwriting text, and each sheet of it. Marks only, so no search lands on them. */
 const TEXT_START = '::::';
+/** Starts the words of printed pages, card by card (numbered as the cards are, from 1). */
+const PRINT_START = ':::';
 const SHEET_MARK = /^:: (\d+) ::$/;
 
 /**
@@ -64,7 +68,7 @@ function blockLines(nb: Notebook): string[] {
 		lines.push(packLine(s, prev));
 		prev = s;
 	}
-	for (const c of nb.cards) lines.push(`>${packText(JSON.stringify(cardData(c)))}`);
+	for (const c of nb.cards) lines.push(`>${packText(JSON.stringify(c.h ? { ...cardData(c), h: Math.round(c.h * 100) / 100 } : cardData(c)))}`);
 	return lines;
 }
 
@@ -79,9 +83,14 @@ export function writeMarkdown(nb: Notebook, head: string): string {
 		.map(([sheet, t]) => ({ sheet: Number(sheet), text: hidden(t.text) }))
 		.filter((t) => t.text)
 		.sort((a, b) => a.sheet - b.sheet);
-	if (!cards.length && !sheets.length) return out;
+	const print = nb.cards.map((c, i) => ({ card: i, text: hidden(c.text ?? '') })).filter((t) => t.text);
+	if (!cards.length && !sheets.length && !print.length) return out;
 	out += '\n%%\n';
 	if (cards.length) out += `${cards.join('\n\n')}\n`;
+	if (print.length) {
+		out += `${PRINT_START}\n`;
+		for (const t of print) out += `:: ${t.card + 1} ::\n${t.text}\n`;
+	}
 	if (sheets.length) {
 		out += `${TEXT_START}\n`;
 		for (const t of sheets) out += `:: ${t.sheet + 1} ::\n${t.text}\n`;
@@ -111,11 +120,11 @@ export function hasBlock(text: string): boolean {
 	return /^```foolscap[ \t]*\r?$/m.test(text);
 }
 
-/** The handwriting text in the comment, by sheet. */
-function readSheets(tail: string): Map<number, string> {
+/** A numbered section of the comment: the handwriting text by sheet, or the printed words by card. */
+function readSection(tail: string, mark: string): Map<number, string> {
 	const out = new Map<number, string>();
 	const lines = tail.split(/\r?\n/);
-	const start = lines.lastIndexOf(TEXT_START);
+	const start = lines.lastIndexOf(mark);
 	if (start < 0) return out;
 	let sheet = -1;
 	let buf: string[] = [];
@@ -125,11 +134,11 @@ function readSheets(tail: string): Map<number, string> {
 	};
 	for (let i = start + 1; i < lines.length; i++) {
 		const line = lines[i] as string;
-		if (line.trim() === '%%') break;
-		const mark = SHEET_MARK.exec(line);
-		if (mark) {
+		if (line.trim() === '%%' || line === TEXT_START) break;
+		const numbered = SHEET_MARK.exec(line);
+		if (numbered) {
 			flush();
-			sheet = Number(mark[1]) - 1;
+			sheet = Number(numbered[1]) - 1;
 		} else {
 			buf.push(line);
 		}
@@ -188,7 +197,11 @@ export function readMarkdown(text: string, defaults: PageSettings): { notebook: 
 	const parts = split(text);
 	if (!parts) return { notebook: emptyNotebook(defaults), head: text.trim() ? `${text.trimEnd()}\n\n` : NEW_HEAD };
 	const { notebook, hashes } = readBlock(parts.block, defaults);
-	const sheets = readSheets(parts.tail);
+	const sheets = readSection(parts.tail, TEXT_START);
+	for (const [card, text] of readSection(parts.tail, PRINT_START)) {
+		const c = notebook.cards[card];
+		if (c && text) c.text = text;
+	}
 	const read: Record<number, PageText> = {};
 	for (const [k, hash] of Object.entries(hashes)) {
 		const sheet = Number(k);
@@ -211,6 +224,15 @@ export function locate(text: string, offset: number): { sheet?: number; card?: n
 		for (let i = before.length - 1; i > start; i--) {
 			const mark = SHEET_MARK.exec(before[i] as string);
 			if (mark) return { sheet: Number(mark[1]) - 1 };
+		}
+		return {};
+	}
+	// In the words of a printed page: the card it is a picture of.
+	const print = before.lastIndexOf(PRINT_START);
+	if (print >= 0) {
+		for (let i = before.length - 1; i > print; i--) {
+			const mark = SHEET_MARK.exec(before[i] as string);
+			if (mark) return { card: Number(mark[1]) - 1 };
 		}
 		return {};
 	}

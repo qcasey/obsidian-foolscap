@@ -25,7 +25,7 @@ import { importNoteful, type ImportReport } from './import/noteful';
 import { hasBlock, NEW_HEAD, PROPERTY, readBlock, readMarkdown, writeMarkdown } from './model/markdown';
 import { emptyNotebook, parse, sheetCards, type Notebook } from './model/notebook';
 import { askConvertPdf, editMarkdown, ImportModal, isPdf, pickFile, pickFiles, pickLink, pickPhoto, SizeModal, TextModal } from './obsidian/modals';
-import { MAX_PDF_PAGES, PDF_ALT, pdfToPictures } from './obsidian/pdf';
+import { MAX_PDF_PAGES, PDF_ALT, pdfToPictures, removePictures, type PdfPicture } from './obsidian/pdf';
 import { NotebookView } from './obsidian/notebook-view';
 import { Reading } from './obsidian/reading';
 import { paperLook } from './paper/paper';
@@ -651,21 +651,35 @@ export default class FoolscapPlugin extends Plugin {
 		const choice = await askConvertPdf(this.app, file.name, MAX_PDF_PAGES);
 		if (!choice) return;
 		const notice = new Notice(`Making a notebook of ${file.name}…`, 0);
+		// Pictures made for a notebook that does not yet exist: taken away again if it never does.
+		let loose: PdfPicture[] = [];
+		let made: TFile | null = null;
 		try {
 			const dir = file.parent?.path ?? '';
 			const path = this.freePath(dir === '/' ? '' : dir, file.basename, 'md');
-			const { pages, total } = await pdfToPictures(this.app, await this.app.vault.readBinary(file), file.name, path);
+			const { pages, total } = await pdfToPictures(this.app, await this.app.vault.readBinary(file), file.name, path, (page, of) =>
+				notice.setMessage(`Making a notebook of ${file.name}: page ${page} of ${of}…`),
+			);
+			loose = pages;
 			if (!pages.length) throw new Error('it has no pages');
 			// Plain paper in sheets: the document brings its own lines, and a page is a sheet.
 			const notebook = emptyNotebook({ ...this.settings.page, layout: 'pages', ruling: 'blank' });
-			notebook.cards = sheetCards(pages.map((p) => ({ md: `![[${this.app.metadataCache.fileToLinktext(p.file, path)}|${PDF_ALT}]]`, aspect: p.aspect })));
-			const made = await this.app.vault.create(path, writeMarkdown(notebook, NEW_HEAD));
+			notebook.cards = sheetCards(pages.map((p) => ({ md: `![[${this.app.metadataCache.fileToLinktext(p.file, path)}|${PDF_ALT}]]`, aspect: p.aspect, text: p.text })));
+			made = await this.app.vault.create(path, writeMarkdown(notebook, NEW_HEAD));
+			loose = [];
 			await this.app.workspace.getLeaf('tab').setViewState({ type: VIEW_TYPE, state: { file: made.path }, active: true });
 			const short = total > pages.length;
 			if (short) new Notice(`${file.name} has ${total} pages. The first ${pages.length} are in the notebook${choice.discard ? ', and the PDF has been kept' : ''}.`, 10000);
 			else if (choice.discard) await this.app.fileManager.trashFile(file);
 		} catch (e) {
-			new Notice(`Could not make a notebook of ${file.name}: ${e instanceof Error ? e.message : String(e)}`, 10000);
+			await removePictures(this.app, loose);
+			const why = e instanceof Error ? e.message : String(e);
+			new Notice(
+				made
+					? `The notebook ${made.basename} was made, but something went wrong after that: ${why}. The PDF has been kept.`
+					: `Could not make a notebook of ${file.name}: ${why}. Nothing was left behind, and the PDF is as it was.`,
+				10000,
+			);
 		} finally {
 			notice.hide();
 		}

@@ -493,6 +493,36 @@ test('the pages of a document go one to a sheet, full width, and a tall one take
 	assert.deepEqual(sheetCards([]), []);
 });
 
+test('a card keeps its height and a printed page its words in the note, and search lands on the page', () => {
+	const nb = emptyNotebook(DEFAULT_PAGE);
+	nb.cards = sheetCards([
+		{ md: '![[doc p1.png|pdf page]]', aspect: 1.4, text: 'Shopping\nmilk  eggs\n:: 2 ::\nflour %% and more' },
+		{ md: '![[doc p2.png|pdf page]]', aspect: 1.4 },
+		{ md: '![[doc p3.png|pdf page]]', aspect: 1.4, text: 'Sudoku number seven' },
+	]);
+	nb.cards.push({ x: 10, y: 900, w: 60, md: 'a note to self' });
+	nb.text = { 0: { hash: 'h0', text: 'handwritten on the first sheet' } };
+	const note = writeMarkdown(nb, NEW_HEAD);
+	const back = readMarkdown(note, DEFAULT_PAGE).notebook;
+	assert.deepEqual(back.cards.map((c) => c.h), [294, 294, 294, undefined]);
+	assert.equal(back.cards[0]?.text, 'Shopping\nmilk  eggs\n :: 2 ::\nflour % % and more', 'kept, with anything that looks like a mark made harmless');
+	assert.equal(back.cards[1]?.text, undefined);
+	assert.equal(back.cards[2]?.text, 'Sudoku number seven');
+	assert.equal(back.text[0]?.text, 'handwritten on the first sheet');
+	// The words are in the note once, in plain sight of search, and not again inside the ink block.
+	assert.equal(note.split('Sudoku number seven').length - 1, 1);
+	assert.deepEqual(locate(note, note.indexOf('Sudoku number')), { card: 2 });
+	assert.deepEqual(locate(note, note.indexOf('milk')), { card: 0 });
+	assert.deepEqual(locate(note, note.indexOf('a note to self')), { card: 3 });
+	assert.deepEqual(locate(note, note.indexOf('handwritten on')), { sheet: 0 });
+	// Saved again from what was read, it is the same note.
+	assert.equal(writeMarkdown(back, NEW_HEAD), note);
+	// A notebook with no printed pages is written as it always was.
+	const plain = emptyNotebook(DEFAULT_PAGE);
+	plain.cards = [{ x: 10, y: 20, w: 60, md: 'only a card' }];
+	assert.ok(!writeMarkdown(plain, NEW_HEAD).includes('\n:::\n'));
+});
+
 test('the settling tail is long unless another was chosen', () => {
 	assert.equal(defaultTools().tail, 'long');
 	assert.equal(normalizeTools({ tail: 'short' }).tail, 'short');

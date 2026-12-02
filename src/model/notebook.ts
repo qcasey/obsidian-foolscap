@@ -103,6 +103,23 @@ export const CARD_MIN_W = 12;
 const FORMAT = 'foolscap';
 const VERSION = 1;
 
+/**
+ * The pages of a document as cards down a notebook in the pages layout, each the full width
+ * of the page: one to a sheet, from the top of it. A page too tall for a sheet runs on over
+ * the next, and what follows starts on the first sheet clear of it.
+ * @param pages each page's Markdown (a picture of it) and its height over its width
+ */
+export function sheetCards(pages: readonly { md: string; aspect: number }[]): Card[] {
+	const cards: Card[] = [];
+	let sheet = 0;
+	for (const p of pages) {
+		const h = Math.round(PAGE_W * p.aspect * 100) / 100;
+		cards.push({ x: 0, y: sheet * PAGE_H, w: PAGE_W, md: p.md, h });
+		sheet += Math.max(1, Math.ceil((h - 0.5) / PAGE_H));
+	}
+	return cards;
+}
+
 export function emptyNotebook(page: PageSettings): Notebook {
 	return { page: { ...page }, strokes: [], cards: [], text: {} };
 }

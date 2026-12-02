@@ -23,8 +23,8 @@ import { FILE_EXT, PROTOCOL_ACTION, VIEW_TYPE } from './constants';
 import { exportPdf, exportPng, type ExportHost } from './export/export';
 import { importNoteful, type ImportReport } from './import/noteful';
 import { hasBlock, NEW_HEAD, PROPERTY, readBlock, readMarkdown, writeMarkdown } from './model/markdown';
-import { emptyNotebook, PAGE_W, parse, type Notebook } from './model/notebook';
-import { editMarkdown, ImportModal, isPdf, pickFile, pickFiles, pickLink, pickPhoto, SizeModal, TextModal } from './obsidian/modals';
+import { emptyNotebook, parse, sheetCards, type Notebook } from './model/notebook';
+import { askConvertPdf, editMarkdown, ImportModal, isPdf, pickFile, pickFiles, pickLink, pickPhoto, SizeModal, TextModal } from './obsidian/modals';
 import { MAX_PDF_PAGES, PDF_ALT, pdfToPictures } from './obsidian/pdf';
 import { NotebookView } from './obsidian/notebook-view';
 import { Reading } from './obsidian/reading';
@@ -151,6 +151,16 @@ export default class FoolscapPlugin extends Plugin {
 				return true;
 			},
 		});
+		this.addCommand({
+			id: 'convert-pdf',
+			name: 'Convert this PDF into a notebook',
+			checkCallback: (checking) => {
+				const file = this.app.workspace.getActiveFile();
+				if (!file || !isPdf(file)) return false;
+				if (!checking) void this.convertPdf(file);
+				return true;
+			},
+		});
 		this.addCommand({ id: 'import-noteful', name: 'Import notebooks from Noteful', callback: () => void this.importFromNoteful() });
 		this.addCommand({ id: 'convert-all', name: 'Convert all old-format notebooks to Markdown notebooks', callback: () => void this.convertAll() });
 		this.addCommand({
@@ -196,6 +206,13 @@ export default class FoolscapPlugin extends Plugin {
 							.setTitle('New notebook')
 							.setIcon('notebook-pen')
 							.onClick(() => void this.createNotebook(file.path)),
+					);
+				} else if (file instanceof TFile && isPdf(file)) {
+					menu.addItem((item) =>
+						item
+							.setTitle('Convert into a notebook')
+							.setIcon('notebook-pen')
+							.onClick(() => void this.convertPdf(file)),
 					);
 				} else if (file instanceof TFile && leaf?.view instanceof MarkdownView && this.isNotebook(file.path)) {
 					menu.addItem((item) =>
@@ -524,23 +541,11 @@ export default class FoolscapPlugin extends Plugin {
 	private async insert(kind: InsertKind, view: NotebookView): Promise<string | Inserted[] | null> {
 		const source = view.file?.path ?? '';
 		const link = (file: TFile) => `[[${this.app.metadataCache.fileToLinktext(file, source)}]]`;
-		/** A PDF becomes a picture of each page, each a card the full width of the page to write on. */
-		const pdf = async (data: ArrayBuffer, name: string): Promise<Inserted[] | null> => {
-			const notice = new Notice(`Bringing in ${name}…`, 0);
-			try {
-				const { pages, total } = await pdfToPictures(this.app, data, name, source);
-				if (total > pages.length) new Notice(`${name} has ${total} pages. The first ${MAX_PDF_PAGES} were brought in.`, 8000);
-				return pages.map((p) => ({ md: `![[${this.app.metadataCache.fileToLinktext(p.file, source)}|${PDF_ALT}]]`, w: PAGE_W, h: PAGE_W * p.aspect }));
-			} finally {
-				notice.hide();
-			}
-		};
 		try {
 			if (kind === 'text') return await editMarkdown(this.app, '');
 			if (kind === 'photo') {
 				const picked = await pickPhoto(view.containerEl.doc);
 				if (!picked) return null;
-				if (picked.type === 'application/pdf' || isPdf(picked)) return await pdf(await picked.arrayBuffer(), picked.name);
 				const path = await this.app.fileManager.getAvailablePathForAttachment(picked.name || 'Photo.jpg', source);
 				return `!${link(await this.app.vault.createBinary(path, await picked.arrayBuffer()))}`;
 			}
@@ -552,7 +557,6 @@ export default class FoolscapPlugin extends Plugin {
 			}
 			const file = await pickFile(this.app, 'image');
 			if (!file) return null;
-			if (isPdf(file)) return await pdf(await this.app.vault.readBinary(file), file.name);
 			return `!${link(file)}`;
 		} catch (e) {
 			new Notice(`Could not insert that: ${e instanceof Error ? e.message : String(e)}`);
@@ -637,6 +641,35 @@ export default class FoolscapPlugin extends Plugin {
 	}
 
 	// ---------------------------------------------------------------- files
+
+	/**
+	 * A PDF made into a notebook to write on: a picture of each page, one to a sheet. The
+	 * notebook goes beside the PDF under the same name. The PDF is trashed only if that was
+	 * asked for, the notebook exists, and no page was left behind.
+	 */
+	private async convertPdf(file: TFile): Promise<void> {
+		const choice = await askConvertPdf(this.app, file.name, MAX_PDF_PAGES);
+		if (!choice) return;
+		const notice = new Notice(`Making a notebook of ${file.name}…`, 0);
+		try {
+			const dir = file.parent?.path ?? '';
+			const path = this.freePath(dir === '/' ? '' : dir, file.basename, 'md');
+			const { pages, total } = await pdfToPictures(this.app, await this.app.vault.readBinary(file), file.name, path);
+			if (!pages.length) throw new Error('it has no pages');
+			// Plain paper in sheets: the document brings its own lines, and a page is a sheet.
+			const notebook = emptyNotebook({ ...this.settings.page, layout: 'pages', ruling: 'blank' });
+			notebook.cards = sheetCards(pages.map((p) => ({ md: `![[${this.app.metadataCache.fileToLinktext(p.file, path)}|${PDF_ALT}]]`, aspect: p.aspect })));
+			const made = await this.app.vault.create(path, writeMarkdown(notebook, NEW_HEAD));
+			await this.app.workspace.getLeaf('tab').setViewState({ type: VIEW_TYPE, state: { file: made.path }, active: true });
+			const short = total > pages.length;
+			if (short) new Notice(`${file.name} has ${total} pages. The first ${pages.length} are in the notebook${choice.discard ? ', and the PDF has been kept' : ''}.`, 10000);
+			else if (choice.discard) await this.app.fileManager.trashFile(file);
+		} catch (e) {
+			new Notice(`Could not make a notebook of ${file.name}: ${e instanceof Error ? e.message : String(e)}`, 10000);
+		} finally {
+			notice.hide();
+		}
+	}
 
 	private async createNotebook(folder?: string): Promise<void> {
 		try {

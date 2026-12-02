@@ -477,6 +477,22 @@ test('a lasso left open like a bracket is told from a loop, and says which way i
 	assert.equal(side(run([20, 40], [20, 42])), 0);
 });
 
+test('the pages of a document go one to a sheet, full width, and a tall one takes the sheets it needs', () => {
+	const a4 = 297 / 210;
+	const letter = 11 / 8.5;
+	const cards = sheetCards([
+		{ md: 'a', aspect: a4 },
+		{ md: 'b', aspect: letter },
+		{ md: 'c', aspect: 2 }, // a long receipt: more than one sheet
+		{ md: 'd', aspect: a4 },
+	]);
+	assert.deepEqual(cards.map((c) => c.y), [0, PAGE_H, 2 * PAGE_H, 4 * PAGE_H]);
+	assert.ok(cards.every((c) => c.x === 0 && c.w === PAGE_W));
+	assert.deepEqual(cards.map((c) => c.md), ['a', 'b', 'c', 'd']);
+	assert.ok(Math.abs((cards[1]?.h ?? 0) - PAGE_W * letter) < 0.01);
+	assert.deepEqual(sheetCards([]), []);
+});
+
 test('the settling tail is long unless another was chosen', () => {
 	assert.equal(defaultTools().tail, 'long');
 	assert.equal(normalizeTools({ tail: 'short' }).tail, 'short');
@@ -531,7 +547,7 @@ test('zooming divides the page into tiles that meet exactly', () => {
 import { bracketSide, copyStroke, inside, lassoed, polyBox, scaleStroke, shiftStroke } from '../src/ink/select';
 import { packLine, packPoints, packStroke, packText, unpackLine, unpackStroke, unpackText } from '../src/model/codec';
 import { hasBlock, locate, NEW_HEAD, readMarkdown, writeMarkdown } from '../src/model/markdown';
-import { comparePages, inkHashes, type Card, type Notebook } from '../src/model/notebook';
+import { comparePages, inkHashes, sheetCards, type Card, type Notebook } from '../src/model/notebook';
 import { arrived, stallLines, timed } from '../src/view/stalls';
 import { sameFavorite } from '../src/view/host';
 

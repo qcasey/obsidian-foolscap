@@ -47,8 +47,8 @@ class FilePicker extends FuzzySuggestModal<TFile> {
 
 /** Ask for a file: any note, or any image or PDF. Most recently edited first. */
 export function pickFile(app: App, kind: 'note' | 'image'): Promise<TFile | null> {
-	const files = (kind === 'note' ? app.vault.getMarkdownFiles() : app.vault.getFiles().filter((f) => isImage(f) || isPdf(f))).sort((a, b) => b.stat.mtime - a.stat.mtime);
-	return new Promise((resolve) => new FilePicker(app, files, kind === 'note' ? 'Choose a note' : 'Choose an image or a PDF', resolve).open());
+	const files = (kind === 'note' ? app.vault.getMarkdownFiles() : app.vault.getFiles().filter((f) => isImage(f))).sort((a, b) => b.stat.mtime - a.stat.mtime);
+	return new Promise((resolve) => new FilePicker(app, files, kind === 'note' ? 'Choose a note' : 'Choose an image', resolve).open());
 }
 
 /** Somewhere a link can point: a note, a heading in it, or one block of it. */
@@ -181,11 +181,11 @@ export async function pickLink(app: App, source: string): Promise<string | null>
 	return `${name}#^${id}`;
 }
 
-/** Ask the system for a picture or a PDF (the photo library, camera and Files, on an iPad). */
+/** Ask the system for a picture (the photo library, camera and Files, on an iPad). */
 export function pickPhoto(doc: Document): Promise<File | null> {
 	return new Promise((resolve) => {
 		// In the page, hidden: some browsers only report a cancelled dialog for an input that is attached.
-		const input = doc.body.createEl('input', { type: 'file', attr: { accept: 'image/*,application/pdf' } });
+		const input = doc.body.createEl('input', { type: 'file', attr: { accept: 'image/*' } });
 		input.hide();
 		const done = (file: File | null) => {
 			input.remove();
@@ -297,6 +297,53 @@ export class ImportModal extends Modal {
 
 	onClose(): void {
 		this.contentEl.empty();
+	}
+}
+
+/** Before a PDF is made into a notebook: what will happen, and whether the PDF is to be kept. Resolves to null if called off. */
+export function askConvertPdf(app: App, name: string, most: number): Promise<{ discard: boolean } | null> {
+	return new Promise((resolve) => new ConvertPdfModal(app, name, most, resolve).open());
+}
+
+class ConvertPdfModal extends Modal {
+	private discard = false;
+	private answered = false;
+
+	constructor(
+		app: App,
+		private readonly name: string,
+		private readonly most: number,
+		private readonly done: (choice: { discard: boolean } | null) => void,
+	) {
+		super(app);
+	}
+
+	onOpen(): void {
+		this.setTitle('Convert into a notebook');
+		const el = this.contentEl;
+		el.createEl('p', {
+			text: `A notebook is made beside ${this.name}, with each page of it as a sheet to write and highlight on. The pages are kept as pictures with your attachments, up to ${this.most} of them. What you write is kept in the notebook; nothing is written into the PDF.`,
+		});
+		new Setting(el)
+			.setName('Move the PDF to the trash afterwards')
+			.setDesc('Only once the notebook has been made, and only if every page came across.')
+			.addToggle((t) => t.setValue(this.discard).onChange((v) => (this.discard = v)));
+		new Setting(el)
+			.addButton((b) => b.setButtonText('Cancel').onClick(() => this.close()))
+			.addButton((b) =>
+				b
+					.setButtonText('Convert')
+					.setCta()
+					.onClick(() => {
+						this.answered = true;
+						this.close();
+					}),
+			);
+	}
+
+	onClose(): void {
+		this.contentEl.empty();
+		this.done(this.answered ? { discard: this.discard } : null);
 	}
 }
 

@@ -4,7 +4,7 @@ Written at the end of a long working session, for whoever picks this up next. `C
 
 ## Where it stands
 
-- `master` is at **0.4.14**. 0.4.13 is released. 0.4.14 is committed and not yet pushed or tagged when this was written.
+- `master` is at **0.4.15**. 0.4.14 is released. 0.4.15 is committed and not yet pushed or tagged when this was written.
 - The owner writes with the fountain pen on an iPad Pro with an Apple Pencil, installs through BRAT, and tests by feel. He is part-way through the tests listed under "Being tested now".
 - Nothing from 0.4.4 onward has been confirmed on the iPad except where it says so.
 
@@ -75,6 +75,7 @@ Also: "Compare on the last thing written" (redraws recent strokes each way from 
 - **0.4.12, a list from the owner, none of it yet run inside Obsidian or on the iPad.** Checked in Chrome (`dev/checks/lasso-ways.mjs`) and by unit test: a `[` or `(` lasso takes the lines beside it (`bracketSide`), a finger moves a selection, a selection held at the edge of the view carries the page, a Let go button, full screen. Only type-checked: the Report lag command; other files opening in a new tab when a notebook is in front (a patch on `WorkspaceLeaf.openFile`; going back and forward in a tab's history is left alone); full screen's hiding of the app's own bars (class `foolscap-full` on the body, selectors guessed from the desktop app); the `touchstart` that keeps the page from scrolling under a finger drag. The owner saw a searched note "render lines on top" when opened over a notebook; why was not found, and the new-tab rule sidesteps it.
 - **0.4.13:** the toolbar can also float along the top or bottom, and full screen has a place of its own for it (`toolbarFull`). Seen in Chrome only. It also takes out a strip the height of the status bar that covered the top of the page in full screen on the iPad: the app already keeps clear of the status bar, and 0.4.12 kept clear of it a second time.
 - **0.4.14:** a third handwriting reader, anything that speaks the OpenAI chat API (base URL, optional key, model; no default model). Unit-tested against made-up answers only: no real server has been asked. It sends no length limit and no temperature, because servers disagree on both.
+- **0.4.15, PDFs:** the owner did not want PDFs in Insert, so that is gone (the page still knows how to lay several cards down as sheets, `addSheets`, and nothing in the app calls it now). In its place a PDF's file menu has *Convert into a notebook*: pictures of the pages as sheets in a new notebook beside it, the PDF optionally trashed. Only the laying-out is unit-tested (`sheetCards`); the conversion itself has never run. The 30-page limit stays, and the reason is that every card is in the page all the time (`CardLayer.sync` mounts them all): to lift it, cards far from the view would have to be taken out, and a picture card's height would have to be saved so the page keeps its shape without them.
 - **Asked for and left until full screen has been tried:** blending the app's tab bar and the toolbar better (a shadow, say).
 - Something on the owner's Mac rewrites `manifest.json` in this folder onto one line now and then (the folder may be a live plugin folder). `git checkout manifest.json` before bumping the version.
 

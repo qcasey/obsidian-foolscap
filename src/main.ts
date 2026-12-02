@@ -678,7 +678,10 @@ export default class FoolscapPlugin extends Plugin {
 			if (!facts.length) throw new Error('it has no pages');
 			const link = this.app.metadataCache.fileToLinktext(file, path);
 			// One long plain page: the document brings its own lines and margins, and its pages are whatever size they are.
-			const notebook = emptyNotebook({ ...this.settings.page, layout: 'scroll', ruling: 'blank', margin: false });
+			// White paper, as the pages are, so that nothing shows between them or beside them. By night it is still
+			// whatever night paper is chosen, and the pages are turned to match.
+			const own = this.settings.page;
+			const notebook = emptyNotebook({ ...own, layout: 'scroll', ruling: 'blank', margin: false, paper: own.paper === 'dynamic' ? 'dynamic' : 'white', day: 'white' });
 			notebook.cards = sheetCards(facts.map((f, i) => ({ md: pdfPageCard(link, i + 1), aspect: f.aspect, text: f.text })));
 			const made = await this.app.vault.create(path, writeMarkdown(notebook, NEW_HEAD));
 			await this.app.workspace.getLeaf('tab').setViewState({ type: VIEW_TYPE, state: { file: made.path }, active: true });

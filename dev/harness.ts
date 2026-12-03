@@ -40,6 +40,7 @@ const ICONS: Record<string, string[]> = {
 	camera: ['M3 7h4l2-3h6l2 3h4v13H3z', 'M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z'],
 	type: ['M4 7V4h16v3', 'M9 20h6', 'M12 4v16'],
 	'rotate-cw': ['M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8', 'M21 3v5h-5'],
+	'link-2': ['M9 17H7A5 5 0 0 1 7 7h2', 'M15 7h2a5 5 0 1 1 0 10h-2', 'M8 12h8'],
 	bookmark: ['m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z'],
 	'eye-off': ['M9.9 5.1A10.4 10.4 0 0 1 12 5c7 0 10 7 10 7a13.2 13.2 0 0 1-1.7 2.7', 'M6.6 6.6A13.5 13.5 0 0 0 2 12s3 7 10 7a9.7 9.7 0 0 0 5.4-1.6', 'm2 2 20 20', 'M14.1 14.1a3 3 0 0 1-4.2-4.2'],
 	'notepad-text': ['M8 2v4', 'M12 2v4', 'M16 2v4', 'M6 4h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', 'M8 10h6', 'M8 14h8', 'M8 18h5'],
@@ -79,6 +80,7 @@ const alerts: string[] = [];
 const extracted: Notebook[] = [];
 const rests: number[] = [];
 let nextEdit: string | null = null;
+let nextName: string | null = null;
 
 /** A stand-in for the app's Markdown renderer: links, image embeds and plain words. */
 function renderCard(el: HTMLElement, md: string): () => void {
@@ -185,6 +187,9 @@ const host: SurfaceHost = {
 	},
 	scrolled: () => void rests.push(surface.scrollY),
 	dim: () => q.get('dim') === '1',
+	lightResize: () => q.get('light') === '1',
+	nameBookmark: () => Promise.resolve(nextName),
+	bookmarkLink: (id) => `[[Harness#^${id}]]`,
 	full: {
 		on: () => document.body.classList.contains('foolscap-full'),
 		set: (on) => {
@@ -310,6 +315,9 @@ Object.assign(window, {
 		alerts,
 		extracted,
 		rests,
+		naming: (name: string | null) => {
+			nextName = name;
+		},
 		alerting: (on: boolean) => {
 			alerting = on;
 			surface.refreshTools();

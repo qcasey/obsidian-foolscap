@@ -598,7 +598,7 @@ test('zooming divides the page into tiles that meet exactly', () => {
 import { bracketSide, copyStroke, inside, lassoed, polyBox, rotateStroke, scaleStroke, shiftStroke } from '../src/ink/select';
 import { packLine, packPoints, packStroke, packText, unpackLine, unpackStroke, unpackText } from '../src/model/codec';
 import { hasBlock, locate, NEW_HEAD, readMarkdown, writeMarkdown } from '../src/model/markdown';
-import { comparePages, inkHashes, pdfPageCard, pdfPageOf, sheetCards, type Card, type Notebook } from '../src/model/notebook';
+import { blockOf, bookmarkCount, bookmarkData, bookmarkName, comparePages, inkHashes, nextBookmarkId, pdfPageCard, pdfPageOf, sheetCards, type Bookmark, type Card, type Notebook } from '../src/model/notebook';
 import { arrived, stallLines, timed } from '../src/view/stalls';
 import { sameFavorite } from '../src/view/host';
 
@@ -835,10 +835,16 @@ test('turning ink turns its nib with it, comes back after a full turn, and leave
 test('bookmarks are kept in the note and in the old JSON form, and a notebook without any is written as before', () => {
 	const nb = sampleNotebook();
 	const plain = writeMarkdown(nb, NEW_HEAD);
-	nb.bookmarks.push({ y: 12.5 }, { y: 640 }, { y: 0 });
+	const kept: Bookmark[] = [
+		{ y: 12.5, id: 'mark-1', color: 'red' },
+		{ y: 640, id: 'mark-2', color: 'blue' },
+		{ y: 0, id: 'mark-7', color: 'purple' },
+	];
+	nb.bookmarks.push(...kept.map((m) => ({ ...m })));
+	nb.marked = 7;
 	const text = writeMarkdown(nb, NEW_HEAD);
 	const back = readMarkdown(text, DEFAULT_PAGE).notebook;
-	assert.deepEqual(back.bookmarks, [{ y: 12.5 }, { y: 640 }, { y: 0 }]);
+	assert.deepEqual(back.bookmarks, kept);
 	assert.deepEqual(strip(back), strip(nb));
 	assert.equal(writeMarkdown(back, NEW_HEAD), text);
 	// Still nothing in the ink block for a search to land on.
@@ -849,10 +855,79 @@ test('bookmarks are kept in the note and in the old JSON form, and a notebook wi
 	(back.bookmarks[0] as { y: number }).y += 1;
 	assert.equal(comparePages(back, nb), 'different');
 	nb.bookmarks = [];
+	nb.marked = 0;
 	assert.equal(writeMarkdown(nb, NEW_HEAD), plain);
 	assert.deepEqual(readMarkdown(plain, DEFAULT_PAGE).notebook.bookmarks, []);
 	// Rubbish where the bookmarks should be is left out, not kept.
-	assert.deepEqual(parse(JSON.stringify({ format: 'foolscap', version: 1, marks: [5, -1, 'x', null, 7.25] }), DEFAULT_PAGE).bookmarks, [{ y: 5 }, { y: 7.25 }]);
+	const old = (marks: unknown[]): Bookmark[] => parse(JSON.stringify({ format: 'foolscap', version: 1, marks }), DEFAULT_PAGE).bookmarks;
+	assert.deepEqual(old([5, -1, 'x', null, 7.25]), [
+		{ y: 5, id: 'mark-1', color: 'red' },
+		{ y: 7.25, id: 'mark-2', color: 'red' },
+	]);
+});
+
+test('the name of a bookmark that was removed is never given to another', () => {
+	const nb = sampleNotebook();
+	const add = (): string => {
+		const id = nextBookmarkId(nb.bookmarks, nb.marked);
+		nb.bookmarks.push({ y: 10, id, color: 'red' });
+		nb.marked = bookmarkCount(nb.bookmarks, nb.marked);
+		return id;
+	};
+	assert.deepEqual([add(), add(), add()], ['mark-1', 'mark-2', 'mark-3']);
+	// The last one goes, then one from the middle, then all of them: the next is still a new name.
+	nb.bookmarks.pop();
+	assert.equal(add(), 'mark-4');
+	nb.bookmarks.splice(1, 1);
+	assert.equal(add(), 'mark-5');
+	nb.bookmarks = [];
+	// And it is so after the notebook has been to the file and back, in either form, with no bookmarks left to count.
+	const back = readMarkdown(writeMarkdown(nb, NEW_HEAD), DEFAULT_PAGE).notebook;
+	assert.equal(back.marked, 5);
+	assert.equal(nextBookmarkId(back.bookmarks, back.marked), 'mark-6');
+	assert.equal(parse(serialize(nb), DEFAULT_PAGE).marked, 5);
+	// A file that says less than its bookmarks show (0.4.18 said nothing) is counted from the bookmarks.
+	assert.equal(parse(JSON.stringify({ format: 'foolscap', version: 1, marks: [{ y: 1, id: 'mark-9' }], marked: 2 }), DEFAULT_PAGE).marked, 9);
+	assert.equal(parse(JSON.stringify({ format: 'foolscap', version: 1, marks: [3, 4], marked: 'x' }), DEFAULT_PAGE).marked, 2);
+	// A notebook that never had a bookmark says nothing about them.
+	assert.ok(!writeMarkdown(sampleNotebook(), NEW_HEAD).includes('marked'));
+});
+
+test('a name typed for a bookmark is made fit for a link', () => {
+	assert.equal(bookmarkName('  Chapter 2: the  plan '), 'Chapter-2-the-plan');
+	assert.equal(bookmarkName('^mark-3'), 'mark-3');
+	assert.equal(bookmarkName('#^to_do'), 'to-do');
+	assert.equal(bookmarkName('--a--b--'), 'a-b');
+	assert.equal(bookmarkName('!!!'), '');
+	assert.equal(bookmarkName('x'.repeat(60)).length, 40);
+	assert.equal(blockOf(`#^${bookmarkName('Über cool idea')}`), 'ber-cool-idea');
+});
+
+test('a bookmark has a name a link can use, and a colour', () => {
+	const read = (marks: unknown[]): Bookmark[] => parse(JSON.stringify({ format: 'foolscap', version: 1, marks }), DEFAULT_PAGE).bookmarks;
+	// 0.4.18 wrote bare numbers: they are named in order, the same on every reading, and come out red.
+	const bare = read([30, 10, 20]);
+	assert.deepEqual(bare.map((m) => m.id), ['mark-1', 'mark-2', 'mark-3']);
+	assert.deepEqual(read([30, 10, 20]), bare);
+	// A name is kept as written. One that is missing, repeated or not fit for a link is replaced, clear of the names in use.
+	const mixed = read([{ y: 1, id: 'mark-4', c: 'green' }, { y: 2 }, { y: 3, id: 'mark-4' }, { y: 4, id: 'has space' }, { y: 5, id: 'Chapter-2', c: 'mauve' }]);
+	assert.deepEqual(mixed.map((m) => m.id), ['mark-4', 'mark-5', 'mark-6', 'mark-7', 'Chapter-2']);
+	assert.deepEqual(mixed.map((m) => m.color), ['green', 'red', 'red', 'red', 'red']);
+	assert.equal(nextBookmarkId(mixed), 'mark-8');
+	assert.equal(nextBookmarkId([]), 'mark-1');
+	assert.equal(read([{ y: 1, id: 'Intro' }, { y: 2, id: 'intro' }])[1]?.id, 'mark-1', 'capitals do not make a second name');
+	// The usual colour is not written out; another is.
+	assert.deepEqual(bookmarkData(mixed.slice(0, 2)), [{ y: 1, id: 'mark-4', c: 'green' }, { y: 2, id: 'mark-5' }]);
+	// What a link to a block looks like when it reaches the notebook.
+	assert.equal(blockOf('#^mark-3'), 'mark-3');
+	assert.equal(blockOf('^Chapter-2'), 'Chapter-2');
+	assert.equal(blockOf('#Page 3'), null);
+	assert.equal(blockOf('#^'), null);
+	assert.equal(blockOf(undefined), null);
+	// The colour for the next bookmark is remembered with the tools, and nonsense there is not.
+	assert.equal(defaultTools().bookmark, 'red');
+	assert.equal(normalizeTools({ bookmark: 'blue' }).bookmark, 'blue');
+	assert.equal(normalizeTools({ bookmark: 'mauve' }).bookmark, 'red');
 });
 
 test('a lasso takes what is mostly inside it', () => {

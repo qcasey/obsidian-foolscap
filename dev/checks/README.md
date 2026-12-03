@@ -23,7 +23,8 @@ node dev/checks/basics.mjs
 | `hover-copies` | Copies made under a hovering pencil are never used stale. |
 | `told-pen` | `foolscap.pen()`, the door for a native shell (see `dev/HANDOVER.md`). |
 | `lasso-ways` | A `[` takes the lines beside it, a finger moves what the lasso holds, a selection held at the edge carries the page, the Let go button, full screen on and off. |
-| `turn-mark-dim` | The lasso's arm turns ink and its nib (two pictures to compare), undo puts it back exactly; a bookmark is added, dragged by a finger, written over by the pen, moved by the pen with the lasso, carried by the space tool, kept in the note, shown in the overview and removed; the dim button covers the window until a tap; Insert sits after the space tool. |
+| `turn-mark-dim` | The lasso's arm turns ink and its nib (two pictures to compare), undo puts it back exactly; a bookmark is added, dragged by a finger, written over by the pen, moved by the pen with the lasso, carried by the space tool, kept in the note, shown in the overview, coloured, renamed, linked to, found by its link and removed, and its name not given again; the dim button covers the window until a tap; Insert sits after the space tool. |
+| `light-resize` | Lighter turning: a pane changing width in steps, as when the screen is turned. How many times the page is drawn afresh with the switch off and on, how long that takes, and that both end at the same place. Leaves a picture of the page mid-turn. |
 | `far-cards` | A notebook of 120 pages from a PDF keeps only the few near the view in the page; heights, words and ink over them survive the coming and going. |
 | `rig-shim` | The page-side half of the native test rig (`dev/rig`): told strokes land once, the web view's own pen is stopped over the page only. |
 | `redraw-toolbar-pdf`, `extract-size-scroll`, `picture-ruling`, `link-width`, `pen-settings-shot` | Page features, each named for what it covers. |

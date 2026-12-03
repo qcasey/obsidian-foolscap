@@ -15,7 +15,7 @@ import {
 	type PenId,
 	type PenTuning,
 } from '../ink/pens';
-import type { Card, Notebook, PageSettings, Stroke } from '../model/notebook';
+import { DEFAULT_BOOKMARK, isBookmarkColor, type BookmarkColor, type Card, type Notebook, type PageSettings, type Stroke } from '../model/notebook';
 
 /** The tools that write. */
 export type Marker = 'pen' | 'highlighter';
@@ -94,6 +94,8 @@ export interface ToolState {
 	tail: Tail;
 	/** Show the overview strip down the right-hand side. */
 	overview: boolean;
+	/** The colour a new bookmark is given: the one last picked */
+	bookmark: BookmarkColor;
 	/** Inks added with the colour picker, as #rrggbb */
 	customInks: string[];
 	favorites: Favorite[];
@@ -123,6 +125,7 @@ export function defaultTools(): ToolState {
 		settle: true,
 		tail: 'long',
 		overview: false,
+		bookmark: DEFAULT_BOOKMARK,
 		customInks: [],
 		favorites: [],
 	};
@@ -166,6 +169,7 @@ export function normalizeTools(raw: unknown): ToolState {
 	if (typeof r.settle === 'boolean') d.settle = r.settle;
 	if (r.tail === 'long' || r.tail === 'medium' || r.tail === 'short') d.tail = r.tail;
 	d.overview = r.overview === true;
+	if (isBookmarkColor(r.bookmark)) d.bookmark = r.bookmark;
 	if (Array.isArray(r.customInks)) {
 		d.customInks = r.customInks.filter((c): c is string => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)).slice(0, MAX_CUSTOM_INKS);
 	}
@@ -234,6 +238,15 @@ export interface SurfaceHost {
 	extract?(notebook: Notebook): Promise<string | null>;
 	/** The view moved to another part of the notebook and has come to rest. */
 	scrolled?(): void;
+	/** Ask for a new name for a bookmark; null leaves it as it is. Absent where there is no way to ask. */
+	nameBookmark?(name: string): Promise<string | null>;
+	/** A link to a bookmark in this notebook, as it would be written in a note; null where there is nothing to link to. */
+	bookmarkLink?(id: string): string | null;
+	/**
+	 * An experiment: when the pane changes size (the device is turned, a side pane opens), show the
+	 * page already drawn at the new size, as a picture, and draw it afresh only once the size has settled.
+	 */
+	lightResize?(): boolean;
 	/** Is there a button in the toolbar that dims the screen? Off unless the settings say so. */
 	dim?(): boolean;
 	/** Give the notebook the whole window, or give the window back. Absent where there is nothing to hide. */

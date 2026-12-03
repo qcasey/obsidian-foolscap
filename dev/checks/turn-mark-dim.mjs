@@ -95,6 +95,10 @@ Object.assign(out, await page.evaluate(async () => {
 	const tab = () => document.querySelector('.foolscap-bookmark');
 	o.bookmarks = marks().length; // want 1
 	o.popoverClosed = !document.querySelector('.foolscap-popover');
+	document.querySelector('.foolscap-tool[aria-label="Insert"]').click();
+	o.insertHasNoDescriptions = document.querySelectorAll('.foolscap-popover .foolscap-note').length === 0;
+	document.querySelector('.foolscap-tool[aria-label="Insert"]').click();
+	o.named = marks()[0].id; // want mark-1
 	o.tabAtLeftEdge = Math.round(tab().getBoundingClientRect().left - col().left) === 0;
 	const y0 = marks()[0].y;
 	const bar = document.querySelector('.foolscap-toolbar').getBoundingClientRect();
@@ -154,11 +158,54 @@ Object.assign(out, await page.evaluate(async () => {
 	await wait(450);
 	drag('touch', 64, 0);
 	o.tapOpens = tab().classList.contains('is-open');
-	document.querySelector('.foolscap-bookmark-remove').click();
+	// its buttons: a colour, a link, Remove
+	const press = (label) => document.querySelector(`.foolscap-bookmark [aria-label="${label}"]`).click();
+	press('Blue');
+	await frame();
+	o.turnedBlue = marks()[0].color === 'blue' && getComputedStyle(document.querySelector('.foolscap-bookmark-tab')).backgroundColor === 'rgb(62, 123, 250)';
+	o.blueInNote = F.markdown() !== md;
+	S.undo();
+	o.colourUndone = marks()[0].color === 'red';
+	S.redo();
+	o.nextIsBlue = F.tools.bookmark === 'blue';
+	let copied = null;
+	Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: (t) => { copied = t; return Promise.resolve(); } } });
+	press('Copy a link to this bookmark');
+	await frame();
+	o.linkCopied = copied; // want [[Harness#^mark-1]]
+	// a name of its own: asked for, tidied, shown, used by the link, and undone
+	o.nameShown = document.querySelector('.foolscap-bookmark-name span').textContent; // want ^mark-1
+	F.naming('Chapter 2');
+	press('Rename this bookmark');
+	await wait(30);
+	o.renamed = marks()[0].id; // want Chapter-2
+	o.newNameShown = document.querySelector('.foolscap-bookmark-name span').textContent === '^Chapter-2';
+	o.oldNameGone = !S.showBookmark('mark-1') && S.showBookmark('chapter-2');
+	S.undo();
+	o.renameUndone = marks()[0].id === 'mark-1';
+	F.naming(null);
+	// a link leads to it: from far away the page comes to it
+	sc.scrollTop = 3000; await frame();
+	o.linkFinds = S.showBookmark('mark-1');
+	await frame();
+	const tr = tab().getBoundingClientRect(); const vr = sc.getBoundingClientRect();
+	o.broughtIntoView = tr.top > vr.top && tr.bottom < vr.bottom && tab().classList.contains('is-found');
+	o.noSuchBookmark = S.showBookmark('mark-99');
+	await wait(450);
+	drag('touch', 65, 0);
+	press('Remove bookmark');
 	await frame();
 	o.removed = marks().length === 0 && !tab();
 	S.undo();
-	o.removalUndone = marks().length === 1 && !!tab();
+	o.removalUndone = marks().length === 1 && !!tab() && marks()[0].id === 'mark-1';
+	// removed for good, the next one does not take its name
+	S.redo();
+	document.querySelector('.foolscap-tool[aria-label="Insert"]').click();
+	[...document.querySelectorAll('.foolscap-popover .foolscap-row')].find((r) => r.textContent === 'Bookmark').click();
+	await frame();
+	o.nextNameIsNew = marks().length === 1 ? marks()[0].id : null; // want mark-2
+	F.loadMarkdown(F.markdown());
+	o.countKeptInNote = S.notebook.marked; // want 2
 
 	// ---- dimming ----
 	const strokes = S.notebook.strokes.length;

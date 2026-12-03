@@ -6,7 +6,7 @@ import { type Menu, TextFileView, type ViewStateResult, type WorkspaceLeaf } fro
 import { SIZE_WARNING } from '../settings';
 import { FILE_EXT, VIEW_TYPE } from '../constants';
 import { locate, NEW_HEAD, readMarkdown, writeMarkdown } from '../model/markdown';
-import { comparePages, emptyNotebook, parse, serialize, type Notebook } from '../model/notebook';
+import { blockOf, comparePages, emptyNotebook, parse, serialize, type Notebook } from '../model/notebook';
 import { packPoints } from '../model/codec';
 import { timed } from '../view/stalls';
 import { Surface } from '../view/surface';
@@ -235,13 +235,15 @@ export class NotebookView extends TextFileView {
 	/**
 	 * Where to be in the notebook on arriving. A search result or a backlink points at a
 	 * place in the hidden text; that is turned into the sheet or card it belongs to. A link
-	 * such as [[Notebook#Page 3]] names its sheet outright.
+	 * such as [[Notebook#Page 3]] names its sheet outright, and [[Notebook#^mark-3]] a bookmark.
 	 */
 	setEphemeralState(state: unknown): void {
 		super.setEphemeralState(state);
 		const surface = this.surface;
 		const s = state as Arrival | null;
 		if (!surface || !s) return;
+		const mark = blockOf(s.subpath);
+		if (mark && surface.showBookmark(mark)) return;
 		const page = typeof s.subpath === 'string' ? /page\s*(\d+)/i.exec(s.subpath) : null;
 		if (page) {
 			surface.showSheet(Number(page[1]) - 1);

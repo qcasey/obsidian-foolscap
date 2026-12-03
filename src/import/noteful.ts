@@ -481,5 +481,5 @@ export function importNoteful(bytes: Uint8Array, defaults: PageSettings): { note
 	}
 	if (extras) skip(`${extras} thing${extras === 1 ? '' : 's'} on the pages that ${extras === 1 ? 'is' : 'are'} not handwriting (typed text, pictures or shapes)`);
 	report.strokes = strokes.length;
-	return { notebook: { page, strokes, cards: [], bookmarks: [], text: {} }, report };
+	return { notebook: { page, strokes, cards: [], bookmarks: [], marked: 0, text: {} }, report };
 }

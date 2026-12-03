@@ -24,7 +24,7 @@ import { exportPdf, exportPng, type ExportHost } from './export/export';
 import { importNoteful, type ImportReport } from './import/noteful';
 import { hasBlock, NEW_HEAD, PROPERTY, readBlock, readMarkdown, writeMarkdown } from './model/markdown';
 import { emptyNotebook, parse, pdfPageCard, pdfPageOf, sheetCards, type Notebook } from './model/notebook';
-import { editMarkdown, ImportModal, isPdf, pickFile, pickFiles, pickLink, pickPhoto, SizeModal, TextModal } from './obsidian/modals';
+import { editMarkdown, nameBookmark, ImportModal, isPdf, pickFile, pickFiles, pickLink, pickPhoto, SizeModal, TextModal } from './obsidian/modals';
 import { PdfPages } from './obsidian/pdf';
 import { NotebookView } from './obsidian/notebook-view';
 import { Reading } from './obsidian/reading';
@@ -421,6 +421,9 @@ export default class FoolscapPlugin extends Plugin {
 			},
 			full: { on: () => this.full, set: (on) => this.setFull(on) },
 			dim: () => this.settings.dimButton,
+			lightResize: () => this.settings.lightResize,
+			nameBookmark: (name) => nameBookmark(this.app, name),
+			bookmarkLink: (id) => (view.file ? this.app.fileManager.generateMarkdownLink(view.file, '', `#^${id}`) : null),
 			alert: () => {
 				const path = sourcePath();
 				if (!this.settings.sizeWarning || view.bytes < SIZE_WARNING || (this.settings.snoozed[path] ?? 0) > Date.now()) return null;
@@ -536,7 +539,7 @@ export default class FoolscapPlugin extends Plugin {
 			await navigator.clipboard.writeText(text);
 			new Notice('Diagnostics copied.');
 		} catch {
-			new TextModal(this.app, { page: s.page, strokes: [], cards: [], bookmarks: [], text: {} }, text).open();
+			new TextModal(this.app, { page: s.page, strokes: [], cards: [], bookmarks: [], marked: 0, text: {} }, text).open();
 		}
 	}
 

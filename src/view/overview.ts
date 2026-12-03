@@ -6,7 +6,7 @@
 
 import { inkColor } from '../ink/colors';
 import { Q } from '../ink/shaper';
-import { cardHeight, type Bookmark, type Card, type Stroke } from '../model/notebook';
+import { BOOKMARK_COLORS, cardHeight, type Bookmark, type Card, type Stroke } from '../model/notebook';
 import type { PaperLook } from '../paper/paper';
 import { el, sizeCanvas } from './dom';
 import { PAGE_H, PAGE_W } from './layout';
@@ -26,8 +26,7 @@ export interface OverviewSource {
 
 /** Thinnest a line is drawn, css px, so small writing still reads as texture. */
 const MIN_LINE = 1;
-/** The colour of a bookmark, here and on the page (see the style sheet) */
-const BOOKMARK = '#e5484d';
+
 
 export class Overview {
 	readonly el: HTMLElement;
@@ -182,11 +181,11 @@ export class Overview {
 		const d = this.density;
 		const sh = Math.min(strip.height - off * d, track * d);
 		if (sh > 0) ctx.drawImage(strip, 0, off * d, strip.width, sh, 0, 0, this.canvas.width, (sh / d) * dpr);
-		// Bookmarks: a line right across and a tab at the left, drawn over the strip so they stay sharp and plain to see.
-		ctx.fillStyle = BOOKMARK;
+		// Bookmarks: a line right across and a tab at the left, each in its own colour, drawn over the strip so they stay sharp and plain to see.
 		for (const m of this.src.bookmarks()) {
 			const y = m.y * scale - off;
 			if (y < -4 || y > track + 4) continue;
+			ctx.fillStyle = BOOKMARK_COLORS[m.color];
 			const line = Math.max(2, Math.round(2 * dpr));
 			const at = Math.round(y * dpr - line / 2);
 			ctx.fillRect(0, at, this.canvas.width, line);

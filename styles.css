@@ -59,6 +59,8 @@
 .foolscap-column {
 	position: relative;
 	margin: 0 auto;
+	/* Set while a change of size is shown as a picture (Lighter turning): where the new column will sit. */
+	margin-left: var(--foolscap-fit-left, auto);
 	background: var(--foolscap-paper);
 	/* Set while a pinch is in progress: the page scaled as a picture, redrawn sharp on release. */
 	transform: var(--foolscap-live, none);
@@ -1420,7 +1422,7 @@ body.foolscap-full .titlebar {
 
 /* ---- bookmarks ---- */
 
-/* A tab at the left edge of the page; its middle is the place it keeps. The colour is the overview's too (overview.ts). */
+/* A tab at the left edge of the page; its middle is the place it keeps. Its colour is set on it by the layer (bookmarks.ts) and is the overview's too. */
 .foolscap-bookmark {
 	position: absolute;
 	left: 0;
@@ -1437,7 +1439,7 @@ body.foolscap-full .titlebar {
 .foolscap-bookmark-tab {
 	width: var(--foolscap-bookmark, 34px);
 	height: 20px;
-	background: #e5484d;
+	background: currentColor;
 	clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%);
 	filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
 }
@@ -1454,31 +1456,97 @@ body.foolscap-full .titlebar {
 	top: 50%;
 	left: 0;
 	width: 100vw;
-	border-top: 1.5px dashed #e5484d;
+	border-top: 1.5px dashed currentColor;
 	pointer-events: none;
 }
 
-.foolscap-bookmark-remove {
+/* Its buttons, shown by a tap: the colours, a link to it, Remove. */
+.foolscap-bookmark-menu {
 	display: none;
+	align-items: center;
+	gap: 2px;
+	margin-left: 6px;
+	padding: 4px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 12px;
+	background: var(--background-primary);
+	box-shadow: 0 4px 18px rgba(0, 0, 0, 0.18);
+	color: var(--text-muted);
+	touch-action: manipulation;
+	cursor: default;
+}
+
+.foolscap-bookmark.is-open .foolscap-bookmark-menu {
+	display: flex;
+}
+
+.foolscap-bookmark-color {
+	width: 22px;
+	height: 22px;
+	margin: 0 5px;
+	border: 2px solid var(--background-primary);
+	border-radius: 50%;
+}
+
+.foolscap-bookmark-color.is-active {
+	box-shadow: 0 0 0 2px var(--text-normal);
+}
+
+.foolscap-bookmark-name {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	height: 36px;
+	margin-left: 4px;
+	padding: 0 8px;
+	border-radius: 8px;
+	font-size: 13px;
+	white-space: nowrap;
+}
+
+.foolscap-bookmark-name[role='button']:hover {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.foolscap-bookmark-name svg {
+	flex: none;
+	width: 14px;
+	height: 14px;
+}
+
+.foolscap-name-input {
+	width: 100%;
+}
+
+.foolscap-bookmark-button {
+	display: flex;
 	align-items: center;
 	justify-content: center;
 	width: 36px;
 	height: 36px;
-	margin-left: 6px;
-	border: 1px solid var(--background-modifier-border);
-	border-radius: 10px;
-	background: var(--background-primary);
-	box-shadow: 0 4px 18px rgba(0, 0, 0, 0.18);
-	color: var(--text-muted);
+	border-radius: 8px;
 }
 
-.foolscap-bookmark.is-open .foolscap-bookmark-remove {
-	display: flex;
+.foolscap-bookmark-button:hover {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
 }
 
-.foolscap-bookmark-remove svg {
+.foolscap-bookmark-button svg {
 	width: 18px;
 	height: 18px;
+}
+
+/* The bookmark a link has just led to: its tab reaches out and back a few times. */
+.foolscap-bookmark.is-found .foolscap-bookmark-tab {
+	animation: foolscap-found 0.5s ease-in-out 3;
+}
+
+@keyframes foolscap-found {
+	50% {
+		width: calc(var(--foolscap-bookmark, 34px) + 28px);
+	}
 }
 
 /* ---- the screen dimmed ---- */

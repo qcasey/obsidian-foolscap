@@ -30,6 +30,8 @@ export interface FoolscapSettings extends ReaderSettings {
 	toolbarFull: ToolbarPlace;
 	/** Put a button in the toolbar that dims the screen */
 	dimButton: boolean;
+	/** An experiment: a pane that changes size shows the page as a picture until the size settles */
+	lightResize: boolean;
 	/** Read changed pages on their own once the pen has rested, rather than only on command */
 	autoRead: boolean;
 	/** Show a warning sign in the toolbar of a notebook that is nearing the size a sync service will take */
@@ -62,6 +64,7 @@ export function normalizeSettings(raw: unknown): FoolscapSettings {
 		// Until one is chosen, full screen keeps the bar where it floats already, or at the left if it lives in the title bar.
 		toolbarFull: FLOATING.includes(r.toolbarFull as ToolbarPlace) ? (r.toolbarFull as ToolbarPlace) : FLOATING.includes(r.toolbar as ToolbarPlace) ? (r.toolbar as ToolbarPlace) : 'left',
 		dimButton: r.dimButton === true,
+		lightResize: r.lightResize === true,
 		autoRead: r.autoRead !== false,
 		sizeWarning: r.sizeWarning === true,
 		snoozed: normalizeSnoozed(r.snoozed),
@@ -146,6 +149,16 @@ export class FoolscapSettingTab extends PluginSettingTab {
 					s.dimButton = v;
 					save();
 					this.plugin.refreshViews();
+				}),
+			);
+
+		new Setting(containerEl)
+			.setName('Lighter turning (experimental)')
+			.setDesc('When the screen is turned on its side, or a side pane opens or closes, the page already drawn is fitted to the new width as a picture, and drawn afresh once, a moment after the size has settled. Off, the page is drawn afresh at every step of the change.')
+			.addToggle((t) =>
+				t.setValue(s.lightResize).onChange((v) => {
+					s.lightResize = v;
+					save();
 				}),
 			);
 

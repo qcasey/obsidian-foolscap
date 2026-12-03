@@ -237,6 +237,51 @@ class CardEditor extends Modal {
 	}
 }
 
+class NameEditor extends Modal {
+	private result: string | null = null;
+
+	constructor(
+		app: App,
+		private readonly initial: string,
+		private readonly done: (name: string | null) => void,
+	) {
+		super(app);
+	}
+
+	onOpen(): void {
+		this.setTitle('Name this bookmark');
+		this.contentEl.createEl('p', {
+			cls: 'foolscap-card-editor-hint',
+			text: 'The name is what a link to the bookmark ends in. Letters, digits and hyphens; a space becomes a hyphen. A link made with the old name will no longer find it.',
+		});
+		const input = this.contentEl.createEl('input', { type: 'text', cls: 'foolscap-name-input' });
+		input.value = this.initial;
+		const save = () => {
+			this.result = input.value;
+			this.close();
+		};
+		input.addEventListener('keydown', (e) => {
+			if (e.key === 'Enter' && !e.isComposing) save();
+		});
+		new Setting(this.contentEl)
+			.addButton((b) => b.setButtonText('Cancel').onClick(() => this.close()))
+			.addButton((b) => b.setButtonText('Save').setCta().onClick(save));
+		window.setTimeout(() => {
+			input.focus();
+			input.select();
+		}, 50);
+	}
+
+	onClose(): void {
+		this.contentEl.empty();
+		this.done(this.result);
+	}
+}
+
+export function nameBookmark(app: App, initial: string): Promise<string | null> {
+	return new Promise((resolve) => new NameEditor(app, initial, resolve).open());
+}
+
 export function editMarkdown(app: App, initial: string): Promise<string | null> {
 	return new Promise((resolve) => new CardEditor(app, initial, resolve).open());
 }

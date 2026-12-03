@@ -90,6 +90,61 @@ export interface Card {
 export interface Bookmark {
 	/** mm from the top of the notebook */
 	y: number;
+	/** What a link names it by, as a note's block is named: [[Notebook#^mark-3]]. Letters, digits and hyphens. */
+	id: string;
+	/** One of BOOKMARK_COLORS, by name */
+	color: BookmarkColor;
+}
+
+/** The colours a bookmark comes in. The names are part of the file format. */
+export const BOOKMARK_COLORS = {
+	red: '#e5484d',
+	orange: '#f08c2e',
+	green: '#30a46c',
+	blue: '#3e7bfa',
+	purple: '#8e4ec6',
+} as const;
+export type BookmarkColor = keyof typeof BOOKMARK_COLORS;
+export const DEFAULT_BOOKMARK: BookmarkColor = 'red';
+export const isBookmarkColor = (v: unknown): v is BookmarkColor => typeof v === 'string' && Object.prototype.hasOwnProperty.call(BOOKMARK_COLORS, v);
+
+/** The number in a name of the kind bookmarks are given, mark-7; 0 for any other name. */
+const markNumber = (id: string): number => {
+	const n = /^mark-(\d+)$/i.exec(id);
+	return n ? Number(n[1]) : 0;
+};
+
+/** The highest number among these bookmarks' names, or `given` if that is higher. */
+export function bookmarkCount(marks: readonly Bookmark[], given = 0): number {
+	return marks.reduce((top, m) => Math.max(top, markNumber(m.id)), Number.isSafeInteger(given) && given > 0 ? given : 0);
+}
+
+/**
+ * A name for a new bookmark: mark-1, mark-2 and so on. `given` is the highest number the
+ * notebook has ever given out, so that the name of a bookmark since removed is not given
+ * again and a link to the old one never lands on the new.
+ */
+export function nextBookmarkId(marks: readonly Bookmark[], given = 0): string {
+	return `mark-${bookmarkCount(marks, given) + 1}`;
+}
+
+/** What someone typed as a bookmark's name, made fit for a link: letters, digits and hyphens. Empty if nothing is left. */
+export function bookmarkName(raw: string): string {
+	return raw
+		.trim()
+		.replace(/^[#^]+/, '')
+		.replace(/[\s_]+/g, '-')
+		.replace(/[^A-Za-z0-9-]/g, '')
+		.replace(/-+/g, '-')
+		.replace(/^-|-$/g, '')
+		.slice(0, 40)
+		.replace(/-$/, '');
+}
+
+/** The name in a link's `#^name`, or null if the link names no block. */
+export function blockOf(subpath: unknown): string | null {
+	const m = typeof subpath === 'string' ? /^#?\^([A-Za-z0-9-]+)$/.exec(subpath.trim()) : null;
+	return m ? (m[1] as string) : null;
 }
 
 /** What a page of handwriting says, and the ink it was read from. */
@@ -103,6 +158,8 @@ export interface Notebook {
 	strokes: Stroke[];
 	cards: Card[];
 	bookmarks: Bookmark[];
+	/** The highest number a bookmark here has ever been named with (mark-7 is 7), removed ones included */
+	marked: number;
 	/** Text read from the handwriting, by sheet (0 is the first 297 mm). Never shown on the page. */
 	text: Record<number, PageText>;
 }
@@ -151,7 +208,7 @@ export function sheetCards(pages: readonly { md: string; aspect: number; text?: 
 }
 
 export function emptyNotebook(page: PageSettings): Notebook {
-	return { page: { ...page }, strokes: [], cards: [], bookmarks: [], text: {} };
+	return { page: { ...page }, strokes: [], cards: [], bookmarks: [], marked: 0, text: {} };
 }
 
 export function boxOf(pts: ArrayLike<number>): Box {
@@ -269,9 +326,10 @@ function decodeStroke(raw: unknown): Stroke | null {
 
 export function serialize(nb: Notebook): string {
 	const strokes = nb.strokes.map((s) => (s.json ??= encodeStroke(s)));
-	const extra: { cards?: unknown; marks?: unknown; text?: unknown } = {};
+	const extra: { cards?: unknown; marks?: unknown; marked?: number; text?: unknown } = {};
 	if (nb.cards.length) extra.cards = nb.cards.map(cardData);
 	if (nb.bookmarks.length) extra.marks = bookmarkData(nb.bookmarks);
+	if (nb.marked > 0) extra.marked = nb.marked;
 	if (Object.keys(nb.text).length) extra.text = nb.text;
 	const head = JSON.stringify({ format: FORMAT, version: VERSION, page: nb.page, ...extra });
 	// One stroke per line: a sync conflict or a diff then touches only the strokes that changed.
@@ -285,7 +343,7 @@ export function parse(text: string, defaults: PageSettings): Notebook {
 	if (!raw || typeof raw !== 'object' || (raw as { format?: unknown }).format !== FORMAT) {
 		throw new Error('Not a Foolscap notebook');
 	}
-	const r = raw as { page?: unknown; strokes?: unknown; cards?: unknown; marks?: unknown; text?: unknown };
+	const r = raw as { page?: unknown; strokes?: unknown; cards?: unknown; marks?: unknown; marked?: unknown; text?: unknown };
 	const strokes: Stroke[] = [];
 	if (Array.isArray(r.strokes)) {
 		for (const s of r.strokes) {
@@ -293,7 +351,8 @@ export function parse(text: string, defaults: PageSettings): Notebook {
 			if (stroke) strokes.push(stroke);
 		}
 	}
-	return { page: normalizePage(r.page, defaults), strokes, cards: normalizeCards(r.cards), bookmarks: normalizeBookmarks(r.marks), text: normalizeText(r.text) };
+	const bookmarks = normalizeBookmarks(r.marks);
+	return { page: normalizePage(r.page, defaults), strokes, cards: normalizeCards(r.cards), bookmarks, marked: bookmarkCount(bookmarks, r.marked as number), text: normalizeText(r.text) };
 }
 
 export function normalizeCards(raw: unknown): Card[] {
@@ -309,16 +368,31 @@ export function normalizeCards(raw: unknown): Card[] {
 
 export const MAX_BOOKMARKS = 200;
 
-/** Bookmarks as the file keeps them: how far down each is, mm. */
-export const bookmarkData = (marks: readonly Bookmark[]): number[] => marks.map((m) => Math.round(m.y * 100) / 100);
+/** Bookmarks as the file keeps them: how far down each is, mm, its name, and its colour unless it is the usual one. */
+export const bookmarkData = (marks: readonly Bookmark[]): { y: number; id: string; c?: string }[] =>
+	marks.map((m) => ({ y: Math.round(m.y * 100) / 100, id: m.id, ...(m.color === DEFAULT_BOOKMARK ? {} : { c: m.color }) }));
 
+/**
+ * Bookmarks from a file. 0.4.18 wrote each as a bare number; those are given names in
+ * order, the same every time the file is read, until it is next saved.
+ */
 export function normalizeBookmarks(raw: unknown): Bookmark[] {
 	const marks: Bookmark[] = [];
-	if (Array.isArray(raw)) {
-		for (const y of raw as unknown[]) {
-			if (typeof y === 'number' && Number.isFinite(y) && y >= 0 && marks.length < MAX_BOOKMARKS) marks.push({ y });
-		}
+	if (!Array.isArray(raw)) return marks;
+	const unnamed: Bookmark[] = [];
+	const taken = new Set<string>();
+	for (const item of raw as unknown[]) {
+		const r = (typeof item === 'number' ? { y: item } : item && typeof item === 'object' ? item : {}) as { y?: unknown; id?: unknown; c?: unknown };
+		if (typeof r.y !== 'number' || !Number.isFinite(r.y) || r.y < 0 || marks.length >= MAX_BOOKMARKS) continue;
+		const mark: Bookmark = { y: r.y, id: '', color: isBookmarkColor(r.c) ? r.c : DEFAULT_BOOKMARK };
+		// Two names that differ only in capitals are one name to a link.
+		if (typeof r.id === 'string' && /^[A-Za-z0-9-]+$/.test(r.id) && !taken.has(r.id.toLowerCase())) {
+			mark.id = r.id;
+			taken.add(r.id.toLowerCase());
+		} else unnamed.push(mark);
+		marks.push(mark);
 	}
+	for (const mark of unnamed) mark.id = nextBookmarkId(marks);
 	return marks;
 }
 

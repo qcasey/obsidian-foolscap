@@ -487,11 +487,9 @@ export function buildInsertPopover(node: HTMLElement, surface: Surface): () => v
 		surface.host.icon(b, item.icon);
 		el(b, 'span', undefined, item.label);
 	}
-	el(node, 'div', 'foolscap-note', 'Each becomes a card on the page. The pen writes straight over cards; pick one up with the lasso to move, resize or edit it. Tap a link with a finger to follow it.');
 	const mark = button(node, 'foolscap-row', null, () => surface.addBookmark());
 	surface.host.icon(mark, 'bookmark');
 	el(mark, 'span', undefined, 'Bookmark');
-	el(node, 'div', 'foolscap-note', 'A tab at the left edge of the page that keeps a place, and shows as a line in the overview. Drag it up or down with a finger, or with the pen while the lasso is in hand. Tap it to remove it.');
 	return () => undefined;
 }
 

@@ -26,8 +26,12 @@ import {
 	contentBottom,
 	DEFAULT_PAGE,
 	emptyNotebook,
+	bookmarkCount,
+	bookmarkName,
 	MAX_BOOKMARKS,
+	nextBookmarkId,
 	type Bookmark,
+	type BookmarkColor,
 	type Card,
 	type Notebook,
 	type PageSettings,
@@ -83,7 +87,9 @@ type Step =
 	| { kind: 'edit'; card: Card; from: CardShape; to: CardShape }
 	| { kind: 'mark'; add: boolean; mark: Bookmark; index: number }
 	/** A bookmark dragged up or down the page, mm */
-	| { kind: 'slide'; mark: Bookmark; from: number; to: number };
+	| { kind: 'slide'; mark: Bookmark; from: number; to: number }
+	| { kind: 'tint'; mark: Bookmark; from: BookmarkColor; to: BookmarkColor }
+	| { kind: 'name'; mark: Bookmark; from: string; to: string };
 
 /** A pen-down that is neither writing nor erasing: the lasso and space tools. */
 interface Aux {
@@ -277,6 +283,8 @@ export class Surface {
 	private dpr = 1;
 	private rawDpr = 1;
 	private pendingScroll: number | null = null;
+	/** A change of size being shown as a picture: where the view was, mm, and the wait for the size to settle */
+	private fitting: { anchor: number; timer: number } | null = null;
 	/** Painter sub-step, mm */
 	private step = 0.1;
 	private undoStack: Step[][] = [];
@@ -345,6 +353,16 @@ export class Surface {
 				if (to !== mark.y) this.commit([{ kind: 'slide', mark, from: mark.y, to }]);
 				else this.marks.sync(this.notebook.bookmarks);
 			},
+			tint: (mark, color) => {
+				if (color !== mark.color) this.commit([{ kind: 'tint', mark, from: mark.color, to: color }]);
+				// The next new bookmark comes in the colour last picked.
+				if (host.tools.bookmark !== color) {
+					host.tools.bookmark = color;
+					host.toolsChanged();
+				}
+			},
+			...(host.bookmarkLink ? { link: (mark: Bookmark) => this.copyBookmarkLink(mark) } : {}),
+			...(host.nameBookmark ? { rename: (mark: Bookmark) => void this.renameBookmark(mark) } : {}),
 			remove: (mark) => this.commit([{ kind: 'mark', add: false, mark, index: this.notebook.bookmarks.indexOf(mark) }]),
 		});
 		this.toolbar = new Toolbar(this.root, this);
@@ -540,6 +558,7 @@ export class Surface {
 
 	destroy(): void {
 		this.destroyed = true;
+		this.unfit();
 		this.win.clearTimeout(this.liveTimer);
 		this.win.clearTimeout(this.toastTimer);
 		this.observer.disconnect();
@@ -564,7 +583,13 @@ export class Surface {
 		const w = this.scroller.clientWidth;
 		const dpr = this.win.devicePixelRatio || 1;
 		if (!w || (w === this.paneWidth && dpr === this.rawDpr)) {
-			this.syncTiles();
+			// Back at the size it was drawn for before the wait was up.
+			if (w && this.fitting) this.fitEnd();
+			else this.syncTiles();
+			return;
+		}
+		if (this.paneWidth && dpr === this.rawDpr && this.zoom === 1 && !this.live && this.host.lightResize?.()) {
+			this.fitAsPicture(w);
 			return;
 		}
 		const anchor = this.paneWidth ? this.anchor() : (this.pendingScroll ?? 0);
@@ -573,9 +598,54 @@ export class Surface {
 		this.restore(anchor);
 	}
 
+	/**
+	 * The pane has a new width. Rather than draw everything again at once, and again at every
+	 * step if the change is animated, fit the page as it stands to the new width as a picture
+	 * and draw it afresh when the size has stopped changing. Only what was already drawn is
+	 * there to be shown, so a view that grows taller may be bare paper at its foot for that moment.
+	 */
+	private fitAsPicture(w: number): void {
+		const L = this.layout;
+		if (!this.fitting) {
+			this.fitting = { anchor: this.anchor(), timer: 0 };
+			this.endGesture('cut');
+		}
+		const f = this.fitting;
+		const next = new PageLayout();
+		next.configure(w, L.paged, 1);
+		const k = next.width / L.width;
+		// Scaled from its corner, so the column is put where the new one will sit rather than left to centre itself.
+		this.column.style.setProperty('--foolscap-fit-left', `${Math.max(0, (w - next.width) / 2)}px`);
+		this.column.style.setProperty('--foolscap-live', `scale(${k})`);
+		this.scroller.scrollTop = Math.round(L.toCss(f.anchor) * k);
+		this.win.clearTimeout(f.timer);
+		f.timer = this.win.setTimeout(() => this.fitEnd(), 200);
+	}
+
+	/** Stop showing the page as a picture. Returns where the view was when it began, or null if it was not. */
+	private unfit(): number | null {
+		const f = this.fitting;
+		if (!f) return null;
+		this.fitting = null;
+		this.win.clearTimeout(f.timer);
+		this.column.style.removeProperty('--foolscap-fit-left');
+		this.column.style.removeProperty('--foolscap-live');
+		return f.anchor;
+	}
+
+	private fitEnd(): void {
+		const anchor = this.unfit();
+		if (anchor === null || this.destroyed) return;
+		timed('laying out the page', () => {
+			this.rebuild();
+			this.restore(anchor);
+		});
+	}
+
 	/** Throw away every tile and lay the notebook out again for the current pane, zoom, paper and theme. */
 	private rebuild(): void {
 		if (this.destroyed) return;
+		this.unfit();
 		this.endGesture('cut');
 		const w = this.scroller.clientWidth;
 		this.paneWidth = w;
@@ -659,7 +729,8 @@ export class Surface {
 	}
 
 	private syncTiles(): void {
-		if (this.destroyed || !this.paneWidth) return;
+		// While the page is a picture of itself the tiles stay as they are.
+		if (this.destroyed || !this.paneWidth || this.fitting) return;
 		this.grow();
 		this.cards.view(...this.seenMm());
 		const L = this.layout;
@@ -1011,6 +1082,12 @@ export class Surface {
 			}
 			case 'slide':
 				step.mark.y = reverse ? step.from : step.to;
+				break;
+			case 'tint':
+				step.mark.color = reverse ? step.from : step.to;
+				break;
+			case 'name':
+				step.mark.id = reverse ? step.from : step.to;
 				break;
 		}
 	}
@@ -2213,6 +2290,7 @@ export class Surface {
 			strokes: strokes.map((s) => copyStroke(s, 0, -Math.round(top * Q))),
 			cards: [],
 			bookmarks: [],
+			marked: 0,
 			text: {},
 		};
 		const md = await this.host.extract(notebook);
@@ -2302,8 +2380,55 @@ export class Surface {
 			return;
 		}
 		const y = Math.round(this.viewCentre()[1] * Q) / Q;
-		this.commit([{ kind: 'mark', add: true, mark: { y }, index: marks.length }]);
+		// The number stays given out even if the bookmark is removed or the adding undone: no later one takes its name.
+		const mark: Bookmark = { y, id: nextBookmarkId(marks, this.notebook.marked), color: this.host.tools.bookmark };
+		this.notebook.marked = bookmarkCount([mark], this.notebook.marked);
+		this.commit([{ kind: 'mark', add: true, mark, index: marks.length }]);
 		this.toast('Bookmark added');
+	}
+
+	/** Bring a bookmark into view, by the name a link gives it. Says whether there is one of that name. */
+	showBookmark(id: string): boolean {
+		// As with the blocks of a note, capitals make no difference.
+		const mark = this.notebook.bookmarks.find((m) => m.id.toLowerCase() === id.toLowerCase());
+		if (!mark) return false;
+		const tall = this.paneWidth ? this.scroller.clientHeight / this.layout.sy : 200;
+		this.scrollY = Math.max(0, mark.y - tall * 0.3);
+		this.marks.flash(mark);
+		return true;
+	}
+
+	/** Ask for a name of the writer's own for a bookmark. Links are made with it from then on. */
+	private async renameBookmark(mark: Bookmark): Promise<void> {
+		const raw = await this.host.nameBookmark?.(mark.id);
+		if (raw === null || raw === undefined || this.destroyed || !this.notebook.bookmarks.includes(mark)) return;
+		const name = bookmarkName(raw);
+		if (name === mark.id) return;
+		if (!name) {
+			this.toast('A name needs letters or digits');
+			return;
+		}
+		if (this.notebook.bookmarks.some((m) => m !== mark && m.id.toLowerCase() === name.toLowerCase())) {
+			this.toast('Another bookmark has that name');
+			return;
+		}
+		// A name of the numbered kind counts as given out, like any other.
+		this.notebook.marked = bookmarkCount([{ ...mark, id: name }], this.notebook.marked);
+		this.commit([{ kind: 'name', mark, from: mark.id, to: name }]);
+	}
+
+	/** Put a link to a bookmark where it can be pasted into a note. */
+	private copyBookmarkLink(mark: Bookmark): void {
+		const text = this.host.bookmarkLink?.(mark.id);
+		const clipboard = this.win.navigator.clipboard as Clipboard | undefined;
+		if (!text || !clipboard) {
+			this.toast('Could not copy the link');
+			return;
+		}
+		clipboard.writeText(text).then(
+			() => this.toast('Link copied'),
+			() => this.toast('Could not copy the link'),
+		);
 	}
 
 	/**
@@ -2668,6 +2793,7 @@ export class Surface {
 
 	private anchor(): number {
 		if (!this.paneWidth) return 0;
+		if (this.fitting) return this.fitting.anchor;
 		return this.layout.toDocNear(this.scroller.scrollTop);
 	}
 

@@ -170,7 +170,7 @@ The quick brown fox…           what was read from page 1
 - Notebooks written before 0.4 packed their points more loosely. They open as they are and are repacked the next time they are saved. A notebook saved by 0.4 cannot be read by an older version of the plugin, which says so and leaves the file alone; update the plugin on every device.
 - The `%%` comment is hidden wherever the note is shown. It is rewritten from the cards on every save; the handwriting text in it is the only copy.
 - The layout is display only: switching between scroll and pages never moves ink.
-- Bookmarks are kept with the page settings, each as how far down the notebook it is, its name and its colour, along with the highest number a bookmark there has been named with. 0.4.18 kept only how far down; a notebook it wrote opens with its bookmarks named in order, and 0.4.18 itself cannot read the newer form: it opens such a notebook without its bookmarks and, if it saves, leaves them out, as any version before it does.
+- Bookmarks are kept with the page settings, each as how far down the notebook it is, its name and its colour, along with the highest number a bookmark there has been named with. 0.4.18 to 0.4.22 kept only how far down; a notebook they wrote opens with its bookmarks named in order, and they cannot read the newer form: they open such a notebook without its bookmarks and, if they save, leave them out, as any version before them does.
 
 Notebooks made before 0.3 are `.foolscap` files of plain JSON. They still open and save as they are, but cannot be searched, linked from or embedded. *Convert to a Markdown notebook* (⋯ menu, or the command for all of them at once) makes the note and moves the old file to the trash.
 

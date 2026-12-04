@@ -12,7 +12,7 @@ import {
 	type PageSettings,
 } from './model/notebook';
 import { DEFAULT_CLAUDE_MODEL, DEFAULT_OLLAMA_MODEL, type ReaderSettings } from './ai/reader';
-import { defaultTools, FLOATING, normalizeTools, type ToolbarPlace, type ToolState } from './view/host';
+import { defaultTools, EDGES, FLOATING, normalizeTools, type Edge, type ToolbarPlace, type ToolState } from './view/host';
 import type FoolscapPlugin from './main';
 
 export interface FoolscapSettings extends ReaderSettings {
@@ -30,8 +30,8 @@ export interface FoolscapSettings extends ReaderSettings {
 	toolbarFull: ToolbarPlace;
 	/** Put a button in the toolbar that dims the screen */
 	dimButton: boolean;
-	/** An experiment: a pane that changes size shows the page as a picture until the size settles */
-	lightResize: boolean;
+	/** Mark the edge of the view, so it can be told from the edge of the screen when the page is black */
+	edge: Edge;
 	/** Read changed pages on their own once the pen has rested, rather than only on command */
 	autoRead: boolean;
 	/** Show a warning sign in the toolbar of a notebook that is nearing the size a sync service will take */
@@ -64,7 +64,7 @@ export function normalizeSettings(raw: unknown): FoolscapSettings {
 		// Until one is chosen, full screen keeps the bar where it floats already, or at the left if it lives in the title bar.
 		toolbarFull: FLOATING.includes(r.toolbarFull as ToolbarPlace) ? (r.toolbarFull as ToolbarPlace) : FLOATING.includes(r.toolbar as ToolbarPlace) ? (r.toolbar as ToolbarPlace) : 'left',
 		dimButton: r.dimButton === true,
-		lightResize: r.lightResize === true,
+		edge: EDGES.includes(r.edge as Edge) ? (r.edge as Edge) : 'off',
 		autoRead: r.autoRead !== false,
 		sizeWarning: r.sizeWarning === true,
 		snoozed: normalizeSnoozed(r.snoozed),
@@ -153,13 +153,17 @@ export class FoolscapSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName('Lighter turning (experimental)')
-			.setDesc('When the screen is turned on its side, or a side pane opens or closes, the page already drawn is fitted to the new width as a picture, and drawn afresh once, a moment after the size has settled. Off, the page is drawn afresh at every step of the change.')
-			.addToggle((t) =>
-				t.setValue(s.lightResize).onChange((v) => {
-					s.lightResize = v;
-					save();
-				}),
+			.setName('Edge of the page')
+			.setDesc('Draws a thin line or a soft shadow just inside the edge of the notebook. On a screen whose black is truly black, a black page cannot be told from the frame round the screen, and the pen runs off it; this shows where the page stops.')
+			.addDropdown((d) =>
+				d
+					.addOptions({ off: 'Nothing', line: 'A thin line', shadow: 'A soft shadow' })
+					.setValue(s.edge)
+					.onChange((v) => {
+						s.edge = EDGES.includes(v as Edge) ? (v as Edge) : 'off';
+						save();
+						this.plugin.refreshViews();
+					}),
 			);
 
 		new Setting(containerEl).setName('Paper for new notebooks').setHeading();

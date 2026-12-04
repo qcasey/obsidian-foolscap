@@ -2,7 +2,7 @@
 // plugin; in the dev harness it is a few lines of script. The surface itself imports
 // nothing from Obsidian, which is what lets it run in a bare browser tab.
 
-import { DEFAULT_HIGHLIGHT, DEFAULT_INK, isInk } from '../ink/colors';
+import { DEFAULT_HIGHLIGHT, DEFAULT_INK, INKS, isInk } from '../ink/colors';
 import {
 	clampTuning,
 	HIGHLIGHT_MAX,
@@ -39,9 +39,19 @@ export interface Favorite {
 	pen: PenId;
 	color: string;
 	state: PenState;
+	/** What its owner calls it. Absent until it is given a name. */
+	name?: string;
 }
 
 export const MAX_FAVORITES = 8;
+/** Longest name a favourite can have, characters */
+export const MAX_FAVORITE_NAME = 16;
+/**
+ * A pen held still brings up the favourites after no less than this and no more than that, ms.
+ * Any sooner and the dot of an i would do it.
+ */
+export const HOLD_MIN = 300;
+export const HOLD_MAX = 1500;
 export const MAX_CUSTOM_INKS = 12;
 
 /** What was last copied from a notebook. Shared, so it pastes into any other. */
@@ -54,6 +64,10 @@ export interface Clip {
 export type ToolbarPlace = 'left' | 'right' | 'top' | 'bottom' | 'header';
 /** The places a toolbar can float; in full screen there is no title bar to sit in */
 export const FLOATING: readonly ToolbarPlace[] = ['left', 'right', 'top', 'bottom'];
+
+/** A mark round the edge of the view, for a black page on a screen whose black is the same as its bezel: none, a thin line, or a soft shadow. */
+export type Edge = 'off' | 'line' | 'shadow';
+export const EDGES: readonly Edge[] = ['off', 'line', 'shadow'];
 
 /** The kinds of card the Insert button offers. */
 export type InsertKind = 'link' | 'embed' | 'image' | 'photo' | 'text';
@@ -98,7 +112,13 @@ export interface ToolState {
 	bookmark: BookmarkColor;
 	/** Inks added with the colour picker, as #rrggbb */
 	customInks: string[];
+	/** The inks in the order their owner put them: ids, his own colours among them. One not named here comes after those that are. */
+	inkOrder: string[];
 	favorites: Favorite[];
+	/** Show the favourites as a row of large buttons along the top of the page */
+	palette: boolean;
+	/** A pen held still on the page this long brings the favourites up around it, ms. 0 never does. */
+	hold: number;
 }
 
 export type Tail = 'long' | 'medium' | 'short';
@@ -127,7 +147,10 @@ export function defaultTools(): ToolState {
 		overview: false,
 		bookmark: DEFAULT_BOOKMARK,
 		customInks: [],
+		inkOrder: [],
 		favorites: [],
+		palette: false,
+		hold: 0,
 	};
 }
 
@@ -176,10 +199,51 @@ export function normalizeTools(raw: unknown): ToolState {
 	if (Array.isArray(r.favorites)) {
 		for (const f of r.favorites as Partial<Favorite>[]) {
 			if (!f || !isPen(f.pen) || !isInk(f.color) || d.favorites.length >= MAX_FAVORITES) continue;
-			d.favorites.push({ pen: f.pen, color: f.color, state: normalizePen(f.pen, f.state) });
+			const fav: Favorite = { pen: f.pen, color: f.color, state: normalizePen(f.pen, f.state) };
+			const name = typeof f.name === 'string' ? favoriteName(f.name) : '';
+			if (name) fav.name = name;
+			d.favorites.push(fav);
 		}
 	}
+	if (Array.isArray(r.inkOrder)) d.inkOrder = Array.from(new Set(r.inkOrder.filter((id): id is string => isInk(id)))).slice(0, INKS.length + MAX_CUSTOM_INKS);
+	d.palette = r.palette === true;
+	d.hold = Math.round(num(r.hold, 0, HOLD_MAX, 0));
+	if (d.hold > 0 && d.hold < HOLD_MIN) d.hold = HOLD_MIN;
 	return d;
+}
+
+/** A name as typed, made fit to keep: one line, no longer than there is room to show. */
+export function favoriteName(typed: string): string {
+	return typed.replace(/\s+/g, ' ').trim().slice(0, MAX_FAVORITE_NAME);
+}
+
+/** The pen inks there are, the built-in ones and the owner's own, in the order the owner has put them. */
+export function orderedInks(t: ToolState): string[] {
+	const all = [...INKS.map((i) => i.id), ...t.customInks];
+	const place = (id: string): number => {
+		const at = t.inkOrder.indexOf(id);
+		return at < 0 ? t.inkOrder.length : at;
+	};
+	// A stable sort: inks the order does not name keep the order they always had, after the rest.
+	return all.map((id, i) => ({ id, i })).sort((a, b) => place(a.id) - place(b.id) || a.i - b.i).map((x) => x.id);
+}
+
+/** Move one thing in a list from one place to another, as a new list. */
+export function moved<T>(list: readonly T[], from: number, to: number): T[] {
+	const out = list.slice();
+	if (from < 0 || from >= out.length) return out;
+	const [item] = out.splice(from, 1);
+	out.splice(Math.max(0, Math.min(out.length, to)), 0, item as T);
+	return out;
+}
+
+/** Take a favourite in hand: its pen, its ink and every setting it was kept with. */
+export function useFavorite(t: ToolState, f: Favorite): void {
+	t.pen = f.pen;
+	t.color = f.color;
+	t.pens[f.pen] = { ...f.state };
+	if (f.color.startsWith('#') && !t.customInks.includes(f.color)) t.customInks = [...t.customInks, f.color].slice(-MAX_CUSTOM_INKS);
+	selectTool(t, 'pen');
 }
 
 /**
@@ -242,11 +306,8 @@ export interface SurfaceHost {
 	nameBookmark?(name: string): Promise<string | null>;
 	/** A link to a bookmark in this notebook, as it would be written in a note; null where there is nothing to link to. */
 	bookmarkLink?(id: string): string | null;
-	/**
-	 * An experiment: when the pane changes size (the device is turned, a side pane opens), show the
-	 * page already drawn at the new size, as a picture, and draw it afresh only once the size has settled.
-	 */
-	lightResize?(): boolean;
+	/** What marks the edge of the view, if anything. Nothing unless the settings say so. */
+	edge?(): Edge;
 	/** Is there a button in the toolbar that dims the screen? Off unless the settings say so. */
 	dim?(): boolean;
 	/** Give the notebook the whole window, or give the window back. Absent where there is nothing to hide. */

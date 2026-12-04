@@ -3,6 +3,7 @@
 
 import { inkColor } from '../ink/colors';
 import { button, el, setDisabled, svgIcon } from './dom';
+import { Palette } from './favorites';
 import type { Tool, ToolbarPlace } from './host';
 import { PEN_ICONS } from './icons';
 import {
@@ -46,6 +47,8 @@ export class Toolbar {
 	private popover: { kind: PopoverKind; node: HTMLElement; anchor: HTMLElement; refresh: () => void } | null = null;
 	private shownPen = '';
 	private place: ToolbarPlace = 'left';
+	/** The favourite pens along the top of the page, when they are asked for */
+	private readonly palette: Palette;
 
 	constructor(
 		private readonly root: HTMLElement,
@@ -114,6 +117,8 @@ export class Toolbar {
 		this.alertBtn.classList.add('foolscap-alert');
 		host.icon(this.alertBtn, 'alert-triangle');
 
+		this.palette = new Palette(root, host);
+
 		// A tap anywhere that is not the toolbar or its popover puts the popover away.
 		root.addEventListener('pointerdown', this.onRootDown, true);
 		this.refresh();
@@ -173,6 +178,7 @@ export class Toolbar {
 		this.inkDot.style.background =
 			t.marker === 'highlighter' ? inkColor(t.highlighter.color, false) : inkColor(t.color, this.root.classList.contains('is-dark-paper'));
 		this.dimBtn.hidden = !this.surface.host.dim?.();
+		this.palette.refresh();
 		const alert = this.surface.host.alert?.() ?? null;
 		this.alertBtn.hidden = !alert;
 		if (alert) this.alertBtn.setAttribute('aria-label', alert.label);
@@ -242,6 +248,7 @@ export class Toolbar {
 	destroy(): void {
 		this.root.removeEventListener('pointerdown', this.onRootDown, true);
 		this.closePopover();
+		this.palette.destroy();
 		this.bar.remove();
 	}
 }

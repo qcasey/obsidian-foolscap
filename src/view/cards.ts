@@ -9,11 +9,20 @@
 // Cards never take the pen. They ignore every pointer, so writing goes straight
 // through to the page; the surface works out for itself when a tap lands on one.
 
-import { cardHeight, type Card } from '../model/notebook';
+import { cardHeight, pdfPageOf, type Card } from '../model/notebook';
 import { el } from './dom';
 
 /** A card is laid out at this many px per mm and then scaled to the page, so it looks the same at any zoom. */
 export const CARD_PX = 4;
+
+/**
+ * A page of a PDF is the exception: it is laid out at the size it is seen, with no scaling.
+ * It is one picture and has no words to wrap, so it looks the same either way; and a
+ * picture that is scaled up may be drawn by the browser at its smaller, laid-out size and
+ * stretched, which is soft. That is a guess at why a page blurred on the iPad while the
+ * pencil hovered over it; laid out at its real size there is nothing to stretch.
+ */
+export const laidFlat = (md: string): boolean => pdfPageOf(md) !== null;
 
 interface Mounted {
 	node: HTMLElement;
@@ -64,7 +73,9 @@ export class CardLayer {
 						const card = this.byNode.get(e.target);
 						if (!card) continue;
 						const node = e.target as HTMLElement;
-						const h = node.offsetHeight / CARD_PX;
+						const unit = this.unit(card);
+						// A card laid out at its real size is measured to a fraction of a pixel, or its height would shift with every change of zoom.
+						const h = (unit === CARD_PX ? node.offsetHeight : (e.borderBoxSize?.[0]?.blockSize ?? node.offsetHeight)) / unit;
 						let changed = false;
 						// A picture that has been here before and is on its way back: the sliver it is for now is not its size.
 						const arriving =
@@ -86,7 +97,7 @@ export class CardLayer {
 							}
 						}
 						const m = this.mounted.get(card);
-						const pictures = JSON.stringify(this.pictureRects(node));
+						const pictures = JSON.stringify(this.pictureRects(node, unit));
 						if (m && m.pictures !== pictures && !(arriving && pictures === '[]')) {
 							m.pictures = pictures;
 							this.seen.set(card, pictures);
@@ -155,28 +166,34 @@ export class CardLayer {
 		this.mounted.delete(card);
 	}
 
+	/** How many px a millimetre of this card is laid out at, before any scaling. */
+	private unit(card: Card): number {
+		return laidFlat(card.md) ? this.sx || 1 : CARD_PX;
+	}
+
 	/** Show a card somewhere, at some width, without changing it: a move or resize in progress. */
 	place(card: Card, x: number, y: number, w: number): void {
 		const node = this.mounted.get(card)?.node;
 		if (!node) return;
+		const unit = this.unit(card);
 		node.style.left = `${x * this.sx}px`;
 		node.style.top = `${this.top(y)}px`;
 		if (node.classList.contains('is-link')) {
 			// As wide as its words (see the style sheet), up to the card's width.
 			node.style.removeProperty('width');
-			node.style.maxWidth = `${w * CARD_PX}px`;
+			node.style.maxWidth = `${w * unit}px`;
 		} else {
-			node.style.width = `${w * CARD_PX}px`;
+			node.style.width = `${w * unit}px`;
 		}
-		node.style.transform = `scale(${this.sx / CARD_PX})`;
+		node.style.transform = unit === CARD_PX ? `scale(${this.sx / CARD_PX})` : '';
 	}
 
 	/** Where the pictures in a card's element are, mm from the card's corner: x, y, width, height each. */
-	private pictureRects(node: HTMLElement): number[][] {
+	private pictureRects(node: HTMLElement, unit: number): number[][] {
 		const out: number[][] = [];
 		const box = node.getBoundingClientRect();
 		// However the card is scaled just now, this many px of screen are a millimetre of page.
-		const k = node.offsetWidth ? (box.width / node.offsetWidth) * CARD_PX : 0;
+		const k = node.offsetWidth ? (box.width / node.offsetWidth) * unit : 0;
 		if (!k) return out;
 		// A page of a PDF is a picture too, whether or not it has been drawn yet.
 		for (const img of Array.from(node.querySelectorAll('img, .foolscap-pdf-page'))) {

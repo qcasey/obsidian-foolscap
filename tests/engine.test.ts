@@ -600,7 +600,7 @@ import { packLine, packPoints, packStroke, packText, unpackLine, unpackStroke, u
 import { hasBlock, locate, NEW_HEAD, readMarkdown, writeMarkdown } from '../src/model/markdown';
 import { blockOf, bookmarkCount, bookmarkData, bookmarkName, comparePages, inkHashes, nextBookmarkId, pdfPageCard, pdfPageOf, sheetCards, type Bookmark, type Card, type Notebook } from '../src/model/notebook';
 import { arrived, stallLines, timed } from '../src/view/stalls';
-import { sameFavorite } from '../src/view/host';
+import { favoriteName, HOLD_MIN, moved, orderedInks, sameFavorite, useFavorite } from '../src/view/host';
 
 function stroke(color: string, x: number, y: number, n = 40, hl = false): Stroke {
 	const pts: number[] = [];
@@ -1417,4 +1417,53 @@ test('a broad nib sits square to the barrel: the usual hold gives the pen its ow
 	nb.strokes.push({ color: 'navy', aspect: 0.2, angle: -37, pts, box: boxOf(pts) }, { color: 'navy', aspect: 0.2, angle: 11, pts, box: boxOf(pts) });
 	assert.deepEqual(parse(serialize(nb), DEFAULT_PAGE).strokes.map((s) => s.angle), [-37, 11]);
 	assert.deepEqual(readMarkdown(writeMarkdown(nb, ''), DEFAULT_PAGE).notebook.strokes.map((s) => s.angle), [-37, 11]);
+});
+
+test('a favourite keeps its name, and a name is tidied to one short line', () => {
+	const t = normalizeTools({
+		favorites: [
+			{ pen: 'fountain', color: 'navy', state: { size: 0.5 }, name: '  Daily\n notes  ' },
+			{ pen: 'ballpoint', color: 'red', state: { size: 0.3 }, name: 7 },
+			{ pen: 'ballpoint', color: 'red', state: { size: 0.3 }, name: '   ' },
+		],
+	});
+	assert.equal(t.favorites[0]?.name, 'Daily notes');
+	assert.ok(!('name' in (t.favorites[1] as object)), 'something that is not a name is left out');
+	assert.ok(!('name' in (t.favorites[2] as object)), 'so is an empty one');
+	assert.equal(favoriteName('x'.repeat(40)).length, 16);
+	// A name does not make it a different pen.
+	const f = t.favorites[0];
+	assert.ok(f);
+	useFavorite(t, f);
+	assert.ok(sameFavorite(f, t));
+	assert.equal(t.tool, 'pen');
+});
+
+test('inks keep the order they were dragged into, and one the order does not know comes last', () => {
+	const t = normalizeTools({ customInks: ['#112233', '#445566'] });
+	assert.deepEqual(orderedInks(t), ['ink', 'navy', 'blue', 'red', 'green', 'purple', 'gray', '#112233', '#445566'], 'untouched, they are as they always were');
+	t.inkOrder = moved(orderedInks(t), 7, 0);
+	assert.deepEqual(orderedInks(t).slice(0, 3), ['#112233', 'ink', 'navy']);
+	// A colour added afterwards is not in the order yet.
+	t.customInks = [...t.customInks, '#778899'];
+	assert.equal(orderedInks(t).at(-1), '#778899');
+	// One that was removed is passed over.
+	t.customInks = t.customInks.filter((c) => c !== '#112233');
+	assert.deepEqual(orderedInks(t).slice(0, 2), ['ink', 'navy']);
+	const again = normalizeTools(JSON.parse(JSON.stringify({ ...t, inkOrder: [...t.inkOrder, 'nope', 'navy', 3] })));
+	assert.deepEqual(again.inkOrder, t.inkOrder, 'what is not an ink, or is there twice, is dropped on loading');
+	assert.deepEqual(moved(['a', 'b', 'c'], 0, 2), ['b', 'c', 'a']);
+	assert.deepEqual(moved(['a', 'b', 'c'], 2, 0), ['c', 'a', 'b']);
+	assert.deepEqual(moved(['a', 'b', 'c'], 5, 0), ['a', 'b', 'c']);
+});
+
+test('the favourites along the top and round a held pen are off until asked for, and a hold is never shorter than a dot', () => {
+	const d = defaultTools();
+	assert.equal(d.palette, false);
+	assert.equal(d.hold, 0);
+	assert.equal(normalizeTools({}).hold, 0);
+	assert.equal(normalizeTools({ hold: 100 }).hold, HOLD_MIN);
+	assert.equal(normalizeTools({ hold: 700, palette: true }).hold, 700);
+	assert.equal(normalizeTools({ hold: 700, palette: true }).palette, true);
+	assert.equal(normalizeTools({ hold: 99999 }).hold, 1500);
 });

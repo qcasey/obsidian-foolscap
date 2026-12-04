@@ -7,7 +7,7 @@ import { readMarkdown, writeMarkdown, NEW_HEAD } from '../src/model/markdown';
 import { emptyNotebook, DEFAULT_PAGE, normalizePage, parse, serialize, type Notebook } from '../src/model/notebook';
 import { exportPdf, exportPng, sheetForReading } from '../src/export/export';
 import { lookOf } from '../src/paper/paper';
-import { defaultTools, type Clip, type SurfaceHost, type ToolbarPlace } from '../src/view/host';
+import { defaultTools, type Clip, type Edge, type SurfaceHost, type ToolbarPlace } from '../src/view/host';
 import { renderStatic } from '../src/view/static';
 import { Surface } from '../src/view/surface';
 
@@ -187,7 +187,7 @@ const host: SurfaceHost = {
 	},
 	scrolled: () => void rests.push(surface.scrollY),
 	dim: () => q.get('dim') === '1',
-	lightResize: () => q.get('light') === '1',
+	edge: () => (q.get('edge') ?? 'off') as Edge,
 	nameBookmark: () => Promise.resolve(nextName),
 	bookmarkLink: (id) => `[[Harness#^${id}]]`,
 	full: {

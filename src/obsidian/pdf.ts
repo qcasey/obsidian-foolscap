@@ -15,6 +15,11 @@ const MOST_PX = 8_500_000;
 const MAX_PAGE_TEXT = 20_000;
 /** How long an opened PDF is kept after the last page of it has gone from view, ms. */
 const LINGER = 20_000;
+/** A page is drawn again when it is seen this much wider than it was drawn for, or this much narrower. */
+const TOO_COARSE = 1.1;
+const TOO_FINE = 0.6;
+/** How long a page's size has to hold still before it is drawn again for that size, ms: a screen being turned passes through many. */
+const SETTLE = 250;
 
 interface PdfViewport {
 	width: number;
@@ -181,6 +186,11 @@ export class PdfPages {
 		let canvas: HTMLCanvasElement | null = null;
 		let wanted = !lazy;
 		let drawing = false;
+		/** How wide the page on show was drawn, px; and that drawing it failed, so it is not tried over and over */
+		let drawn = 0;
+		let failed = false;
+		let settle = 0;
+		const win = el.win ?? window;
 
 		const say = (text: string): void => {
 			box.empty();
@@ -194,32 +204,51 @@ export class PdfPages {
 			canvas.width = canvas.height = 0;
 			canvas.remove();
 			canvas = null;
+			drawn = 0;
+		};
+		// As many pixels as the screen will show it with, so print is as sharp as in the PDF.
+		// The element's size on screen takes in the scale of the page it sits on.
+		const fit = (p: PdfPage): number => {
+			const shape = p.getViewport({ scale: 1 });
+			const seen = box.getBoundingClientRect().width * (win.devicePixelRatio || 1);
+			const most = Math.sqrt((MOST_PX * shape.width) / shape.height);
+			return Math.round(Math.min(most, seen > 200 ? Math.max(seen, 800) : PAGE_PX));
+		};
+		/** Is the page on show the wrong size for where it is now: the screen was turned, the pane widened, the notebook zoomed? */
+		const stale = (p: PdfPage): boolean => {
+			const width = fit(p);
+			return width > drawn * TOO_COARSE || width < drawn * TOO_FINE;
 		};
 		const draw = (): void => {
-			if (gone || !page || !wanted || canvas || drawing) return;
+			if (gone || !page || !wanted || drawing || failed || (canvas && !stale(page))) return;
 			drawing = true;
 			const fresh = createEl('canvas');
 			const p = page;
+			let width = 0;
 			void this.queued(async () => {
-				if (gone || !wanted) return;
-				// As many pixels as the screen will show it with, so print is as sharp as in the PDF.
-				// The element's size on screen takes in the scale of the page it sits on.
-				const shape = p.getViewport({ scale: 1 });
-				const seen = box.getBoundingClientRect().width * ((el.win ?? window).devicePixelRatio || 1);
-				const most = Math.sqrt((MOST_PX * shape.width) / shape.height);
-				await this.paint(p, fresh, Math.round(Math.min(most, seen > 200 ? Math.max(seen, 800) : PAGE_PX)));
+				if (gone || !wanted || (canvas && !stale(p))) return;
+				width = fit(p);
+				await this.paint(p, fresh, width);
 				if (gone || !wanted) {
 					fresh.width = fresh.height = 0;
 					return;
 				}
+				// The page drawn before stays on show until this one is ready to take its place.
+				drop();
 				canvas = fresh;
+				drawn = width;
 				box.appendChild(fresh);
 			})
-				.catch(() => say(`Page ${n} of ${file.name} could not be drawn.`))
+				.catch(() => {
+					failed = true;
+					fresh.width = fresh.height = 0;
+					// A page already on show stays; it is only not as sharp as it might be.
+					if (!canvas) say(`Page ${n} of ${file.name} could not be drawn.`);
+				})
 				.finally(() => {
 					drawing = false;
-					// Asked for again while a drawing that was no longer wanted was being thrown away.
-					if (wanted && !canvas && !gone) draw();
+					// Asked for again, or its size changed again, while this was being drawn.
+					draw();
 				});
 		};
 
@@ -256,9 +285,21 @@ export class PdfPages {
 		if (lazy && !watcher) wanted = true;
 		watcher?.observe(box);
 
+		// A page drawn for one width and then shown at another (the screen turned on its side) is soft.
+		const RO = (win as Window & { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
+		const sizes = RO
+			? new RO(() => {
+					win.clearTimeout(settle);
+					settle = win.setTimeout(draw, SETTLE);
+				})
+			: null;
+		sizes?.observe(box);
+
 		return () => {
 			gone = true;
 			watcher?.disconnect();
+			sizes?.disconnect();
+			win.clearTimeout(settle);
 			drop();
 			box.remove();
 			this.release(file.path, opened);

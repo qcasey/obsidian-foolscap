@@ -7,7 +7,7 @@ import { strokePath } from '../ink/painter';
 import { Q } from '../ink/shaper';
 import { cardHeight, contentBottom, PAGE_H, PAGE_W, pdfPageOf, type Card, type Notebook, type Stroke } from '../model/notebook';
 import { paintPaper, type PaperLook } from '../paper/paper';
-import { CARD_PX } from './cards';
+import { CARD_PX, laidFlat } from './cards';
 import { el } from './dom';
 import { BAND_H } from './layout';
 
@@ -242,8 +242,10 @@ export function renderStatic(parent: HTMLElement, nb: Notebook, host: StaticHost
 		for (const { card, node } of cardEls) {
 			node.style.left = `${card.x * s}px`;
 			node.style.top = `${(card.y - first * BAND_H) * s}px`;
-			node.style.width = `${card.w * CARD_PX}px`;
-			node.style.transform = `scale(${s / CARD_PX})`;
+			// A page of a PDF is laid out at the size it is seen (see cards.ts); everything else is scaled.
+			const flat = laidFlat(card.md);
+			node.style.width = `${card.w * (flat ? s : CARD_PX)}px`;
+			node.style.transform = flat ? '' : `scale(${s / CARD_PX})`;
 		}
 	};
 	const ro = new ResizeObserver(layout);

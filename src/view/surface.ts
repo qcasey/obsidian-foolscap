@@ -41,7 +41,8 @@ import { paintPaper, paperLook, type PaperLook } from '../paper/paper';
 import { BookmarkLayer } from './bookmarks';
 import { CardLayer } from './cards';
 import { button, clamp, el, sizeCanvas } from './dom';
-import { DOT_OPACITY, selectTool, TAIL_WAIT, type Inserted, type InsertKind, type SurfaceHost, type Tool } from './host';
+import { Fan } from './favorites';
+import { DOT_OPACITY, selectTool, TAIL_WAIT, useFavorite, type Inserted, type InsertKind, type SurfaceHost, type Tool } from './host';
 import { Hud } from './hud';
 import { openCompare, type Take } from './compare';
 import { openInfo, type InfoKey } from './info';
@@ -112,10 +113,14 @@ interface Aux {
 	cards: Card[];
 	marks: Bookmark[];
 	room: number;
+	/** Space tool: what sets that limit, mm: the lowest thing above the pen and the highest thing below it. Empty when nothing is below. */
+	stops: Box[];
 	/** Moving a selection: where the pointer last was in the window, and how hard it is pushing at the top (below 0) or bottom edge of the view */
 	cx: number;
 	cy: number;
 	push: number;
+	/** The pointer has left the spot it came down on: until then it may be a tap */
+	far: boolean;
 }
 
 /** What the lasso holds. Its strokes are lifted off the page into `float` so they can be dragged. */
@@ -126,6 +131,9 @@ interface Selection {
 	box: Box;
 	ink: Box;
 	page: number | undefined;
+	/** How far the ink has been turned since it was taken hold of, radians, and where its middle would be if it were turned back, mm */
+	turned: number;
+	home: { x: number; y: number } | null;
 }
 
 interface Gesture {
@@ -160,6 +168,8 @@ interface Gesture {
 	ahead?: number[];
 	/** The pen's own samples for this stroke, kept so it can be drawn again with other settings */
 	take?: Take;
+	/** Where the pen came down, window px, for as long as it has stayed there: held long enough, it brings up the favourites */
+	hold?: { x: number; y: number } | null;
 }
 
 /** How many recent strokes are kept as the pen gave them, for comparing settings. */
@@ -222,6 +232,12 @@ const MAX_LEAD_MM = 4;
 const CELL = 256;
 /** How far the handle that turns a selection stands off from it, css px (the style sheet says the same) */
 const ARM = 30;
+/** How far a pointer may wander from where it came down and still be a tap, css px */
+const TAP_SLOP = 6;
+/** Two taps this close together are a double tap, ms */
+const DOUBLE_TAP = 450;
+/** How far a pen may drift from where it came down and still be held still, css px. A resting pencil is not perfectly still. */
+const HOLD_SLOP = 4;
 /** Paper kept around lifted ink so its antialiased edge is not clipped, mm */
 const FLOAT_PAD = 0.5;
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -249,6 +265,8 @@ export class Surface {
 	private readonly frame: HTMLElement;
 	private readonly arm: HTMLElement;
 	private readonly band: HTMLElement;
+	/** Rings round the two things that keep a gap from closing further */
+	private readonly stops: HTMLElement[];
 	private readonly lasso: SVGPathElement;
 	private readonly actions: HTMLElement;
 	private readonly toastEl: HTMLElement;
@@ -283,8 +301,6 @@ export class Surface {
 	private dpr = 1;
 	private rawDpr = 1;
 	private pendingScroll: number | null = null;
-	/** A change of size being shown as a picture: where the view was, mm, and the wait for the size to settle */
-	private fitting: { anchor: number; timer: number } | null = null;
 	/** Painter sub-step, mm */
 	private step = 0.1;
 	private undoStack: Step[][] = [];
@@ -308,6 +324,11 @@ export class Surface {
 	/** A finger that has just come down and may turn out to be a tap */
 	private tap: { id: number; x: number; y: number; t: number } | null = null;
 	private sel: Selection | null = null;
+	/** When the arm that turns a selection was last tapped, ms; long ago if the last thing done to it was not a tap */
+	private armTap = -1e9;
+	/** The wait for a pen held still, and the favourites fanned out round it once the wait is over. `id` is the pointer still down, or -1 once it has lifted. */
+	private holdTimer = 0;
+	private fan: { id: number; ui: Fan } | null = null;
 	/** Strokes lifted off the page by the lasso: the tiles leave them out */
 	private readonly floating = new Set<Stroke>();
 	private float: HTMLCanvasElement | null = null;
@@ -331,6 +352,7 @@ export class Surface {
 		host.icon(el(this.arm, 'div', 'foolscap-selection-turn'), 'rotate-cw');
 		this.band = el(this.column, 'div', 'foolscap-space-band');
 		el(this.band, 'span');
+		this.stops = [el(this.column, 'div', 'foolscap-space-stop'), el(this.column, 'div', 'foolscap-space-stop')];
 		const svg = parent.ownerDocument.createElementNS(SVG_NS, 'svg');
 		svg.setAttribute('class', 'foolscap-lasso');
 		this.lasso = parent.ownerDocument.createElementNS(SVG_NS, 'path');
@@ -431,6 +453,7 @@ export class Surface {
 		const tools = this.host.tools;
 		if (tools.tool !== 'select') this.deselect();
 		this.root.dataset.tool = tools.tool;
+		this.root.dataset.edge = this.host.edge?.() ?? 'off';
 		this.toolbar.refresh();
 		this.clearTabs();
 		this.showActions();
@@ -558,7 +581,8 @@ export class Surface {
 
 	destroy(): void {
 		this.destroyed = true;
-		this.unfit();
+		this.closeFan();
+		this.win.clearTimeout(this.holdTimer);
 		this.win.clearTimeout(this.liveTimer);
 		this.win.clearTimeout(this.toastTimer);
 		this.observer.disconnect();
@@ -583,13 +607,7 @@ export class Surface {
 		const w = this.scroller.clientWidth;
 		const dpr = this.win.devicePixelRatio || 1;
 		if (!w || (w === this.paneWidth && dpr === this.rawDpr)) {
-			// Back at the size it was drawn for before the wait was up.
-			if (w && this.fitting) this.fitEnd();
-			else this.syncTiles();
-			return;
-		}
-		if (this.paneWidth && dpr === this.rawDpr && this.zoom === 1 && !this.live && this.host.lightResize?.()) {
-			this.fitAsPicture(w);
+			this.syncTiles();
 			return;
 		}
 		const anchor = this.paneWidth ? this.anchor() : (this.pendingScroll ?? 0);
@@ -598,55 +616,11 @@ export class Surface {
 		this.restore(anchor);
 	}
 
-	/**
-	 * The pane has a new width. Rather than draw everything again at once, and again at every
-	 * step if the change is animated, fit the page as it stands to the new width as a picture
-	 * and draw it afresh when the size has stopped changing. Only what was already drawn is
-	 * there to be shown, so a view that grows taller may be bare paper at its foot for that moment.
-	 */
-	private fitAsPicture(w: number): void {
-		const L = this.layout;
-		if (!this.fitting) {
-			this.fitting = { anchor: this.anchor(), timer: 0 };
-			this.endGesture('cut');
-		}
-		const f = this.fitting;
-		const next = new PageLayout();
-		next.configure(w, L.paged, 1);
-		const k = next.width / L.width;
-		// Scaled from its corner, so the column is put where the new one will sit rather than left to centre itself.
-		this.column.style.setProperty('--foolscap-fit-left', `${Math.max(0, (w - next.width) / 2)}px`);
-		this.column.style.setProperty('--foolscap-live', `scale(${k})`);
-		this.scroller.scrollTop = Math.round(L.toCss(f.anchor) * k);
-		this.win.clearTimeout(f.timer);
-		f.timer = this.win.setTimeout(() => this.fitEnd(), 200);
-	}
-
-	/** Stop showing the page as a picture. Returns where the view was when it began, or null if it was not. */
-	private unfit(): number | null {
-		const f = this.fitting;
-		if (!f) return null;
-		this.fitting = null;
-		this.win.clearTimeout(f.timer);
-		this.column.style.removeProperty('--foolscap-fit-left');
-		this.column.style.removeProperty('--foolscap-live');
-		return f.anchor;
-	}
-
-	private fitEnd(): void {
-		const anchor = this.unfit();
-		if (anchor === null || this.destroyed) return;
-		timed('laying out the page', () => {
-			this.rebuild();
-			this.restore(anchor);
-		});
-	}
-
 	/** Throw away every tile and lay the notebook out again for the current pane, zoom, paper and theme. */
 	private rebuild(): void {
 		if (this.destroyed) return;
-		this.unfit();
 		this.endGesture('cut');
+		this.closeFan();
 		const w = this.scroller.clientWidth;
 		this.paneWidth = w;
 		const L = this.layout;
@@ -729,8 +703,7 @@ export class Surface {
 	}
 
 	private syncTiles(): void {
-		// While the page is a picture of itself the tiles stay as they are.
-		if (this.destroyed || !this.paneWidth || this.fitting) return;
+		if (this.destroyed || !this.paneWidth) return;
 		this.grow();
 		this.cards.view(...this.seenMm());
 		const L = this.layout;
@@ -1188,7 +1161,7 @@ export class Surface {
 			this.lastPen = performance.now();
 			arrived(e.timeStamp, this.lastPen, true);
 		}
-		if (this.gesture || this.live) return;
+		if (this.gesture || this.live || this.fan) return;
 		if (e.pointerType === 'touch') {
 			if (!this.tagsStylus && e.isPrimary) this.pan = { id: e.pointerId, x: e.clientX, y: e.clientY };
 			// A fingertip, not a resting hand, and not while the pen is at work.
@@ -1271,6 +1244,12 @@ export class Surface {
 			g.sweep = new Sweep(g.nib);
 		}
 		this.feed(g, e, [e]);
+		// A pen that stays where it came down may be asking for the favourites. Not with the lasso or the space tool, which begin with a pause often enough.
+		if (tools.hold > 0 && tools.favorites.length && !g.aux && e.pointerType !== 'touch') {
+			g.hold = { x: e.clientX, y: e.clientY };
+			this.win.clearTimeout(this.holdTimer);
+			this.holdTimer = this.win.setTimeout(() => this.held(g), tools.hold);
+		}
 	};
 
 	private readonly onMove = (e: PointerEvent): void => {
@@ -1280,6 +1259,10 @@ export class Surface {
 			const fine = this.fine('pen');
 			fine.add(e.clientX);
 			fine.add(e.clientY);
+		}
+		if (this.fan) {
+			if (e.pointerId === this.fan.id) this.fan.ui.move(e.clientX, e.clientY);
+			return;
 		}
 		const g = this.gesture;
 		if (g && e.pointerId === g.pointerId) {
@@ -1315,6 +1298,21 @@ export class Surface {
 			this.tap = null;
 			const quick = performance.now() - tap.t < 400 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 10;
 			if (e.type === 'pointerup' && quick && !this.gesture) this.follow(e.clientX, e.clientY, false);
+		}
+		const fan = this.fan;
+		if (fan && e.pointerId === fan.id) {
+			// The pen that brought the fan up has lifted: on a favourite, it is taken; anywhere else the fan waits for a tap.
+			fan.id = -1;
+			if (e.type === 'pointerup') {
+				fan.ui.move(e.clientX, e.clientY);
+				fan.ui.lift();
+			}
+			try {
+				this.scroller.releasePointerCapture(e.pointerId);
+			} catch {
+				// Never captured.
+			}
+			return;
 		}
 		const g = this.gesture;
 		if (!g || e.pointerId !== g.pointerId) return;
@@ -1430,6 +1428,11 @@ export class Surface {
 		if (parent.pointerType === 'pen') arrived((samples[0] ?? parent).timeStamp, started, false);
 		if (g.stale) this.measure(g);
 		const L = this.layout;
+		// It moved: it is writing, not waiting.
+		if (g.hold && Math.hypot(parent.clientX - g.hold.x, parent.clientY - g.hold.y) > HOLD_SLOP) {
+			g.hold = null;
+			this.win.clearTimeout(this.holdTimer);
+		}
 
 		if (g.aux) {
 			this.auxMove(g, g.aux, parent);
@@ -1608,6 +1611,8 @@ export class Surface {
 		const g = this.gesture;
 		if (!g) return;
 		this.gesture = null;
+		g.hold = null;
+		this.win.clearTimeout(this.holdTimer);
 		// The eraser's circle goes with the pen; a hovering pencil brings it back.
 		this.cursor.classList.remove('is-visible');
 		if (g.aux) {
@@ -1652,6 +1657,46 @@ export class Surface {
 		if (how === 'finish' && g.shifted) this.repaint(stroke.box);
 		this.afterEdit();
 		if (how === 'finish' && !this.destroyed && this.paneWidth) this.syncTiles();
+	}
+
+	// ---------------------------------------------------------------- favourites round a held pen
+
+	/**
+	 * The pen has stayed where it came down for as long as the owner set. What it wrote
+	 * while it waited, a dot, is taken off the page again and never becomes a stroke; what
+	 * an eraser rubbed out stays rubbed out. Then the favourites fan out round the pen.
+	 */
+	private held(g: Gesture): void {
+		const at = g.hold;
+		if (this.gesture !== g || !at || this.destroyed) return;
+		const tools = this.host.tools;
+		if (g.erase) this.endGesture('finish');
+		else {
+			const box = { ...g.box };
+			if (g.tip) joinBox(box, g.tip);
+			this.endGesture('discard');
+			this.repaint(box);
+		}
+		this.dot.classList.remove('is-visible');
+		const r = this.root.getBoundingClientRect();
+		const ui = new Fan(
+			this.root,
+			tools.favorites,
+			at.x - r.left,
+			at.y - r.top,
+			(f) => {
+				this.closeFan();
+				useFavorite(tools, f);
+				this.host.toolsChanged();
+			},
+			() => this.closeFan(),
+		);
+		this.fan = { id: g.pointerId, ui };
+	}
+
+	private closeFan(): void {
+		this.fan?.ui.destroy();
+		this.fan = null;
 	}
 
 	// ---------------------------------------------------------------- zoom
@@ -1761,28 +1806,33 @@ export class Surface {
 
 	private auxStart(g: Gesture, x: number, y: number): void {
 		const root = this.root.getBoundingClientRect();
-		const aux: Aux = { kind: 'lasso', x0: x, y0: y, loop: [], trail: '', left: root.left, top: root.top, dx: 0, dy: 0, scale: 1, turn: 0, strokes: [], cards: [], marks: [], room: 0, cx: 0, cy: 0, push: 0 };
+		const aux: Aux = { kind: 'lasso', x0: x, y0: y, loop: [], trail: '', left: root.left, top: root.top, dx: 0, dy: 0, scale: 1, turn: 0, strokes: [], cards: [], marks: [], room: 0, stops: [], cx: 0, cy: 0, push: 0, far: false };
 		g.aux = aux;
 		if (this.host.tools.tool === 'space') {
 			aux.kind = 'space';
 			// Everything that starts below the pen moves; it can come up until it meets what is above.
 			let above = 0;
 			let top = Infinity;
-			for (const s of this.notebook.strokes) {
-				if (s.box.minY >= y) {
-					aux.strokes.push(s);
-					top = Math.min(top, s.box.minY);
-				} else above = Math.max(above, s.box.maxY);
-			}
+			// The two things that would meet first, kept so they can be pointed out when the gap will close no further.
+			const meet: { over: Box | null; under: Box | null } = { over: null, under: null };
+			const sort = (box: Box): boolean => {
+				if (box.minY >= y) {
+					if (box.minY < top) meet.under = box;
+					top = Math.min(top, box.minY);
+					return true;
+				}
+				if (box.maxY > above) meet.over = box;
+				above = Math.max(above, box.maxY);
+				return false;
+			};
+			for (const s of this.notebook.strokes) if (sort(s.box)) aux.strokes.push(s);
 			for (const c of this.notebook.cards) {
-				if (c.y >= y) {
-					aux.cards.push(c);
-					top = Math.min(top, c.y);
-				} else above = Math.max(above, c.y + cardHeight(c));
+				if (sort({ minX: c.x, minY: c.y, maxX: c.x + c.w, maxY: c.y + cardHeight(c) })) aux.cards.push(c);
 			}
 			// Bookmarks below go along with what they mark; they are never in the way.
 			aux.marks = this.notebook.bookmarks.filter((m) => m.y >= y);
 			aux.room = top === Infinity ? 0 : Math.max(0, top - above);
+			aux.stops = top === Infinity ? [] : [meet.over, meet.under].filter((b): b is Box => b !== null);
 			return;
 		}
 		if (!this.sel) return;
@@ -1857,6 +1907,7 @@ export class Surface {
 	private auxMove(g: Gesture, aux: Aux, e: PointerEvent): void {
 		const p = this.where(g, e);
 		const sel = this.sel;
+		if (!aux.far && Math.hypot(p.x - aux.x0, p.y - aux.y0) * this.layout.sx > TAP_SLOP) aux.far = true;
 		switch (aux.kind) {
 			case 'lasso': {
 				const n = aux.loop.length;
@@ -1897,12 +1948,9 @@ export class Surface {
 				const b = sel.box;
 				const cx = (b.minX + b.maxX) / 2;
 				const cy = (b.minY + b.maxY) / 2;
-				let turn = Math.atan2(p.y - cy, p.x - cx) - Math.atan2(aux.y0 - cy, aux.x0 - cx);
-				// Close to upright or a quarter turn is taken to mean it.
-				const square = Math.round(turn / (Math.PI / 2)) * (Math.PI / 2);
-				if (Math.abs(turn - square) < 0.05) turn = square;
-				aux.turn = turn;
-				this.layoutSelection(0, 0, 1, turn);
+				// It turns freely and settles nowhere. A pen that has not left the arm has not turned it: that is a tap.
+				aux.turn = aux.far ? Math.atan2(p.y - cy, p.x - cx) - Math.atan2(aux.y0 - cy, aux.x0 - cx) : 0;
+				this.layoutSelection(0, 0, 1, aux.turn);
 				break;
 			}
 			case 'space': {
@@ -1910,9 +1958,11 @@ export class Surface {
 				const page = this.notebook.page;
 				const unit = page.ruling === 'blank' ? 0.01 : page.spacing;
 				let dy = Math.round((p.y - aux.y0) / unit) * unit;
+				// Asked to close further than it can: say why, by marking what would meet.
+				const stopped = -dy > aux.room + 1e-6;
 				if (dy < 0) dy = -Math.floor(Math.min(-dy, aux.room) / unit + 1e-6) * unit;
 				aux.dy = Math.round(dy * Q) / Q;
-				this.showBand(aux);
+				this.showBand(aux, stopped, unit);
 				break;
 			}
 		}
@@ -1924,6 +1974,7 @@ export class Surface {
 		this.carrying = 0;
 		this.lasso.removeAttribute('d');
 		this.band.classList.remove('is-visible');
+		for (const stop of this.stops) stop.classList.remove('is-visible');
 		switch (aux.kind) {
 			case 'lasso': {
 				if (!finish) return;
@@ -1975,10 +2026,16 @@ export class Surface {
 				if (finish) this.scaleSelection(aux.scale);
 				else this.layoutSelection();
 				return;
-			case 'rotate':
-				if (finish) this.rotateSelection(aux.turn);
-				else this.layoutSelection();
+			case 'rotate': {
+				if (!finish || !aux.far) this.layoutSelection();
+				else this.rotateSelection(aux.turn);
+				// Two taps on the arm put the ink back the way it was written.
+				const now = performance.now();
+				const twice = finish && !aux.far && now - this.armTap < DOUBLE_TAP;
+				this.armTap = finish && !aux.far && !twice ? now : -1e9;
+				if (twice) this.uprightSelection();
 				return;
+			}
 			case 'space': {
 				const dy = Math.round(aux.dy * Q);
 				if (finish && dy && (aux.strokes.length || aux.cards.length || aux.marks.length)) {
@@ -1988,8 +2045,12 @@ export class Surface {
 		}
 	}
 
-	/** The strip of page a space drag is about to open (or close), and by how much. */
-	private showBand(aux: Aux): void {
+	/**
+	 * The strip of page a space drag is about to open (or close), and by how much.
+	 * `stopped`: the pen is asking for more closing than there is room for. The two things
+	 * that would meet are ringed, and the label says so, so it is plain why nothing more happens.
+	 */
+	private showBand(aux: Aux, stopped: boolean, unit: number): void {
 		const L = this.layout;
 		const band = this.band;
 		const from = Math.min(aux.y0, aux.y0 + aux.dy);
@@ -1998,14 +2059,36 @@ export class Surface {
 		band.classList.toggle('is-closing', aux.dy < 0);
 		band.classList.add('is-visible');
 		const label = band.firstElementChild;
-		if (label) label.textContent = aux.dy ? `${aux.dy > 0 ? '+' : '−'}${Number(Math.abs(aux.dy).toFixed(1))} mm` : '';
+		const by = aux.dy ? `${aux.dy > 0 ? '+' : '−'}${Number(Math.abs(aux.dy).toFixed(1))} mm` : '';
+		const moving = aux.strokes.length + aux.cards.length > 0;
+		// On ruled paper there may be room, only not a whole line of it.
+		const short = unit > 1 && aux.room >= 1 && aux.room < unit;
+		const why = !moving
+			? 'Nothing below here to bring up'
+			: aux.stops.length < 2
+				? 'No closer: this is the top of the page'
+				: short
+					? 'No closer: there is less than a line of room between the ringed writing'
+					: 'No closer: the ringed writing would meet';
+		if (label) label.textContent = stopped ? (by ? `${by} · ${why}` : why) : by;
+		this.stops.forEach((stop, i) => {
+			const b = aux.stops[i];
+			stop.classList.toggle('is-visible', stopped && !!b);
+			if (!stopped || !b) return;
+			// What is below is ringed where it will be once the gap has closed as far as it can.
+			const lift = i === aux.stops.length - 1 && b.minY >= aux.y0 ? aux.dy : 0;
+			stop.style.left = `${(b.minX - 1) * L.sx}px`;
+			stop.style.top = `${L.toCss(b.minY + lift) - L.sy}px`;
+			stop.style.width = `${(b.maxX - b.minX + 2) * L.sx}px`;
+			stop.style.height = `${(b.maxY - b.minY + 2) * L.sy}px`;
+		});
 	}
 
 	/** Take hold of strokes and cards. The strokes come off the page into a floating layer until they are let go. */
 	private select(strokes: Stroke[], cards: Card[], page: number | undefined): void {
 		this.deselect();
 		if (!strokes.length && !cards.length) return;
-		this.sel = { strokes, cards, box: emptyBox(), ink: emptyBox(), page };
+		this.sel = { strokes, cards, box: emptyBox(), ink: emptyBox(), page, turned: 0, home: null };
 		for (const s of strokes) this.floating.add(s);
 		for (const c of cards) this.cards.mark(c, true);
 		this.measureSelection();
@@ -2147,6 +2230,7 @@ export class Surface {
 		const qx = Math.round(dx * Q);
 		const qy = Math.round(dy * Q);
 		if (qx || qy) this.commit([{ kind: 'move', strokes: sel.strokes, cards: sel.cards, dx: qx, dy: qy }]);
+		if (sel.home) sel.home = { x: sel.home.x + qx / Q, y: sel.home.y + qy / Q };
 		this.measureSelection();
 		this.layoutSelection();
 	}
@@ -2183,12 +2267,28 @@ export class Surface {
 		this.floating.clear();
 		for (const s of next) this.floating.add(s);
 		sel.strokes = next;
+		if (sel.home) sel.home = { x: b.minX + (sel.home.x - b.minX) * k, y: b.minY + (sel.home.y - b.minY) * k };
 		this.record(steps);
 		this.refloat();
 	}
 
-	/** Turn what is held about its middle. Ink turns; a card keeps upright and is carried round. */
-	private rotateSelection(turn: number): void {
+	/** Turn back whatever turning the ink has had since the lasso took it, and put it where it would have been. */
+	private uprightSelection(): void {
+		const sel = this.sel;
+		if (!sel || !sel.home || Math.abs(Math.sin(sel.turned / 2)) < 0.002) return;
+		this.rotateSelection(-sel.turned, sel.home);
+		if (this.sel === sel) {
+			sel.turned = 0;
+			sel.home = null;
+		}
+		this.toast('Upright');
+	}
+
+	/**
+	 * Turn what is held about its middle. Ink turns; a card keeps upright and is carried round.
+	 * @param to where the middle of the turned ink is to be put, mm; left out, it is wherever the turn leaves it
+	 */
+	private rotateSelection(turn: number, to?: { x: number; y: number }): void {
 		const sel = this.sel;
 		// No turn at all, or all the way round.
 		if (!sel || Math.abs(Math.sin(turn / 2)) < 0.002) {
@@ -2198,6 +2298,8 @@ export class Surface {
 		const b = sel.box;
 		const cx = (b.minX + b.maxX) / 2;
 		const cy = (b.minY + b.maxY) / 2;
+		sel.home ??= { x: cx, y: cy };
+		sel.turned += turn;
 		const held = sel.strokes.filter((s) => this.notebook.strokes.includes(s));
 		const next = held.map((s) => rotateStroke(s, cx, cy, turn));
 		const spots = sel.cards.map((c) => turned(c, cx, cy, turn));
@@ -2211,8 +2313,14 @@ export class Surface {
 		const top = sel.page !== undefined ? sel.page * PAGE_H : 0;
 		const bottom = sel.page !== undefined ? top + PAGE_H : Infinity;
 		const back = (lo: number, hi: number, min: number, max: number) => (lo < min ? min - lo : hi > max ? Math.max(max - hi, min - lo) : 0);
-		const dx = Math.round(back(box.minX, box.maxX, 0, PAGE_W) * Q);
-		const dy = Math.round(back(box.minY, box.maxY, top, bottom) * Q);
+		const sx = to ? to.x - (box.minX + box.maxX) / 2 : 0;
+		const sy = to ? to.y - (box.minY + box.maxY) / 2 : 0;
+		const dx = Math.round((sx + back(box.minX + sx, box.maxX + sx, 0, PAGE_W)) * Q);
+		const dy = Math.round((sy + back(box.minY + sy, box.maxY + sy, top, bottom)) * Q);
+		// Slid back onto the page, it is no longer where turning alone would have left it; where upright is goes with it.
+		const hx = dx / Q - sx;
+		const hy = dy / Q - sy;
+		if (hx || hy) sel.home = { x: sel.home.x + hx, y: sel.home.y + hy };
 		const steps: Step[] = [];
 		held.forEach((s, i) => {
 			const to = next[i] as Stroke;
@@ -2340,7 +2448,7 @@ export class Surface {
 		for (const c of clip.cards) joinBox(box, { minX: c.x, minY: c.y, maxX: c.x + c.w, maxY: c.y + cardHeight(c) });
 		const [cx, cy] = this.viewCentre();
 		const page = this.layout.paged ? Math.floor(cy / PAGE_H) : undefined;
-		const [dx, dy] = this.heldIn({ strokes: [], cards: [], box, ink: box, page }, cx - (box.minX + box.maxX) / 2, cy - (box.minY + box.maxY) / 2);
+		const [dx, dy] = this.heldIn({ strokes: [], cards: [], box, ink: box, page, turned: 0, home: null }, cx - (box.minX + box.maxX) / 2, cy - (box.minY + box.maxY) / 2);
 		if (this.host.tools.tool !== 'select') this.setTool('select');
 		this.addHeld(
 			clip.strokes.map((s) => copyStroke(s, Math.round(dx * Q), Math.round(dy * Q))),
@@ -2793,7 +2901,6 @@ export class Surface {
 
 	private anchor(): number {
 		if (!this.paneWidth) return 0;
-		if (this.fitting) return this.fitting.anchor;
 		return this.layout.toDocNear(this.scroller.scrollTop);
 	}
 

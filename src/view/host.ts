@@ -46,14 +46,6 @@ export interface Favorite {
 export const MAX_FAVORITES = 8;
 /** Longest name a favourite can have, characters */
 export const MAX_FAVORITE_NAME = 16;
-/**
- * A pen held still dims the screen after no less than this and no more than that, ms.
- * Any sooner and the dot of an i would do it.
- */
-export const HOLD_MIN = 300;
-export const HOLD_MAX = 1500;
-/** How long it is held when the owner has not said, ms */
-export const HOLD_USUAL = 700;
 export const MAX_CUSTOM_INKS = 12;
 
 /** What was last copied from a notebook. Shared, so it pastes into any other. */
@@ -66,10 +58,6 @@ export interface Clip {
 export type ToolbarPlace = 'left' | 'right' | 'top' | 'bottom' | 'header';
 /** The places a toolbar can float; in full screen there is no title bar to sit in */
 export const FLOATING: readonly ToolbarPlace[] = ['left', 'right', 'top', 'bottom'];
-
-/** A mark round the edge of the view, for a black page on a screen whose black is the same as its bezel: none, a thin line, or a soft shadow. */
-export type Edge = 'off' | 'line' | 'shadow';
-export const EDGES: readonly Edge[] = ['off', 'line', 'shadow'];
 
 /** The kinds of card the Insert button offers. */
 export type InsertKind = 'link' | 'embed' | 'image' | 'photo' | 'text';
@@ -121,13 +109,16 @@ export interface ToolState {
 	palette: boolean;
 	/**
 	 * Where that row has been dragged to: how far across and down the view it is, each from 0 to 1.
+	 * Taken to a side of the view it stands there as a column (`col`).
 	 * Null until it is moved, and then it sits at the middle of the top.
 	 */
-	paletteAt: { x: number; y: number } | null;
-	/** A pen held still on the page this long dims the screen, ms. 0 never does. */
-	dimHold: number;
-	/** What marks the edge of the view, if anything */
-	edge: Edge;
+	paletteAt: PalettePlace | null;
+}
+
+export interface PalettePlace {
+	x: number;
+	y: number;
+	col: boolean;
 }
 
 export type Tail = 'long' | 'medium' | 'short';
@@ -160,8 +151,6 @@ export function defaultTools(): ToolState {
 		favorites: [],
 		palette: false,
 		paletteAt: null,
-		dimHold: 0,
-		edge: 'off',
 	};
 }
 
@@ -219,10 +208,7 @@ export function normalizeTools(raw: unknown): ToolState {
 	if (Array.isArray(r.inkOrder)) d.inkOrder = Array.from(new Set(r.inkOrder.filter((id): id is string => isInk(id)))).slice(0, INKS.length + MAX_CUSTOM_INKS);
 	d.palette = r.palette === true;
 	const at = r.paletteAt;
-	if (at && typeof at === 'object' && Number.isFinite(at.x) && Number.isFinite(at.y)) d.paletteAt = { x: num(at.x, 0, 1, 0.5), y: num(at.y, 0, 1, 0) };
-	d.dimHold = Math.round(num(r.dimHold, 0, HOLD_MAX, 0));
-	if (d.dimHold > 0 && d.dimHold < HOLD_MIN) d.dimHold = HOLD_MIN;
-	if (EDGES.includes(r.edge as Edge)) d.edge = r.edge as Edge;
+	if (at && typeof at === 'object' && Number.isFinite(at.x) && Number.isFinite(at.y)) d.paletteAt = { x: num(at.x, 0, 1, 0.5), y: num(at.y, 0, 1, 0), col: at.col === true };
 	return d;
 }
 

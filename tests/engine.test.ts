@@ -8,7 +8,7 @@ import { cut, touches } from '../src/ink/erase';
 import { emptyBox, nibsBox, StrokePainter, Sweep } from '../src/ink/painter';
 import { nibAngleHeld, PEN_IDS, PENS } from '../src/ink/pens';
 import { Q, Shaper } from '../src/ink/shaper';
-import { DEFAULT_PAGE, emptyNotebook, parse, serialize, boxOf, type Stroke } from '../src/model/notebook';
+import { DEFAULT_PAGE, emptyNotebook, normalizePage, parse, serialize, boxOf, type Stroke } from '../src/model/notebook';
 import { defaultTools, normalizeTools, selectTool } from '../src/view/host';
 import { PAGE_H, PAGE_W, PageLayout } from '../src/view/layout';
 
@@ -600,7 +600,7 @@ import { packLine, packPoints, packStroke, packText, unpackLine, unpackStroke, u
 import { hasBlock, locate, NEW_HEAD, readMarkdown, writeMarkdown } from '../src/model/markdown';
 import { blockOf, bookmarkCount, bookmarkData, bookmarkName, comparePages, inkHashes, nextBookmarkId, pdfPageCard, pdfPageOf, sheetCards, type Bookmark, type Card, type Notebook } from '../src/model/notebook';
 import { arrived, stallLines, timed } from '../src/view/stalls';
-import { favoriteName, HOLD_MIN, moved, orderedInks, sameFavorite, useFavorite } from '../src/view/host';
+import { favoriteName, moved, orderedInks, sameFavorite, useFavorite } from '../src/view/host';
 
 function stroke(color: string, x: number, y: number, n = 40, hl = false): Stroke {
 	const pts: number[] = [];
@@ -1457,21 +1457,24 @@ test('inks keep the order they were dragged into, and one the order does not kno
 	assert.deepEqual(moved(['a', 'b', 'c'], 5, 0), ['a', 'b', 'c']);
 });
 
-test('the floating favourites and dimming under a held pen are off until asked for, a hold is never shorter than a dot, and the row keeps its place', () => {
+test('the floating favourites are off until asked for and keep their place; the edge and the three taps that dim are each notebook\'s own', () => {
 	const d = defaultTools();
 	assert.equal(d.palette, false);
 	assert.equal(d.paletteAt, null);
-	assert.equal(d.dimHold, 0);
-	assert.equal(d.edge, 'off');
-	assert.equal(normalizeTools({}).dimHold, 0);
-	assert.equal(normalizeTools({ dimHold: 100 }).dimHold, HOLD_MIN);
-	assert.equal(normalizeTools({ dimHold: 700, palette: true }).dimHold, 700);
-	assert.equal(normalizeTools({ dimHold: 700, palette: true }).palette, true);
-	assert.equal(normalizeTools({ dimHold: 99999 }).dimHold, 1500);
-	// What 0.4.24 kept for the fan round a held pen does not turn into dimming unasked.
-	assert.equal(normalizeTools({ hold: 700 }).dimHold, 0);
-	assert.deepEqual(normalizeTools({ paletteAt: { x: 0.25, y: 3 } }).paletteAt, { x: 0.25, y: 1 });
+	assert.equal(normalizeTools({ palette: true }).palette, true);
+	assert.deepEqual(normalizeTools({ paletteAt: { x: 0.25, y: 3 } }).paletteAt, { x: 0.25, y: 1, col: false });
+	assert.deepEqual(normalizeTools({ paletteAt: { x: 1, y: 0.5, col: true } }).paletteAt, { x: 1, y: 0.5, col: true });
 	assert.equal(normalizeTools({ paletteAt: { x: 'left' } }).paletteAt, null);
-	assert.equal(normalizeTools({ edge: 'shadow' }).edge, 'shadow');
-	assert.equal(normalizeTools({ edge: 'neon' }).edge, 'off');
+	assert.equal(DEFAULT_PAGE.edge, 'off');
+	assert.equal(DEFAULT_PAGE.tapDim, false);
+	const nb = emptyNotebook({ ...DEFAULT_PAGE, edge: 'shadow', tapDim: true });
+	const back = parse(serialize(nb), DEFAULT_PAGE);
+	assert.equal(back.page.edge, 'shadow');
+	assert.equal(back.page.tapDim, true);
+	// A notebook written before these were kept takes them from the page for new notebooks.
+	const old = JSON.parse(JSON.stringify(nb.page)) as Record<string, unknown>;
+	delete old.edge;
+	delete old.tapDim;
+	assert.equal(normalizePage(old, { ...DEFAULT_PAGE, edge: 'line' }).edge, 'line');
+	assert.equal(normalizePage({ ...old, edge: 'neon' }).edge, 'off');
 });

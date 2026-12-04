@@ -1088,65 +1088,63 @@ svg.foolscap-pen-icon {
 	font-size: 12px;
 }
 
+/* The kept pens, four to a row and all of a size. */
 .foolscap-favs {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 6px;
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 5px;
 	margin-top: 10px;
 }
 
 .foolscap-fav {
 	display: flex;
-	flex: none;
 	align-items: center;
 	justify-content: center;
 	gap: 6px;
-	height: 34px;
-	padding: 0 3px;
-	border-radius: 9px;
-	background: var(--foolscap-paper);
-	box-shadow: inset 0 0 0 1px var(--background-modifier-border);
+	box-sizing: border-box;
+	min-width: 0;
+	height: 44px;
+	border-radius: 10px;
+	background: var(--background-modifier-hover);
 	color: var(--text-muted);
 	font-size: 12px;
 }
 
 .foolscap-fav canvas {
 	display: block;
-	width: 46px;
-	height: 28px;
+	width: 38px;
+	height: 22px;
 }
 
-/* A kept pen: the kind of pen it is, in its ink, beside the line it makes; its name under them if it has one. */
+/* A kept pen: the kind of pen it is, in its ink, beside the line it makes, over its name or its size. */
 .foolscap-fav-pen {
 	flex-direction: column;
 	gap: 0;
-	height: auto;
-	min-height: 34px;
-	padding: 3px 4px;
+	padding: 2px;
 	touch-action: manipulation;
 }
 
 .foolscap-fav-face {
 	display: flex;
 	align-items: center;
-	gap: 2px;
+	gap: 1px;
 }
 
 svg.foolscap-fav-icon {
-	width: 20px;
-	height: 20px;
+	width: 18px;
+	height: 18px;
 }
 
-/* The slit of a nib is cut out of it in the colour of what it lies on, which here is paper. */
+/* The slit of a nib is cut out of it in the colour of what it lies on. */
 .foolscap-fav-icon .is-cut {
-	stroke: var(--foolscap-paper);
+	stroke: var(--background-secondary);
 }
 
 .foolscap-fav-caption {
-	max-width: 68px;
+	max-width: 100%;
 	overflow: hidden;
-	color: var(--foolscap-card-ink, var(--text-muted));
-	font-size: 11px;
+	color: var(--text-muted);
+	font-size: 10.5px;
 	line-height: 1.2;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -1215,6 +1213,8 @@ svg.foolscap-fav-icon {
 	z-index: 5;
 	display: none;
 	box-sizing: border-box;
+	/* As wide as its pens whatever it is near: left to itself it would be squeezed by the right-hand side of the view. */
+	width: max-content;
 	max-width: calc(100% - 16px);
 	padding: 5px;
 	border: 1px solid var(--background-modifier-border);
@@ -1236,7 +1236,13 @@ svg.foolscap-fav-icon {
 .foolscap-palette-row {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 4px;
+	gap: 2px;
+}
+
+/* Taken to a side of the view, it stands there as a column. */
+.foolscap-palette.is-column .foolscap-palette-row {
+	flex-direction: column;
+	flex-wrap: nowrap;
 }
 
 .foolscap-root.has-overview .foolscap-palette {
@@ -1293,6 +1299,7 @@ svg.foolscap-fav-icon {
 	height: 16px;
 }
 
+/* A pen in the row. The row is the card; the pens in it have no edges of their own. */
 .foolscap-fav-big {
 	display: flex;
 	flex: none;
@@ -1300,11 +1307,15 @@ svg.foolscap-fav-icon {
 	align-items: center;
 	justify-content: center;
 	gap: 1px;
-	width: 56px;
+	box-sizing: border-box;
+	min-width: 56px;
 	height: 56px;
-	border-radius: 12px;
-	background: var(--foolscap-paper);
-	box-shadow: inset 0 0 0 1px var(--background-modifier-border);
+	padding: 0 5px;
+	border-radius: 11px;
+}
+
+.foolscap-fav-big:hover {
+	background: var(--background-modifier-hover);
 }
 
 .foolscap-fav-big svg.foolscap-fav-icon {
@@ -1312,25 +1323,27 @@ svg.foolscap-fav-icon {
 	height: 30px;
 }
 
+.foolscap-fav-big .foolscap-fav-icon .is-cut {
+	stroke: var(--background-primary);
+}
+
 .foolscap-fav-big .foolscap-fav-caption {
-	max-width: 50px;
-}
-
-/* In the row there is room for a name in full. */
-.foolscap-palette .foolscap-fav-big {
-	width: auto;
-	min-width: 56px;
-	padding: 0 5px;
-}
-
-.foolscap-palette .foolscap-fav-caption {
 	max-width: 96px;
+	font-size: 11px;
+}
+
+.foolscap-palette.is-column .foolscap-fav-big {
+	width: 56px;
+	padding: 0;
+}
+
+.foolscap-palette.is-column .foolscap-fav-caption {
+	max-width: 52px;
 }
 
 .foolscap-fav-big.is-active {
-	box-shadow:
-		inset 0 0 0 2.5px var(--interactive-accent),
-		0 0 0 1px var(--interactive-accent);
+	background: var(--background-modifier-hover);
+	box-shadow: inset 0 0 0 2px var(--interactive-accent);
 }
 
 /* ---- a mark round the edge of the view (Page → Edge of the page) ---- */
@@ -1366,8 +1379,13 @@ svg.foolscap-fav-icon {
 }
 
 .foolscap-fav-star {
-	padding: 0 9px;
 	background: none;
+	box-shadow: inset 0 0 0 1px var(--background-modifier-border);
+}
+
+/* With nothing kept yet it says what it is for, across the whole row. */
+.foolscap-fav-star.is-alone {
+	grid-column: 1 / -1;
 }
 
 .foolscap-fav-star svg {

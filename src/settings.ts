@@ -12,7 +12,7 @@ import {
 	type PageSettings,
 } from './model/notebook';
 import { DEFAULT_CLAUDE_MODEL, DEFAULT_OLLAMA_MODEL, type ReaderSettings } from './ai/reader';
-import { FLOATING, normalizeTools, type ToolbarPlace, type ToolState } from './view/host';
+import { defaultTools, FLOATING, normalizeTools, type ToolbarPlace, type ToolState } from './view/host';
 import type FoolscapPlugin from './main';
 
 export interface FoolscapSettings extends ReaderSettings {
@@ -53,11 +53,13 @@ function normalizeSnoozed(raw: unknown): Record<string, number> {
 
 export function normalizeSettings(raw: unknown): FoolscapSettings {
 	const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<FoolscapSettings>;
-	// The edge of the page was a setting of its own in 0.4.24; it is kept with the tools now, and what they say comes first.
-	const tools = normalizeTools({ edge: (r as { edge?: unknown }).edge, ...r.tools });
+	const tools = r.tools ? normalizeTools(r.tools) : defaultTools();
+	// The edge of the page was a setting of its own in 0.4.24 and one of the tools in 0.4.25. It is each notebook's own now;
+	// what was chosen then becomes the choice for new notebooks, and for old ones that do not say.
+	const edge = (r.tools as { edge?: unknown } | undefined)?.edge ?? (r as { edge?: unknown }).edge;
 	return {
 		tools,
-		page: normalizePage(r.page, DEFAULT_PAGE),
+		page: normalizePage({ edge, ...r.page }, DEFAULT_PAGE),
 		folder: typeof r.folder === 'string' ? r.folder : '',
 		diagnostics: r.diagnostics === true,
 		toolbar: r.toolbar === 'header' || FLOATING.includes(r.toolbar as ToolbarPlace) ? (r.toolbar as ToolbarPlace) : 'left',

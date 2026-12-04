@@ -1,11 +1,12 @@
 // Favourite pens away from the pen's popover: a row of large buttons that floats over
 // the page, for changing pens in one tap. A button in the toolbar shows and hides it.
-// It can be dragged anywhere in the view, and stays where it is put.
+// It can be dragged anywhere in the view, and stays where it is put. Taken to the left
+// or right side it stands there as a column.
 
 import { inkColor } from '../ink/colors';
 import { PENS } from '../ink/pens';
 import { button, clamp, el, svgIcon } from './dom';
-import { sameFavorite, useFavorite, type Favorite, type SurfaceHost } from './host';
+import { sameFavorite, useFavorite, type Favorite, type PalettePlace, type SurfaceHost } from './host';
 import { PEN_ICONS } from './icons';
 
 /** What a favourite is called where there is no room to draw it: its own name, or the pen and its size. */
@@ -37,6 +38,13 @@ const SLOP = 6;
 const HOLD = 500;
 /** Kept between the row and the edges of the view, css px */
 const GAP = 8;
+/**
+ * A pen dragging the row this near a side of the view stands it up as a column there, and it
+ * lies down again once the pen is that far away, css px. The two differ so that it does not
+ * flicker between them.
+ */
+const SIDE_IN = 56;
+const SIDE_OUT = 110;
 
 /** The favourites in a row over the page. */
 export class Palette {
@@ -56,7 +64,7 @@ export class Palette {
 		dragged: boolean;
 		held: boolean;
 		/** Where the drag has brought the row */
-		at: { x: number; y: number } | null;
+		at: PalettePlace | null;
 	} | null = null;
 	/** The press that has just ended was a drag or a hold: the click that follows it picks nothing. */
 	private spent = false;
@@ -93,8 +101,9 @@ export class Palette {
 			return;
 		}
 		if (!this.press?.dragged) this.place(t.paletteAt);
-		const dark = this.root.classList.contains('is-dark-paper');
-		// Drawn again only when a favourite or the paper has changed, not at every change of tool.
+		// The buttons lie on the app's own background, not on paper: the ink is shown as it would be on that.
+		const dark = this.host.dark();
+		// Drawn again only when a favourite or the theme has changed, not at every change of tool.
 		const sig = JSON.stringify([t.favorites, dark]);
 		if (sig !== this.shown) {
 			this.shown = sig;
@@ -112,11 +121,12 @@ export class Palette {
 	}
 
 	/** Put the row where it was dragged to, or, if it never was, leave it to the style sheet: the middle of the top. */
-	private place(at: { x: number; y: number } | null): void {
-		const sig = at ? `${at.x} ${at.y}` : '';
+	private place(at: PalettePlace | null): void {
+		const sig = at ? `${at.x} ${at.y} ${at.col}` : '';
 		if (sig === this.placed) return;
 		this.placed = sig;
 		this.bar.classList.toggle('is-placed', !!at);
+		this.bar.classList.toggle('is-column', !!at?.col);
 		if (!at) return;
 		this.bar.style.setProperty('--foolscap-palette-x', String(at.x));
 		this.bar.style.setProperty('--foolscap-palette-y', String(at.y));
@@ -139,7 +149,7 @@ export class Palette {
 			}, HOLD),
 			dragged: false,
 			held: false,
-			at: null as { x: number; y: number } | null,
+			at: null as PalettePlace | null,
 		};
 		this.press = press;
 	};
@@ -159,13 +169,23 @@ export class Palette {
 			}
 		}
 		e.preventDefault();
-		// How far across and down the room there is for it, so that it keeps its place when the view changes shape.
 		const root = this.root.getBoundingClientRect();
-		const roomX = root.width - 2 * GAP - this.bar.offsetWidth;
-		const roomY = root.height - 2 * GAP - this.bar.offsetHeight;
+		// Near a side it stands up as a column against that side; well away from both it lies down as a row.
+		const fromSide = Math.min(e.clientX - root.left, root.right - e.clientX);
+		const col = fromSide < SIDE_IN || (!!(p.at ?? this.host.tools.paletteAt)?.col && fromSide < SIDE_OUT);
+		this.bar.classList.toggle('is-column', col);
+		// How far across and down the room there is for it, so that it keeps its place when the view changes shape.
+		// It has just changed shape, perhaps: the pen keeps hold of it wherever in it the pen now is.
+		const w = this.bar.offsetWidth;
+		const h = this.bar.offsetHeight;
+		const roomX = root.width - 2 * GAP - w;
+		const roomY = root.height - 2 * GAP - h;
+		const left = e.clientX - Math.min(p.gx, w - 12) - root.left - GAP;
+		const top = e.clientY - Math.min(p.gy, h - 12) - root.top - GAP;
 		p.at = {
-			x: roomX > 0 ? clamp((e.clientX - p.gx - root.left - GAP) / roomX, 0, 1) : 0.5,
-			y: roomY > 0 ? clamp((e.clientY - p.gy - root.top - GAP) / roomY, 0, 1) : 0,
+			x: col ? (e.clientX - root.left < root.width / 2 ? 0 : 1) : roomX > 0 ? clamp(left / roomX, 0, 1) : 0.5,
+			y: roomY > 0 ? clamp(top / roomY, 0, 1) : 0,
+			col,
 		};
 		this.place(p.at);
 	};
@@ -181,7 +201,7 @@ export class Palette {
 		// The click, if one is coming, comes before this.
 		this.win.setTimeout(() => (this.spent = false), 0);
 		if (p.at) {
-			this.host.tools.paletteAt = { x: Number(p.at.x.toFixed(4)), y: Number(p.at.y.toFixed(4)) };
+			this.host.tools.paletteAt = { x: Number(p.at.x.toFixed(4)), y: Number(p.at.y.toFixed(4)), col: p.at.col };
 			this.host.toolsChanged();
 		}
 	};

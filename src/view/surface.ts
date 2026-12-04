@@ -167,8 +167,6 @@ interface Gesture {
 	ahead?: number[];
 	/** The pen's own samples for this stroke, kept so it can be drawn again with other settings */
 	take?: Take;
-	/** Where the pen came down, window px, for as long as it has stayed there: held long enough, it brings up the favourites */
-	hold?: { x: number; y: number } | null;
 }
 
 /** How many recent strokes are kept as the pen gave them, for comparing settings. */
@@ -235,8 +233,9 @@ const ARM = 30;
 const TAP_SLOP = 6;
 /** Two taps this close together are a double tap, ms */
 const DOUBLE_TAP = 450;
-/** How far a pen may drift from where it came down and still be held still, css px. A resting pencil is not perfectly still. */
-const HOLD_SLOP = 4;
+/** Taps of a finger this close together, ms and css px, are one after another: three dim the screen */
+const TAP_GAP = 400;
+const TAP_REACH = 44;
 /** Paper kept around lifted ink so its antialiased edge is not clipped, mm */
 const FLOAT_PAD = 0.5;
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -325,8 +324,8 @@ export class Surface {
 	private sel: Selection | null = null;
 	/** When the arm that turns a selection was last tapped, ms; long ago if the last thing done to it was not a tap */
 	private armTap = -1e9;
-	/** The wait for a pen held still, which dims the screen when it is over */
-	private holdTimer = 0;
+	/** The quick taps of a finger so far: how many, and where and when the last one was. Three dim the screen, if this notebook asks. */
+	private taps = { n: 0, x: 0, y: 0, t: -1e9 };
 	/** Strokes lifted off the page by the lasso: the tiles leave them out */
 	private readonly floating = new Set<Stroke>();
 	private float: HTMLCanvasElement | null = null;
@@ -451,7 +450,7 @@ export class Surface {
 		const tools = this.host.tools;
 		if (tools.tool !== 'select') this.deselect();
 		this.root.dataset.tool = tools.tool;
-		this.root.dataset.edge = tools.edge;
+		this.root.dataset.edge = this.notebook.page.edge;
 		this.toolbar.refresh();
 		this.clearTabs();
 		this.showActions();
@@ -579,7 +578,6 @@ export class Surface {
 
 	destroy(): void {
 		this.destroyed = true;
-		this.win.clearTimeout(this.holdTimer);
 		this.win.clearTimeout(this.liveTimer);
 		this.win.clearTimeout(this.toastTimer);
 		this.observer.disconnect();
@@ -617,6 +615,7 @@ export class Surface {
 	private rebuild(): void {
 		if (this.destroyed) return;
 		this.endGesture('cut');
+		this.root.dataset.edge = this.notebook.page.edge;
 		const w = this.scroller.clientWidth;
 		this.paneWidth = w;
 		const L = this.layout;
@@ -1240,12 +1239,6 @@ export class Surface {
 			g.sweep = new Sweep(g.nib);
 		}
 		this.feed(g, e, [e]);
-		// A pen that stays where it came down may be asking for the screen to be dimmed. Not with the lasso or the space tool, which begin with a pause often enough.
-		if (tools.dimHold > 0 && !g.aux && e.pointerType !== 'touch') {
-			g.hold = { x: e.clientX, y: e.clientY };
-			this.win.clearTimeout(this.holdTimer);
-			this.holdTimer = this.win.setTimeout(() => this.held(g), tools.dimHold);
-		}
 	};
 
 	private readonly onMove = (e: PointerEvent): void => {
@@ -1289,7 +1282,10 @@ export class Surface {
 		if (tap && e.pointerId === tap.id) {
 			this.tap = null;
 			const quick = performance.now() - tap.t < 400 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 10;
-			if (e.type === 'pointerup' && quick && !this.gesture) this.follow(e.clientX, e.clientY, false);
+			if (e.type === 'pointerup' && quick && !this.gesture) {
+				if (this.thirdTap(e.clientX, e.clientY)) this.dim();
+				else this.follow(e.clientX, e.clientY, false);
+			} else this.taps.n = 0;
 		}
 		const g = this.gesture;
 		if (!g || e.pointerId !== g.pointerId) return;
@@ -1405,11 +1401,6 @@ export class Surface {
 		if (parent.pointerType === 'pen') arrived((samples[0] ?? parent).timeStamp, started, false);
 		if (g.stale) this.measure(g);
 		const L = this.layout;
-		// It moved: it is writing, not waiting.
-		if (g.hold && Math.hypot(parent.clientX - g.hold.x, parent.clientY - g.hold.y) > HOLD_SLOP) {
-			g.hold = null;
-			this.win.clearTimeout(this.holdTimer);
-		}
 
 		if (g.aux) {
 			this.auxMove(g, g.aux, parent);
@@ -1588,8 +1579,6 @@ export class Surface {
 		const g = this.gesture;
 		if (!g) return;
 		this.gesture = null;
-		g.hold = null;
-		this.win.clearTimeout(this.holdTimer);
 		// The eraser's circle goes with the pen; a hovering pencil brings it back.
 		this.cursor.classList.remove('is-visible');
 		if (g.aux) {
@@ -1634,26 +1623,6 @@ export class Surface {
 		if (how === 'finish' && g.shifted) this.repaint(stroke.box);
 		this.afterEdit();
 		if (how === 'finish' && !this.destroyed && this.paneWidth) this.syncTiles();
-	}
-
-	// ---------------------------------------------------------------- a pen held still
-
-	/**
-	 * The pen has stayed where it came down for as long as the owner set. What it wrote
-	 * while it waited, a dot, is taken off the page again and never becomes a stroke; what
-	 * an eraser rubbed out stays rubbed out. Then the screen is dimmed.
-	 */
-	private held(g: Gesture): void {
-		if (this.gesture !== g || !g.hold || this.destroyed) return;
-		if (g.erase) this.endGesture('finish');
-		else {
-			const box = { ...g.box };
-			if (g.tip) joinBox(box, g.tip);
-			this.endGesture('discard');
-			this.repaint(box);
-		}
-		this.dot.classList.remove('is-visible');
-		this.dim();
 	}
 
 	// ---------------------------------------------------------------- zoom
@@ -2538,6 +2507,17 @@ export class Surface {
 		else this.column.style.removeProperty('--foolscap-bookmark');
 	}
 
+	/** A finger has tapped the page. Is it the third of three quick taps in one place, in a notebook that dims at that? */
+	private thirdTap(x: number, y: number): boolean {
+		const now = performance.now();
+		const t = this.taps;
+		const next = now - t.t < TAP_GAP && Math.hypot(x - t.x, y - t.y) < TAP_REACH ? t.n + 1 : 1;
+		this.taps = { n: next, x, y, t: now };
+		if (next < 3 || !this.notebook.page.tapDim) return false;
+		this.taps.n = 0;
+		return true;
+	}
+
 	/** Cover the whole window, so nothing on it can be read, until it is touched again. */
 	dim(): void {
 		if (this.dimmer) return;
@@ -2554,7 +2534,7 @@ export class Surface {
 		for (const type of ['pointerdown', 'pointermove', 'touchstart', 'touchmove', 'wheel', 'contextmenu'] as const) {
 			cover.addEventListener(type, swallow, { passive: false });
 		}
-		// Lifted by a touch that began on it: a pen that was already down when the screen went dark only lifts.
+		// Lifted by a touch that began on it, not by one that was already down when the screen went dark.
 		let pressed = false;
 		cover.addEventListener('pointerdown', () => (pressed = true));
 		cover.addEventListener('pointerup', (e) => {

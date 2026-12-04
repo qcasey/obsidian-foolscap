@@ -20,6 +20,7 @@ import {
 	LINE_WIDTH_MIN,
 	SPACING_MAX,
 	SPACING_MIN,
+	type Edge,
 	type Layout,
 	type PaperColor,
 	type PaperMode,
@@ -28,14 +29,11 @@ import {
 import { lookOf } from '../paper/paper';
 import { heading, segmented, slider, type SliderHandle } from './controls';
 import { button, el, sizeCanvas, svgIcon } from './dom';
-import { favoriteIcon, favoriteLabel } from './favorites';
+import { favoriteCaption, favoriteIcon, favoriteLabel } from './favorites';
 import {
 	DOT_OPACITY,
 	DOT_SIZE,
 	favoriteName,
-	HOLD_MAX,
-	HOLD_MIN,
-	HOLD_USUAL,
 	MAX_CUSTOM_INKS,
 	MAX_FAVORITE_NAME,
 	MAX_FAVORITES,
@@ -43,7 +41,6 @@ import {
 	orderedInks,
 	sameFavorite,
 	useFavorite,
-	type Edge,
 	type Favorite,
 	type InsertKind,
 } from './host';
@@ -165,13 +162,14 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 		true,
 	);
 
-	/** Saved pens, each with the kind of pen it is, in its ink, beside the line it makes, and its name if it has one; the star keeps or forgets the pen in hand. Held, one offers its name and its removal. */
+	/** Saved pens, each with the kind of pen it is, in its ink, beside the line it makes, over its name or its size; the star keeps the pen in hand. Held, one offers its name and its removal. */
 	const drawFavs = () => {
 		const row = favRow;
 		if (!row?.isConnected) return;
 		row.replaceChildren();
 		shownFavs = tools.favorites.length;
-		const dark = onDarkPaper(node);
+		// They lie on the popover, not on paper: the ink is shown as it would be on that.
+		const dark = host.dark();
 		const dpr = win.devicePixelRatio || 1;
 		const at = tools.favorites.findIndex((f) => sameFavorite(f, tools));
 		tools.favorites.forEach((f, i) => {
@@ -184,24 +182,28 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 			const face = el(b, 'span', 'foolscap-fav-face');
 			favoriteIcon(face, f, dark);
 			const c = el(face, 'canvas');
-			sizeCanvas(c, 46, 28, dpr);
+			sizeCanvas(c, 38, 22, dpr);
 			const ctx = c.getContext('2d');
 			if (ctx) {
 				ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 				ctx.fillStyle = inkColor(f.color, dark);
-				ctx.fill(samplePath(f.pen, f.state, f.state.size, 46, 28, Math.min(9, 13 / f.state.size)));
+				ctx.fill(samplePath(f.pen, f.state, f.state.size, 38, 22, Math.min(7.5, 10.5 / f.state.size)));
 			}
-			if (f.name) el(b, 'span', 'foolscap-fav-caption', f.name);
+			// Its name, or its size: every one has a line under it, so they are all of a height.
+			el(b, 'span', 'foolscap-fav-caption', favoriteCaption(f));
 		});
-		if (at < 0 && tools.favorites.length >= MAX_FAVORITES) return;
-		const star = button(row, 'foolscap-fav foolscap-fav-star', at >= 0 ? 'Remove from favorites' : 'Keep this pen as a favorite', () => {
-			if (at >= 0) tools.favorites = tools.favorites.filter((_, i) => i !== at);
-			else tools.favorites = [...tools.favorites, { pen: tools.pen, color: tools.color, state: { ...tools.pens[tools.pen] } }];
+		// The star keeps the pen in hand. It is not there for a pen that is kept already (held, a favourite offers its removal), or when there is no room for another.
+		if (at >= 0 || tools.favorites.length >= MAX_FAVORITES) return;
+		const star = button(row, 'foolscap-fav foolscap-fav-star', 'Keep this pen as a favorite', () => {
+			tools.favorites = [...tools.favorites, { pen: tools.pen, color: tools.color, state: { ...tools.pens[tools.pen] } }];
 			changed();
 			drawFavs();
 		});
-		host.icon(star, at >= 0 ? 'star-off' : 'star');
-		if (!tools.favorites.length) el(star, 'span', undefined, 'Keep this pen');
+		host.icon(star, 'star');
+		if (!tools.favorites.length) {
+			star.classList.add('is-alone');
+			el(star, 'span', undefined, 'Keep this pen');
+		}
 	};
 
 	const drawPreview = () => {
@@ -692,8 +694,6 @@ export function buildPagePopover(node: HTMLElement, surface: Surface): () => voi
 		});
 		keep.textContent = 'Use for new notebooks';
 
-		// Not the page's but the screen's: the same in every notebook.
-		const tools = host.tools;
 		heading(node, 'Edge of the page');
 		segmented<Edge>(
 			node,
@@ -702,37 +702,15 @@ export function buildPagePopover(node: HTMLElement, surface: Surface): () => voi
 				{ id: 'line', label: 'Thin line' },
 				{ id: 'shadow', label: 'Soft shadow' },
 			],
-			tools.edge,
-			(edge) => {
-				tools.edge = edge;
-				host.toolsChanged();
-			},
+			page.edge,
+			(edge) => surface.setPage({ edge }),
 		);
 		const row = el(node, 'label', 'foolscap-check');
 		const box = el(row, 'input');
 		box.type = 'checkbox';
-		box.checked = tools.dimHold > 0;
-		el(row, 'span', undefined, 'Hold the pen still to dim the screen');
-		box.addEventListener('change', () => {
-			tools.dimHold = box.checked ? HOLD_USUAL : 0;
-			host.toolsChanged();
-			render();
-		});
-		if (tools.dimHold > 0) {
-			slider(node, {
-				label: 'Held for',
-				min: HOLD_MIN,
-				max: HOLD_MAX,
-				step: 100,
-				value: tools.dimHold,
-				format: (v) => `${v} ms`,
-				onInput: (v) => {
-					tools.dimHold = v;
-					host.toolsChanged();
-				},
-			});
-		}
-		el(node, 'div', 'foolscap-note', 'These two are the same in every notebook. The edge shows where a black page stops on a screen whose black is truly black. A pen held where it came down darkens the whole window, and the dot it made is taken away; a tap brings the page back.');
+		box.checked = page.tapDim;
+		el(row, 'span', undefined, 'Three taps of a finger dim the screen');
+		box.addEventListener('change', () => surface.setPage({ tapDim: box.checked }));
 	};
 
 	render();

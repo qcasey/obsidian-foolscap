@@ -7,7 +7,7 @@ import { readMarkdown, writeMarkdown, NEW_HEAD } from '../src/model/markdown';
 import { emptyNotebook, DEFAULT_PAGE, normalizePage, parse, serialize, type Notebook } from '../src/model/notebook';
 import { exportPdf, exportPng, sheetForReading } from '../src/export/export';
 import { lookOf } from '../src/paper/paper';
-import { defaultTools, EDGES, type Clip, type Edge, type SurfaceHost, type ToolbarPlace } from '../src/view/host';
+import { defaultTools, type Clip, type SurfaceHost, type ToolbarPlace } from '../src/view/host';
 import { renderStatic } from '../src/view/static';
 import { Surface } from '../src/view/surface';
 
@@ -69,9 +69,8 @@ document.body.classList.toggle('theme-dark', q.get('dark') === '1');
 // to check that none of them can reshape the notebook's controls.
 document.body.classList.toggle('is-mobile', q.get('mobile') === '1');
 
-const page = normalizePage({ ...DEFAULT_PAGE, layout: q.get('layout'), paper: q.get('paper'), ruling: q.get('ruling') });
+const page = normalizePage({ ...DEFAULT_PAGE, layout: q.get('layout'), paper: q.get('paper'), ruling: q.get('ruling'), edge: q.get('edge') });
 const tools = defaultTools();
-if (EDGES.includes(q.get('edge') as Edge)) tools.edge = q.get('edge') as Edge;
 let saves = 0;
 const opened: string[] = [];
 let clip: Clip | null = null;

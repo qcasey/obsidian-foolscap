@@ -1,9 +1,10 @@
 // The lists of 4 December: favourites that have an icon and an order of their own (and inks
 // that can be put in order too), and a name and a way out when one is held; the favourites
-// floating over the page, shown by a button in the toolbar, dragged about and hidden; a pen
-// held still dimming the screen; a selection that turns freely, whose arm goes round with it,
-// and goes back upright on a double tap of the arm; the space tool saying what stops it; the
-// mark round the edge of the view, set from the Page popover.
+// floating over the page, shown by a button in the toolbar, dragged about (a column at either
+// side of the view, a row elsewhere) and hidden; three taps of a finger dimming the screen; a
+// selection that turns freely, whose arm goes round with it, and goes back upright on a double
+// tap of the arm; the space tool saying what stops it; the mark round the edge of the view.
+// The edge and the three taps are each notebook's own, set from the Page popover.
 // Leaves three pictures: the pen's popover with a held favourite's menu, the floating row, a turned selection.
 import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -146,6 +147,15 @@ Object.assign(out, await page.evaluate(async () => {
 	o.eachHasItsPenIcon = favs().every((b) => !!b.querySelector('svg.foolscap-fav-icon'));
 	o.iconInItsInk = getComputedStyle(favs()[1].querySelector('svg')).color; // red
 	o.noNameBoxUntilHeld = !document.querySelector('.foolscap-fav-name');
+	// all of a size, each with its name or size under it; no star while the pen in hand is one of them
+	const sizes = new Set(favs().map((b) => { const r = b.getBoundingClientRect(); return `${Math.round(r.width)}x${Math.round(r.height)}`; }));
+	o.allOneSize = [...sizes].join(' ');
+	o.captions4 = favs().map((b) => b.querySelector('.foolscap-fav-caption').textContent).join(' | ');
+	o.noStarForAKeptPen = !document.querySelector('.foolscap-fav-star');
+	T.pens.fountain.size = 0.6; F.host.toolsChanged(); await frame();
+	o.starForAnotherPen = document.querySelector('.foolscap-fav-star')?.getAttribute('aria-label');
+	T.pens.fountain.size = 0.5; F.host.toolsChanged(); await frame();
+	o.backgroundNotPaper = getComputedStyle(favs()[0]).backgroundColor !== getComputedStyle(document.querySelector('.foolscap-preview')).backgroundColor;
 
 	// a press on one thing, taken to another (or let go where it was)
 	const drag = async (from, to, hold = 420) => {
@@ -258,17 +268,45 @@ Object.assign(out, await page.evaluate(async () => {
 	const b1 = bar.getBoundingClientRect();
 	o.draggedByPx = [Math.round(b1.left - b0.left), Math.round(b1.top - b0.top)]; // -200 300
 	o.dragPickedNothing = T.pen === 'ballpoint';
-	o.placeKept = T.paletteAt; // somewhere left of middle, part way down
-	// off the corner: it stops inside the view
-	ev('pointerdown', b1.left + 10, b1.top + 10, bar, 72);
-	ev('pointermove', 3000, 3000, bar, 72); ev('pointerup', 3000, 3000, bar, 72); await frame();
-	const b2 = bar.getBoundingClientRect(); const rt = document.querySelector('.foolscap-root').getBoundingClientRect();
-	o.heldInsideView = Math.round(rt.right - b2.right) === 8 && Math.round(rt.bottom - b2.bottom) === 8 && T.paletteAt.x === 1 && T.paletteAt.y === 1;
+	o.placeKept = T.paletteAt; // somewhere left of middle, part way down, a row
+	// towards the right-hand side: a row of the same width all the way, then a column against the side, and it changes once
+	const rt = document.querySelector('.foolscap-root').getBoundingClientRect();
+	const sweep = (toX, id) => {
+		const b = bar.getBoundingClientRect(); const sx = b.left + 20, sy = b.top + 20; const seen = [];
+		ev('pointerdown', sx, sy, bar, id);
+		for (let i = 1; i <= 60; i++) { ev('pointermove', sx + (toX - sx) * i / 60, sy, bar, id); const r = bar.getBoundingClientRect(); seen.push(`${Math.round(r.width)}x${Math.round(r.height)}`); }
+		ev('pointerup', toX, sy, bar, id);
+		const changes = seen.filter((v, i) => i > 0 && v !== seen[i - 1]).length;
+		return { shapes: [...new Set(seen)].join(' then '), changes };
+	};
+	o.toTheRight = sweep(rt.right - 2, 72); await frame();
+	const b2 = bar.getBoundingClientRect();
+	o.columnAtRight = bar.classList.contains('is-column') && Math.round(rt.right - b2.right) === 8 && T.paletteAt.x === 1 && T.paletteAt.col;
+	o.toTheLeft = sweep(rt.left + 2, 76); await frame();
+	const bl = bar.getBoundingClientRect();
+	o.columnAtLeft = bar.classList.contains('is-column') && Math.round(bl.left - rt.left) === 8 && T.paletteAt.x === 0 && T.paletteAt.col;
+	return o;
+}));
+await shot('foolscap-favorites-column.png');
+Object.assign(out, await page.evaluate(async () => {
+	const F = window.foolscap; const o = {}; const T = F.tools; const { frame } = window;
+	const bar = document.querySelector('.foolscap-palette');
+	const btn = document.querySelector('.foolscap-tool[aria-label="Favorite pens"]');
+	const ev = (type, x, y, target, id = 71) => target.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: 'pen', isPrimary: true, bubbles: true, cancelable: true, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y }));
+	const rt = document.querySelector('.foolscap-root').getBoundingClientRect();
+	// wobbling about where it stands up does not make it flicker: it lies down again only well away from the side
+	const b = bar.getBoundingClientRect(); const sx = b.left + 20, sy = b.top + 20; let flips = 0; let was = true;
+	ev('pointerdown', sx, sy, bar, 77);
+	for (let i = 0; i < 40; i++) { ev('pointermove', rt.left + 50 + (i % 2) * 12, sy, bar, 77); const now = bar.classList.contains('is-column'); if (now !== was) flips++; was = now; }
+	o.wobbleFlips = flips; // 0
+	ev('pointermove', rt.left + 400, sy + 100, bar, 77); ev('pointerup', rt.left + 400, sy + 100, bar, 77); await frame();
+	o.rowAgainAwayFromSide = !bar.classList.contains('is-column') && !T.paletteAt.col;
+	const b2 = bar.getBoundingClientRect();
 	// and it is still there when the row is put away and brought back
 	btn.click(); await frame(); btn.click(); await frame();
 	const b3 = bar.getBoundingClientRect();
 	o.sameplaceWhenShownAgain = Math.abs(b3.left - b2.left) < 1 && Math.abs(b3.top - b2.top) < 1;
-	T.paletteAt = { x: 0.3, y: 0.2 }; F.host.toolsChanged(); await frame();
+	T.paletteAt = { x: 0.3, y: 0.2, col: false }; F.host.toolsChanged(); await frame();
 	return o;
 }));
 await shot('foolscap-favorites-floating.png');
@@ -300,70 +338,77 @@ Object.assign(out, await page.evaluate(async () => {
 	return o;
 }));
 
-// ---- a pen held still dims the screen; the edge; both set from the Page popover
+// ---- three taps of a finger dim the screen; the edge; both this notebook's own, set from the Page popover
 Object.assign(out, await page.evaluate(async () => {
 	const F = window.foolscap; const S = F.surface; const o = {}; const T = F.tools; const { penAt, wait, frame, at } = window;
+	T.tool = 'pen'; F.host.toolsChanged();
 	const n0 = S.notebook.strokes.length;
-	const px = () => { const c = document.querySelector('.foolscap-tile'); return c.getContext('2d').getImageData(0, 0, c.width, c.height).data.reduce((a, v, i) => (a + v * (i % 7 + 1)) % 1000003, 0); };
 	const [x, y] = at(150, 30);
 	const cover = () => document.querySelector('.foolscap-dim');
-	// off: a held pen is only a dot
-	penAt('pointerdown', x, y, 91); await wait(700);
-	o.offNoDim = !cover();
+	const sc = document.querySelector('.foolscap-scroller');
+	let id = 200;
+	const tap = async (tx = x, ty = y, type = 'touch') => {
+		const init = { pointerId: ++id, pointerType: type, isPrimary: true, bubbles: true, cancelable: true, width: 20, height: 20, clientX: tx, clientY: ty };
+		(document.elementFromPoint(tx, ty) ?? sc).dispatchEvent(new PointerEvent('pointerdown', { ...init, buttons: 1, pressure: 0.5 }));
+		await wait(40);
+		(cover() ?? sc).dispatchEvent(new PointerEvent('pointerup', init));
+		await wait(60);
+	};
+	await wait(450);
+	// a pen held still is only a dot now, however long
+	penAt('pointerdown', x, y, 91); await wait(900);
+	o.heldPenNoDim = !cover();
 	penAt('pointerup', x, y, 91); await frame();
-	o.offLeavesDot = S.notebook.strokes.length - n0; // 1
-	S.undo(); await frame();
-	const clean = px();
+	o.heldPenLeavesDot = S.notebook.strokes.length - n0; // 1
+	S.undo(); await frame(); await wait(450);
+	// not asked for: three taps do nothing
+	await tap(); await tap(); await tap();
+	o.offNoDim = !cover();
 
-	// the Page popover has the switch, and the edge
+	// the Page popover has the switch, and the edge; both are kept in the notebook
 	document.querySelector('.foolscap-tool[aria-label="Page"]').click(); await frame();
 	const pop = () => document.querySelector('.foolscap-popover');
 	const root = document.querySelector('.foolscap-root');
 	o.edgeOffAtFirst = root.dataset.edge; // off
 	[...pop().querySelectorAll('.foolscap-segmented > *')].find((b) => b.textContent === 'Thin line').click(); await frame();
-	o.edge = [T.edge, root.dataset.edge].join(' '); // line line
+	o.edge = [S.notebook.page.edge, root.dataset.edge].join(' '); // line line
 	o.edgeDrawn = getComputedStyle(root, '::after').boxShadow.includes('inset');
 	o.edgeLetsThePenThrough = getComputedStyle(root, '::after').pointerEvents === 'none';
-	const box = () => [...pop().querySelectorAll('.foolscap-check')].find((l) => l.textContent.includes('dim the screen')).querySelector('input');
-	o.noSliderUntilAsked = ![...pop().querySelectorAll('*')].some((n) => n.textContent === 'Held for');
-	box().click(); await frame();
-	o.dimHoldSet = T.dimHold; // 700
-	o.sliderComes = [...pop().querySelectorAll('*')].some((n) => n.textContent === 'Held for');
+	[...pop().querySelectorAll('.foolscap-check')].find((l) => l.textContent.includes('dim the screen')).querySelector('input').click(); await frame();
+	o.tapDimSet = S.notebook.page.tapDim;
+	o.noteGone = ![...pop().querySelectorAll('.foolscap-note')].some((n) => n.textContent.includes('every notebook'));
+	o.keptInTheFile = /"edge":\s*"line"/.test(F.serialize()) && /"tapDim":\s*true/.test(F.serialize());
+	o.notInTheTools = !('edge' in T) && !('dimHold' in T);
 	document.querySelector('.foolscap-tool[aria-label="Page"]').click(); await frame();
-	T.dimHold = 400; F.host.toolsChanged();
+	await wait(450);
 
-	// writing straight off: nothing
-	penAt('pointerdown', x, y, 92); for (let i = 1; i <= 20; i++) penAt('move', x + i * 3, y, 92); await wait(500);
-	o.writingNoDim = !cover();
-	penAt('pointerup', x + 60, y, 92); await frame();
-	o.wroteALine = S.notebook.strokes.length - n0; // 1
-	S.undo(); await frame();
-
-	// held: dark, no dot, the page as it was
-	penAt('pointerdown', x, y, 93); penAt('move', x + 1, y + 1, 93); await wait(520);
-	o.heldDims = !!cover() && S.dimmed;
-	o.noStroke = S.notebook.strokes.length === n0 && !S.gesture;
-	// the pen that was down lifts, onto the cover as it would once the page has let go of it: still dark
-	cover().dispatchEvent(new PointerEvent('pointerup', { pointerId: 93, pointerType: 'pen', bubbles: true, cancelable: true, clientX: x, clientY: y }));
-	o.liftingThePenKeepsItDark = !!cover();
-	// a tap brings the page back
-	cover().dispatchEvent(new PointerEvent('pointerdown', { pointerId: 94, pointerType: 'touch', bubbles: true, cancelable: true }));
-	cover().dispatchEvent(new PointerEvent('pointerup', { pointerId: 94, pointerType: 'touch', bubbles: true, cancelable: true }));
-	await frame();
+	// two taps: nothing. three: dark. the third finger lifting does not bring the page back; a tap does
+	await tap(); await tap(); await wait(500);
+	o.twoTapsNoDim = !cover();
+	await tap(); await tap(); await tap();
+	o.threeTapsDim = !!cover() && S.dimmed;
+	await tap();
 	o.tapBringsPageBack = !cover() && !S.dimmed;
-	o.dotTakenOffThePage = px() === clean && S.notebook.strokes.length === n0;
-	// not with the lasso
-	T.tool = 'select'; F.host.toolsChanged();
-	penAt('pointerdown', x, y, 95); await wait(520);
-	o.lassoHeldNoDim = !cover();
-	penAt('pointerup', x, y, 95); await frame();
+	// slow taps, or taps in three places, are not it
+	await wait(500);
+	await tap(); await wait(450); await tap(); await wait(450); await tap();
+	o.slowTapsNoDim = !cover();
+	await wait(500);
+	await tap(x, y); await tap(x + 150, y); await tap(x + 300, y);
+	o.scatteredTapsNoDim = !cover();
+	// the pen tapping three times writes three dots and dims nothing
+	await wait(500);
+	for (let i = 0; i < 3; i++) { penAt('pointerdown', x, y, 300 + i); penAt('pointerup', x, y, 300 + i); await wait(60); }
+	await frame();
+	o.penTapsNoDim = !cover();
+	o.penTapsWrote = S.notebook.strokes.length - n0; // 3
 	return o;
 }));
 
 // ---- a picture of the arm gone round with the ink
 Object.assign(out, await page.evaluate(async () => {
 	const F = window.foolscap; const S = F.surface; const I = window.ink; const o = {}; const { frame } = window;
-	S.deselect();
+	F.tools.tool = 'select'; F.host.toolsChanged();
 	await I.play([I.pen(I.gen.circle(78, 62, 26))]);
 	S.rotateSelection((125 * Math.PI) / 180); await frame();
 	const a = S.armAt(S.sel); const b = S.sel.box;

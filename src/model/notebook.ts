@@ -18,6 +18,10 @@ export type PaperColor = 'white' | 'yellow' | 'gray' | 'black';
 export type PaperMode = 'dynamic' | PaperColor;
 export type Ruling = 'blank' | 'ruled' | 'grid' | 'dots';
 
+/** A mark round the edge of the view, for a black page on a screen whose black is the same as its bezel: none, a thin line, or a soft shadow. */
+export type Edge = 'off' | 'line' | 'shadow';
+export const EDGES: readonly Edge[] = ['off', 'line', 'shadow'];
+
 export interface PageSettings {
 	layout: Layout;
 	/** A fixed colour, or `dynamic`: `day` on a light theme, `night` on a dark one. */
@@ -31,6 +35,10 @@ export interface PageSettings {
 	lineWidth: number;
 	/** The red margin line of a legal pad */
 	margin: boolean;
+	/** What marks the edge of the view, if anything */
+	edge: Edge;
+	/** Three quick taps of a finger on the page dim the screen */
+	tapDim: boolean;
 }
 
 export const DEFAULT_PAGE: PageSettings = {
@@ -42,6 +50,8 @@ export const DEFAULT_PAGE: PageSettings = {
 	spacing: 7,
 	lineWidth: 0.15,
 	margin: true,
+	edge: 'off',
+	tapDim: false,
 };
 
 export const SPACING_MIN = 4;
@@ -240,6 +250,8 @@ export function normalizePage(raw: unknown, fallback: PageSettings = DEFAULT_PAG
 		spacing: num(r.spacing, SPACING_MIN, SPACING_MAX, fallback.spacing),
 		lineWidth: num(r.lineWidth, LINE_WIDTH_MIN, LINE_WIDTH_MAX, fallback.lineWidth),
 		margin: typeof r.margin === 'boolean' ? r.margin : fallback.margin,
+		edge: pick(r.edge, EDGES, fallback.edge),
+		tapDim: typeof r.tapDim === 'boolean' ? r.tapDim : fallback.tapDim,
 	};
 }
 

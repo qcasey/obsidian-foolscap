@@ -35,6 +35,7 @@ import {
 	favoriteName,
 	HOLD_MAX,
 	HOLD_MIN,
+	HOLD_USUAL,
 	MAX_CUSTOM_INKS,
 	MAX_FAVORITE_NAME,
 	MAX_FAVORITES,
@@ -42,6 +43,7 @@ import {
 	orderedInks,
 	sameFavorite,
 	useFavorite,
+	type Edge,
 	type Favorite,
 	type InsertKind,
 } from './host';
@@ -115,23 +117,18 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 	let shownFavs = tools.favorites.length;
 	let favRow: HTMLElement | null = null;
 
-	let nameBox: HTMLElement | null = null;
-	let namedFor: Favorite | null = null;
+	let menu: HTMLElement | null = null;
+	const closeMenu = () => {
+		menu?.remove();
+		menu = null;
+	};
 
-	/** A place to type a name for the favourite in hand. Left alone while it is the same favourite, so typing is not interrupted. */
-	const drawName = (f: Favorite | undefined) => {
-		const box = nameBox;
-		if (!box?.isConnected) return;
-		box.hidden = !f;
-		if (!f) {
-			box.replaceChildren();
-			namedFor = null;
-			return;
-		}
-		if (f === namedFor && box.firstChild) return;
-		namedFor = f;
-		box.replaceChildren();
-		const input = el(box, 'input', 'foolscap-fav-name');
+	/** What can be done with a favourite that was held and let go where it was: give it a name, or forget it. */
+	const openMenu = (f: Favorite, item: HTMLElement) => {
+		closeMenu();
+		const m = el(node, 'div', 'foolscap-fav-menu');
+		menu = m;
+		const input = el(m, 'input', 'foolscap-fav-name');
 		input.type = 'text';
 		input.maxLength = MAX_FAVORITE_NAME;
 		input.placeholder = 'Name this favorite';
@@ -143,9 +140,32 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 			else delete f.name;
 			changed();
 		});
+		input.addEventListener('keydown', (e) => {
+			if (e.key === 'Enter') closeMenu();
+		});
+		const remove = button(m, 'foolscap-fav-remove', 'Remove from favorites', () => {
+			closeMenu();
+			tools.favorites = tools.favorites.filter((x) => x !== f);
+			changed();
+			drawFavs();
+		});
+		host.icon(remove, 'trash-2');
+		// Under the favourite it belongs to, and inside the popover.
+		const box = node.getBoundingClientRect();
+		const r = item.getBoundingClientRect();
+		m.style.top = `${r.bottom - box.top + node.scrollTop + 6}px`;
+		m.style.left = `${Math.max(8, Math.min(r.left - box.left, node.clientWidth - m.offsetWidth - 8))}px`;
 	};
+	// A press anywhere else puts it away.
+	node.addEventListener(
+		'pointerdown',
+		(e) => {
+			if (menu && e.target instanceof Node && !menu.contains(e.target)) closeMenu();
+		},
+		true,
+	);
 
-	/** Saved pens, each with the kind of pen it is, in its ink, beside the line it makes, and its name if it has one; the star keeps or forgets the pen in hand. */
+	/** Saved pens, each with the kind of pen it is, in its ink, beside the line it makes, and its name if it has one; the star keeps or forgets the pen in hand. Held, one offers its name and its removal. */
 	const drawFavs = () => {
 		const row = favRow;
 		if (!row?.isConnected) return;
@@ -173,7 +193,6 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 			}
 			if (f.name) el(b, 'span', 'foolscap-fav-caption', f.name);
 		});
-		drawName(tools.favorites[at]);
 		if (at < 0 && tools.favorites.length >= MAX_FAVORITES) return;
 		const star = button(row, 'foolscap-fav foolscap-fav-star', at >= 0 ? 'Remove from favorites' : 'Keep this pen as a favorite', () => {
 			if (at >= 0) tools.favorites = tools.favorites.filter((_, i) => i !== at);
@@ -204,6 +223,7 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 
 	const render = () => {
 		node.replaceChildren();
+		menu = null;
 		const state = tools.pens[tools.pen];
 		shownPen = tools.pen;
 		el(node, 'div', 'foolscap-popover-title', tab === 'pen' ? PENS[tools.pen].name : `${PENS[tools.pen].name} settings`);
@@ -211,15 +231,21 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 
 		if (tab === 'pen') {
 			favRow = el(node, 'div', 'foolscap-favs');
-			nameBox = el(node, 'div', 'foolscap-fav-namebox');
-			namedFor = null;
 			drawFavs();
-			// Held and dragged, a favourite goes to another place in the row.
-			reorderable(favRow, '.foolscap-fav-pen', (from, to) => {
-				tools.favorites = moved(tools.favorites, from, to);
-				changed();
-				drawFavs();
-			});
+			// Held and dragged, a favourite goes to another place in the row. Held and let go, it shows what can be done with it.
+			reorderable(
+				favRow,
+				'.foolscap-fav-pen',
+				(from, to) => {
+					tools.favorites = moved(tools.favorites, from, to);
+					changed();
+					drawFavs();
+				},
+				(at, item) => {
+					const f = tools.favorites[at];
+					if (f) openMenu(f, item);
+				},
+			);
 			heading(node, 'Pen');
 			const pens = el(node, 'div', 'foolscap-pens');
 			for (const id of PEN_IDS) {
@@ -295,32 +321,6 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 				});
 				drop.textContent = 'Remove this color';
 			}
-
-			heading(node, 'Favorites within reach');
-			const row = el(node, 'label', 'foolscap-check');
-			const box = el(row, 'input');
-			box.type = 'checkbox';
-			box.checked = tools.palette;
-			el(row, 'span', undefined, 'Along the top of the page');
-			box.addEventListener('change', () => {
-				tools.palette = box.checked;
-				changed();
-			});
-			const hold: SliderHandle = slider(node, {
-				label: 'Round a pen held still',
-				min: 0,
-				max: HOLD_MAX,
-				step: 100,
-				value: tools.hold,
-				format: (v) => (v > 0 ? `${v} ms` : 'Off'),
-				onInput: (v) => {
-					// Any sooner than this and the dot of an i would bring them up.
-					tools.hold = v > 0 && v < HOLD_MIN ? HOLD_MIN : v;
-					if (tools.hold !== v) hold.set(tools.hold);
-					changed();
-				},
-			});
-			el(node, 'div', 'foolscap-note', 'Hold the pen still on the page for this long and the favorites fan out round it: slide to one and lift. The dot the pen made while it waited is taken away.');
 		} else {
 			const info = (key: InfoKey) => ({ icon: (b: HTMLElement) => host.icon(b, 'info'), open: () => surface.showInfo(key) });
 			const back = (value: number) => ({ icon: (b: HTMLElement) => host.icon(b, 'rotate-ccw'), value });
@@ -691,6 +691,48 @@ export function buildPagePopover(node: HTMLElement, surface: Surface): () => voi
 			keep.textContent = 'Saved as the default';
 		});
 		keep.textContent = 'Use for new notebooks';
+
+		// Not the page's but the screen's: the same in every notebook.
+		const tools = host.tools;
+		heading(node, 'Edge of the page');
+		segmented<Edge>(
+			node,
+			[
+				{ id: 'off', label: 'Nothing' },
+				{ id: 'line', label: 'Thin line' },
+				{ id: 'shadow', label: 'Soft shadow' },
+			],
+			tools.edge,
+			(edge) => {
+				tools.edge = edge;
+				host.toolsChanged();
+			},
+		);
+		const row = el(node, 'label', 'foolscap-check');
+		const box = el(row, 'input');
+		box.type = 'checkbox';
+		box.checked = tools.dimHold > 0;
+		el(row, 'span', undefined, 'Hold the pen still to dim the screen');
+		box.addEventListener('change', () => {
+			tools.dimHold = box.checked ? HOLD_USUAL : 0;
+			host.toolsChanged();
+			render();
+		});
+		if (tools.dimHold > 0) {
+			slider(node, {
+				label: 'Held for',
+				min: HOLD_MIN,
+				max: HOLD_MAX,
+				step: 100,
+				value: tools.dimHold,
+				format: (v) => `${v} ms`,
+				onInput: (v) => {
+					tools.dimHold = v;
+					host.toolsChanged();
+				},
+			});
+		}
+		el(node, 'div', 'foolscap-note', 'These two are the same in every notebook. The edge shows where a black page stops on a screen whose black is truly black. A pen held where it came down darkens the whole window, and the dot it made is taken away; a tap brings the page back.');
 	};
 
 	render();

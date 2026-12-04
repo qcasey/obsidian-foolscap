@@ -1,7 +1,6 @@
 // The toolbar and the popovers that open from it. The bar floats at either side of the
 // page, or sits in the app's own title bar, out of the way of the margins.
 
-import { inkColor } from '../ink/colors';
 import { button, el, setDisabled, svgIcon } from './dom';
 import { Palette } from './favorites';
 import type { Tool, ToolbarPlace } from './host';
@@ -41,13 +40,13 @@ export class Toolbar {
 	private readonly fullBtn: HTMLElement | null = null;
 	private readonly leaveFull: HTMLElement | null = null;
 	private shownFull: boolean | null = null;
-	private readonly inkDot: HTMLElement;
+	private readonly favBtn: HTMLElement;
 	private readonly dimBtn: HTMLElement;
 	private readonly alertBtn: HTMLElement;
 	private popover: { kind: PopoverKind; node: HTMLElement; anchor: HTMLElement; refresh: () => void } | null = null;
 	private shownPen = '';
 	private place: ToolbarPlace = 'left';
-	/** The favourite pens along the top of the page, when they are asked for */
+	/** The favourite pens floating over the page, when they are asked for */
 	private readonly palette: Palette;
 
 	constructor(
@@ -100,13 +99,12 @@ export class Toolbar {
 		}
 
 		el(this.bar, 'div', 'foolscap-toolbar-sep');
-		const ink = this.button('Ink', () => {
-			// The colour of whichever writing tool is, or was last, in hand.
-			const kind = tools().marker;
-			if (tools().tool !== kind) surface.setTool(kind);
-			if (this.popover?.kind !== kind) this.toggle(kind, this.toolBtns[kind]);
+		// The favourite pens, floating over the page: there or not, as the overview is.
+		this.favBtn = this.button('Favorite pens', () => {
+			tools().palette = !tools().palette;
+			host.toolsChanged();
 		});
-		this.inkDot = el(ink, 'span', 'foolscap-ink-dot');
+		host.icon(this.favBtn, 'star');
 
 		// Only there when the settings ask for it.
 		this.dimBtn = this.button('Dim the screen', () => surface.dim());
@@ -175,8 +173,7 @@ export class Toolbar {
 		}
 		setDisabled(this.undoBtn, !this.surface.canUndo);
 		setDisabled(this.redoBtn, !this.surface.canRedo);
-		this.inkDot.style.background =
-			t.marker === 'highlighter' ? inkColor(t.highlighter.color, false) : inkColor(t.color, this.root.classList.contains('is-dark-paper'));
+		this.favBtn.classList.toggle('is-on', t.palette);
 		this.dimBtn.hidden = !this.surface.host.dim?.();
 		this.palette.refresh();
 		const alert = this.surface.host.alert?.() ?? null;

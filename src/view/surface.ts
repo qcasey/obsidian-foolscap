@@ -41,8 +41,7 @@ import { paintPaper, paperLook, type PaperLook } from '../paper/paper';
 import { BookmarkLayer } from './bookmarks';
 import { CardLayer } from './cards';
 import { button, clamp, el, sizeCanvas } from './dom';
-import { Fan } from './favorites';
-import { DOT_OPACITY, selectTool, TAIL_WAIT, useFavorite, type Inserted, type InsertKind, type SurfaceHost, type Tool } from './host';
+import { DOT_OPACITY, selectTool, TAIL_WAIT, type Inserted, type InsertKind, type SurfaceHost, type Tool } from './host';
 import { Hud } from './hud';
 import { openCompare, type Take } from './compare';
 import { openInfo, type InfoKey } from './info';
@@ -326,9 +325,8 @@ export class Surface {
 	private sel: Selection | null = null;
 	/** When the arm that turns a selection was last tapped, ms; long ago if the last thing done to it was not a tap */
 	private armTap = -1e9;
-	/** The wait for a pen held still, and the favourites fanned out round it once the wait is over. `id` is the pointer still down, or -1 once it has lifted. */
+	/** The wait for a pen held still, which dims the screen when it is over */
 	private holdTimer = 0;
-	private fan: { id: number; ui: Fan } | null = null;
 	/** Strokes lifted off the page by the lasso: the tiles leave them out */
 	private readonly floating = new Set<Stroke>();
 	private float: HTMLCanvasElement | null = null;
@@ -453,7 +451,7 @@ export class Surface {
 		const tools = this.host.tools;
 		if (tools.tool !== 'select') this.deselect();
 		this.root.dataset.tool = tools.tool;
-		this.root.dataset.edge = this.host.edge?.() ?? 'off';
+		this.root.dataset.edge = tools.edge;
 		this.toolbar.refresh();
 		this.clearTabs();
 		this.showActions();
@@ -581,7 +579,6 @@ export class Surface {
 
 	destroy(): void {
 		this.destroyed = true;
-		this.closeFan();
 		this.win.clearTimeout(this.holdTimer);
 		this.win.clearTimeout(this.liveTimer);
 		this.win.clearTimeout(this.toastTimer);
@@ -620,7 +617,6 @@ export class Surface {
 	private rebuild(): void {
 		if (this.destroyed) return;
 		this.endGesture('cut');
-		this.closeFan();
 		const w = this.scroller.clientWidth;
 		this.paneWidth = w;
 		const L = this.layout;
@@ -1161,7 +1157,7 @@ export class Surface {
 			this.lastPen = performance.now();
 			arrived(e.timeStamp, this.lastPen, true);
 		}
-		if (this.gesture || this.live || this.fan) return;
+		if (this.gesture || this.live) return;
 		if (e.pointerType === 'touch') {
 			if (!this.tagsStylus && e.isPrimary) this.pan = { id: e.pointerId, x: e.clientX, y: e.clientY };
 			// A fingertip, not a resting hand, and not while the pen is at work.
@@ -1244,11 +1240,11 @@ export class Surface {
 			g.sweep = new Sweep(g.nib);
 		}
 		this.feed(g, e, [e]);
-		// A pen that stays where it came down may be asking for the favourites. Not with the lasso or the space tool, which begin with a pause often enough.
-		if (tools.hold > 0 && tools.favorites.length && !g.aux && e.pointerType !== 'touch') {
+		// A pen that stays where it came down may be asking for the screen to be dimmed. Not with the lasso or the space tool, which begin with a pause often enough.
+		if (tools.dimHold > 0 && !g.aux && e.pointerType !== 'touch') {
 			g.hold = { x: e.clientX, y: e.clientY };
 			this.win.clearTimeout(this.holdTimer);
-			this.holdTimer = this.win.setTimeout(() => this.held(g), tools.hold);
+			this.holdTimer = this.win.setTimeout(() => this.held(g), tools.dimHold);
 		}
 	};
 
@@ -1259,10 +1255,6 @@ export class Surface {
 			const fine = this.fine('pen');
 			fine.add(e.clientX);
 			fine.add(e.clientY);
-		}
-		if (this.fan) {
-			if (e.pointerId === this.fan.id) this.fan.ui.move(e.clientX, e.clientY);
-			return;
 		}
 		const g = this.gesture;
 		if (g && e.pointerId === g.pointerId) {
@@ -1298,21 +1290,6 @@ export class Surface {
 			this.tap = null;
 			const quick = performance.now() - tap.t < 400 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 10;
 			if (e.type === 'pointerup' && quick && !this.gesture) this.follow(e.clientX, e.clientY, false);
-		}
-		const fan = this.fan;
-		if (fan && e.pointerId === fan.id) {
-			// The pen that brought the fan up has lifted: on a favourite, it is taken; anywhere else the fan waits for a tap.
-			fan.id = -1;
-			if (e.type === 'pointerup') {
-				fan.ui.move(e.clientX, e.clientY);
-				fan.ui.lift();
-			}
-			try {
-				this.scroller.releasePointerCapture(e.pointerId);
-			} catch {
-				// Never captured.
-			}
-			return;
 		}
 		const g = this.gesture;
 		if (!g || e.pointerId !== g.pointerId) return;
@@ -1659,17 +1636,15 @@ export class Surface {
 		if (how === 'finish' && !this.destroyed && this.paneWidth) this.syncTiles();
 	}
 
-	// ---------------------------------------------------------------- favourites round a held pen
+	// ---------------------------------------------------------------- a pen held still
 
 	/**
 	 * The pen has stayed where it came down for as long as the owner set. What it wrote
 	 * while it waited, a dot, is taken off the page again and never becomes a stroke; what
-	 * an eraser rubbed out stays rubbed out. Then the favourites fan out round the pen.
+	 * an eraser rubbed out stays rubbed out. Then the screen is dimmed.
 	 */
 	private held(g: Gesture): void {
-		const at = g.hold;
-		if (this.gesture !== g || !at || this.destroyed) return;
-		const tools = this.host.tools;
+		if (this.gesture !== g || !g.hold || this.destroyed) return;
 		if (g.erase) this.endGesture('finish');
 		else {
 			const box = { ...g.box };
@@ -1678,25 +1653,7 @@ export class Surface {
 			this.repaint(box);
 		}
 		this.dot.classList.remove('is-visible');
-		const r = this.root.getBoundingClientRect();
-		const ui = new Fan(
-			this.root,
-			tools.favorites,
-			at.x - r.left,
-			at.y - r.top,
-			(f) => {
-				this.closeFan();
-				useFavorite(tools, f);
-				this.host.toolsChanged();
-			},
-			() => this.closeFan(),
-		);
-		this.fan = { id: g.pointerId, ui };
-	}
-
-	private closeFan(): void {
-		this.fan?.ui.destroy();
-		this.fan = null;
+		this.dim();
 	}
 
 	// ---------------------------------------------------------------- zoom
@@ -1842,16 +1799,32 @@ export class Surface {
 	}
 
 	/**
-	 * Where the handle that turns the selection is, mm: off the middle of its top edge, or of
-	 * its bottom edge when there is no paper above. Cards do not turn, so cards alone have none.
+	 * Where the handle that turns the selection is, mm. It stands off the edge of the frame, as far
+	 * round from the top as the ink has been turned since it was taken hold of, so it shows which way
+	 * up the ink is; on the opposite side when that would put it off the paper. `ex`, `ey` is where its
+	 * arm leaves the frame, and `turn` the way the arm points, radians clockwise from straight up.
+	 * Cards do not turn, so cards alone have none.
 	 */
-	private armAt(sel: Selection): { x: number; y: number; below: boolean } | null {
+	private armAt(sel: Selection): { x: number; y: number; ex: number; ey: number; turn: number } | null {
 		if (!sel.strokes.length) return null;
 		const b = sel.box;
 		const reach = ARM / this.layout.sy;
 		const top = sel.page !== undefined ? sel.page * PAGE_H : 0;
-		const below = b.minY - reach < top + 1;
-		return { x: (b.minX + b.maxX) / 2, y: below ? b.maxY + reach : b.minY - reach, below };
+		const bottom = sel.page !== undefined ? top + PAGE_H : Infinity;
+		const cx = (b.minX + b.maxX) / 2;
+		const cy = (b.minY + b.maxY) / 2;
+		const at = (turn: number) => {
+			const dx = Math.sin(turn);
+			const dy = -Math.cos(turn);
+			// How far from the middle that way before the frame is met.
+			const out = Math.min((b.maxX - cx) / Math.max(1e-9, Math.abs(dx)), (b.maxY - cy) / Math.max(1e-9, Math.abs(dy)));
+			return { x: cx + dx * (out + reach), y: cy + dy * (out + reach), ex: cx + dx * out, ey: cy + dy * out, turn };
+		};
+		const off = (p: { x: number; y: number }) => p.y < top + 1 || p.y > bottom - 1 || p.x < 1 || p.x > PAGE_W - 1;
+		const arm = at(sel.turned);
+		if (!off(arm)) return arm;
+		const other = at(sel.turned + Math.PI);
+		return off(other) ? arm : other;
 	}
 
 	/** What a pointer landing here, mm, takes hold of: the selection to move it, its corner to resize it, its arm to turn it, or nothing. */
@@ -2186,7 +2159,11 @@ export class Surface {
 		f.classList.add('is-visible');
 		const arm = this.armAt(sel);
 		this.arm.hidden = !arm;
-		this.arm.classList.toggle('is-below', !!arm?.below);
+		if (arm) {
+			this.arm.style.left = `${(arm.ex - b.minX) * L.sx * k}px`;
+			this.arm.style.top = `${(arm.ey - b.minY) * L.sy * k}px`;
+			this.arm.style.transform = `rotate(${arm.turn}rad)`;
+		}
 		const midX = (b.minX + b.maxX) / 2;
 		const midY = (b.minY + b.maxY) / 2;
 		if (this.float) {
@@ -2577,9 +2554,12 @@ export class Surface {
 		for (const type of ['pointerdown', 'pointermove', 'touchstart', 'touchmove', 'wheel', 'contextmenu'] as const) {
 			cover.addEventListener(type, swallow, { passive: false });
 		}
+		// Lifted by a touch that began on it: a pen that was already down when the screen went dark only lifts.
+		let pressed = false;
+		cover.addEventListener('pointerdown', () => (pressed = true));
 		cover.addEventListener('pointerup', (e) => {
 			swallow(e);
-			this.undim();
+			if (pressed) this.undim();
 		});
 	}
 
@@ -2730,8 +2710,10 @@ export class Surface {
 			x = f.left - root.left + (f.width - w) / 2;
 			// Clear of the handle that turns the selection, whichever side it is on.
 			const arm = this.armAt(this.sel);
-			y = f.top - root.top - h - 12 - (arm && !arm.below ? ARM + 10 : 0);
-			if (y < 8) y = Math.min(root.height - h - 8, f.bottom - root.top + 12 + (arm?.below ? ARM + 10 : 0));
+			const above = !!arm && arm.y < this.sel.box.minY;
+			const below = !!arm && arm.y > this.sel.box.maxY;
+			y = f.top - root.top - h - 12 - (above ? ARM + 10 : 0);
+			if (y < 8) y = Math.min(root.height - h - 8, f.bottom - root.top + 12 + (below ? ARM + 10 : 0));
 			if (y < 8) y = 8;
 		}
 		bar.style.transform = `translate(${Math.round(clamp(x, 8, Math.max(8, root.width - w - 8)))}px, ${Math.round(y)}px)`;

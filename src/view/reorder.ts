@@ -1,6 +1,7 @@
 // Hold and drag to put the things in a row in another order: the inks, the favourite pens.
 // A press that lets go is still a press; only one that is held still for a moment picks
-// the thing up, so nothing gets rearranged by a tap that wandered.
+// the thing up, so nothing gets rearranged by a tap that wandered. One that is picked up
+// and let go where it was has asked for something else: what can be done with it.
 
 /** How long a press must be held still before it picks the thing up, ms */
 const HOLD = 350;
@@ -10,9 +11,10 @@ const SLOP = 8;
 /**
  * Let the children of `row` that match `selector` be dragged into another order.
  * @param onMove called once, when a thing is let go somewhere new: where it was and where it is now, counted among the matching children
+ * @param onHeld called when a thing was held and let go without being taken anywhere: which one, counted the same way
  * @returns what takes the listeners away again
  */
-export function reorderable(row: HTMLElement, selector: string, onMove: (from: number, to: number) => void): () => void {
+export function reorderable(row: HTMLElement, selector: string, onMove: (from: number, to: number) => void, onHeld?: (at: number, item: HTMLElement) => void): () => void {
 	const win = row.ownerDocument.defaultView ?? window;
 	const items = (): HTMLElement[] => (Array.from(row.children) as HTMLElement[]).filter((c) => c.matches(selector));
 	let press: {
@@ -26,6 +28,8 @@ export function reorderable(row: HTMLElement, selector: string, onMove: (from: n
 		timer: number;
 		from: number;
 		held: boolean;
+		/** Once held, it was taken somewhere */
+		carried: boolean;
 		/** The neighbour it last changed places with: not again until the pointer has left it */
 		last: HTMLElement | null;
 	} | null = null;
@@ -60,6 +64,7 @@ export function reorderable(row: HTMLElement, selector: string, onMove: (from: n
 		win.setTimeout(() => (dragged = false), 0);
 		const to = items().indexOf(p.item);
 		if (commit && to >= 0 && to !== p.from) onMove(p.from, to);
+		else if (commit && !p.carried) onHeld?.(p.from, p.item);
 		else if (to !== p.from) {
 			// Called off: back where it was.
 			const others = items().filter((c) => c !== p.item);
@@ -74,7 +79,7 @@ export function reorderable(row: HTMLElement, selector: string, onMove: (from: n
 		const all = items();
 		if (all.length < 2) return;
 		const r = item.getBoundingClientRect();
-		press = { id: e.pointerId, item, x: e.clientX, y: e.clientY, gx: e.clientX - r.left, gy: e.clientY - r.top, timer: win.setTimeout(lift, HOLD), from: all.indexOf(item), held: false, last: null };
+		press = { id: e.pointerId, item, x: e.clientX, y: e.clientY, gx: e.clientX - r.left, gy: e.clientY - r.top, timer: win.setTimeout(lift, HOLD), from: all.indexOf(item), held: false, carried: false, last: null };
 	};
 
 	const onMoved = (e: PointerEvent): void => {
@@ -86,6 +91,7 @@ export function reorderable(row: HTMLElement, selector: string, onMove: (from: n
 			return;
 		}
 		e.preventDefault();
+		if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > SLOP) p.carried = true;
 		// The thing under the pointer gives up its place, and the one held takes it.
 		const over = items().find((c) => {
 			if (c === p.item) return false;

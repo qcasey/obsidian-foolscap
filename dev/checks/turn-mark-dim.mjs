@@ -24,7 +24,7 @@ Object.assign(out, await page.evaluate(async () => {
 	o.held = S.sel ? S.sel.strokes.length : 0; // want 2
 	const arm = document.querySelector('.foolscap-selection-arm');
 	o.armShown = !!arm && !arm.hidden && getComputedStyle(arm).display !== 'none';
-	o.armAbove = !arm.classList.contains('is-below');
+	o.armAbove = S.armAt(S.sel).y < S.sel.box.minY;
 	// take the arm and bring it 37 degrees clockwise round the middle; hold it there
 	const L = S.layout; const b = S.sel.box; const a = S.armAt(S.sel);
 	const cx = (b.minX + b.maxX) / 2; const cy = (b.minY + b.maxY) / 2; const r = cy - a.y;

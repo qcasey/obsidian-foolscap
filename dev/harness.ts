@@ -7,7 +7,7 @@ import { readMarkdown, writeMarkdown, NEW_HEAD } from '../src/model/markdown';
 import { emptyNotebook, DEFAULT_PAGE, normalizePage, parse, serialize, type Notebook } from '../src/model/notebook';
 import { exportPdf, exportPng, sheetForReading } from '../src/export/export';
 import { lookOf } from '../src/paper/paper';
-import { defaultTools, type Clip, type Edge, type SurfaceHost, type ToolbarPlace } from '../src/view/host';
+import { defaultTools, EDGES, type Clip, type Edge, type SurfaceHost, type ToolbarPlace } from '../src/view/host';
 import { renderStatic } from '../src/view/static';
 import { Surface } from '../src/view/surface';
 
@@ -71,6 +71,7 @@ document.body.classList.toggle('is-mobile', q.get('mobile') === '1');
 
 const page = normalizePage({ ...DEFAULT_PAGE, layout: q.get('layout'), paper: q.get('paper'), ruling: q.get('ruling') });
 const tools = defaultTools();
+if (EDGES.includes(q.get('edge') as Edge)) tools.edge = q.get('edge') as Edge;
 let saves = 0;
 const opened: string[] = [];
 let clip: Clip | null = null;
@@ -187,7 +188,6 @@ const host: SurfaceHost = {
 	},
 	scrolled: () => void rests.push(surface.scrollY),
 	dim: () => q.get('dim') === '1',
-	edge: () => (q.get('edge') ?? 'off') as Edge,
 	nameBookmark: () => Promise.resolve(nextName),
 	bookmarkLink: (id) => `[[Harness#^${id}]]`,
 	full: {

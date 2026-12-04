@@ -47,11 +47,13 @@ export const MAX_FAVORITES = 8;
 /** Longest name a favourite can have, characters */
 export const MAX_FAVORITE_NAME = 16;
 /**
- * A pen held still brings up the favourites after no less than this and no more than that, ms.
+ * A pen held still dims the screen after no less than this and no more than that, ms.
  * Any sooner and the dot of an i would do it.
  */
 export const HOLD_MIN = 300;
 export const HOLD_MAX = 1500;
+/** How long it is held when the owner has not said, ms */
+export const HOLD_USUAL = 700;
 export const MAX_CUSTOM_INKS = 12;
 
 /** What was last copied from a notebook. Shared, so it pastes into any other. */
@@ -84,7 +86,7 @@ export interface ToolState {
 	tool: Tool;
 	/** The tool last in hand other than the eraser: what a squeeze goes back to. */
 	last: Exclude<Tool, 'eraser'>;
-	/** The writing tool last in hand: whose colour the ink button shows. */
+	/** The writing tool last in hand. */
 	marker: Marker;
 	pen: PenId;
 	color: string;
@@ -115,10 +117,17 @@ export interface ToolState {
 	/** The inks in the order their owner put them: ids, his own colours among them. One not named here comes after those that are. */
 	inkOrder: string[];
 	favorites: Favorite[];
-	/** Show the favourites as a row of large buttons along the top of the page */
+	/** Show the favourites as a row of large buttons floating over the page */
 	palette: boolean;
-	/** A pen held still on the page this long brings the favourites up around it, ms. 0 never does. */
-	hold: number;
+	/**
+	 * Where that row has been dragged to: how far across and down the view it is, each from 0 to 1.
+	 * Null until it is moved, and then it sits at the middle of the top.
+	 */
+	paletteAt: { x: number; y: number } | null;
+	/** A pen held still on the page this long dims the screen, ms. 0 never does. */
+	dimHold: number;
+	/** What marks the edge of the view, if anything */
+	edge: Edge;
 }
 
 export type Tail = 'long' | 'medium' | 'short';
@@ -150,7 +159,9 @@ export function defaultTools(): ToolState {
 		inkOrder: [],
 		favorites: [],
 		palette: false,
-		hold: 0,
+		paletteAt: null,
+		dimHold: 0,
+		edge: 'off',
 	};
 }
 
@@ -207,8 +218,11 @@ export function normalizeTools(raw: unknown): ToolState {
 	}
 	if (Array.isArray(r.inkOrder)) d.inkOrder = Array.from(new Set(r.inkOrder.filter((id): id is string => isInk(id)))).slice(0, INKS.length + MAX_CUSTOM_INKS);
 	d.palette = r.palette === true;
-	d.hold = Math.round(num(r.hold, 0, HOLD_MAX, 0));
-	if (d.hold > 0 && d.hold < HOLD_MIN) d.hold = HOLD_MIN;
+	const at = r.paletteAt;
+	if (at && typeof at === 'object' && Number.isFinite(at.x) && Number.isFinite(at.y)) d.paletteAt = { x: num(at.x, 0, 1, 0.5), y: num(at.y, 0, 1, 0) };
+	d.dimHold = Math.round(num(r.dimHold, 0, HOLD_MAX, 0));
+	if (d.dimHold > 0 && d.dimHold < HOLD_MIN) d.dimHold = HOLD_MIN;
+	if (EDGES.includes(r.edge as Edge)) d.edge = r.edge as Edge;
 	return d;
 }
 
@@ -306,8 +320,6 @@ export interface SurfaceHost {
 	nameBookmark?(name: string): Promise<string | null>;
 	/** A link to a bookmark in this notebook, as it would be written in a note; null where there is nothing to link to. */
 	bookmarkLink?(id: string): string | null;
-	/** What marks the edge of the view, if anything. Nothing unless the settings say so. */
-	edge?(): Edge;
 	/** Is there a button in the toolbar that dims the screen? Off unless the settings say so. */
 	dim?(): boolean;
 	/** Give the notebook the whole window, or give the window back. Absent where there is nothing to hide. */

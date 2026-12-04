@@ -1,6 +1,6 @@
-// Favourite pens away from the pen's popover: a row of large buttons along the top of
-// the page, and a fan of the same buttons round a pen that is held still. Both are
-// off until asked for (the pen's popover has the switches).
+// Favourite pens away from the pen's popover: a row of large buttons that floats over
+// the page, for changing pens in one tap. A button in the toolbar shows and hides it.
+// It can be dragged anywhere in the view, and stays where it is put.
 
 import { inkColor } from '../ink/colors';
 import { PENS } from '../ink/pens';
@@ -31,145 +31,176 @@ function bigButton(parent: HTMLElement, f: Favorite, dark: boolean, onPress: () 
 	return b;
 }
 
-/** The favourites along the top of the page, for changing pens in one tap. */
+/** How far a press on the row may travel and still be a tap, css px */
+const SLOP = 6;
+/** How long a press on the row is held still before the button that hides it comes up, ms */
+const HOLD = 500;
+/** Kept between the row and the edges of the view, css px */
+const GAP = 8;
+
+/** The favourites in a row over the page. */
 export class Palette {
 	private readonly bar: HTMLElement;
+	private readonly row: HTMLElement;
+	private readonly win: Window;
 	private shown = '';
+	private placed = '';
+	private press: {
+		id: number;
+		/** Where the press began in the window, and where in the row it took hold */
+		x: number;
+		y: number;
+		gx: number;
+		gy: number;
+		timer: number;
+		dragged: boolean;
+		held: boolean;
+		/** Where the drag has brought the row */
+		at: { x: number; y: number } | null;
+	} | null = null;
+	/** The press that has just ended was a drag or a hold: the click that follows it picks nothing. */
+	private spent = false;
 
 	constructor(
 		private readonly root: HTMLElement,
 		private readonly host: SurfaceHost,
 	) {
+		this.win = root.ownerDocument.defaultView ?? window;
 		this.bar = el(root, 'div', 'foolscap-palette');
+		this.row = el(this.bar, 'div', 'foolscap-palette-row');
+		// Only there once the row has been held.
+		const close = button(this.bar, 'foolscap-palette-close', 'Hide the favorites', () => {
+			this.bar.classList.remove('has-close');
+			this.host.tools.palette = false;
+			this.host.toolsChanged();
+		});
+		host.icon(close, 'x');
+		this.bar.addEventListener('pointerdown', this.onDown);
+		this.bar.addEventListener('pointermove', this.onMove);
+		this.bar.addEventListener('pointerup', this.onUp);
+		this.bar.addEventListener('pointercancel', this.onUp);
+		this.bar.addEventListener('click', this.onClick, true);
+		root.addEventListener('pointerdown', this.onRootDown, true);
 	}
 
 	refresh(): void {
 		const t = this.host.tools;
-		const on = t.palette && t.favorites.length > 0;
-		this.bar.classList.toggle('is-visible', on);
-		if (!on) {
-			if (this.shown) this.bar.replaceChildren();
+		this.bar.classList.toggle('is-visible', t.palette);
+		if (!t.palette) {
+			this.bar.classList.remove('has-close');
+			if (this.shown) this.row.replaceChildren();
 			this.shown = '';
 			return;
 		}
+		if (!this.press?.dragged) this.place(t.paletteAt);
 		const dark = this.root.classList.contains('is-dark-paper');
 		// Drawn again only when a favourite or the paper has changed, not at every change of tool.
 		const sig = JSON.stringify([t.favorites, dark]);
 		if (sig !== this.shown) {
 			this.shown = sig;
-			this.bar.replaceChildren();
+			this.row.replaceChildren();
 			for (const f of t.favorites) {
-				bigButton(this.bar, f, dark, () => {
+				bigButton(this.row, f, dark, () => {
 					useFavorite(t, f);
 					this.host.toolsChanged();
 				});
 			}
+			if (!t.favorites.length) el(this.row, 'span', 'foolscap-palette-none', 'No favorite pens yet. The star in the pen\u2019s settings keeps the pen in hand.');
 		}
 		const at = t.tool === 'pen' ? t.favorites.findIndex((f) => sameFavorite(f, t)) : -1;
-		Array.from(this.bar.children).forEach((c, i) => c.classList.toggle('is-active', i === at));
+		Array.from(this.row.children).forEach((c, i) => c.classList.toggle('is-active', i === at));
 	}
 
-	destroy(): void {
-		this.bar.remove();
-	}
-}
-
-/**
- * Where the fan begins and how far round it goes, in degrees clockwise from straight up:
- * from a little north of west, over the top, to a little south of east. The half below
- * the pen is left empty, since that is where the hand is.
- */
-const FAN_START = 290;
-const FAN_SWEEP = 180;
-/** How near the pen must be to a button's middle to be on it, css px */
-const FAN_REACH = 32;
-
-/**
- * The favourites in a fan round the pen. It comes up under a pen that is still down:
- * slide to one and lift to take it. Lifted anywhere else, the fan stays for a tap.
- */
-export class Fan {
-	private readonly node: HTMLElement;
-	private readonly spots: { x: number; y: number; b: HTMLElement; f: Favorite }[] = [];
-	private at = -1;
-	/** The corner of the view in the window, px */
-	private readonly left: number;
-	private readonly top: number;
-
-	/**
-	 * @param x,y where the pen is, css px from the corner of `root`
-	 * @param onPick a favourite was taken
-	 * @param onClose the fan was put away without one
-	 */
-	constructor(
-		root: HTMLElement,
-		favorites: readonly Favorite[],
-		x: number,
-		y: number,
-		private readonly onPick: (f: Favorite) => void,
-		onClose: () => void,
-	) {
-		const dark = root.classList.contains('is-dark-paper');
-		this.node = el(root, 'div', 'foolscap-fan');
-		// A tap that is on no button puts the fan away, and does nothing else.
-		this.node.addEventListener('pointerdown', (e) => {
-			if (e.target !== this.node) return;
-			e.preventDefault();
-			e.stopPropagation();
-			onClose();
-		});
-		const n = favorites.length;
-		// Wide enough that the buttons do not crowd each other.
-		const radius = Math.max(84, (n * 56) / Math.PI);
-		const at = favorites.map((_, i) => {
-			const a = ((FAN_START + (FAN_SWEEP * (i + 0.5)) / n) * Math.PI) / 180;
-			return { x: radius * Math.sin(a), y: -radius * Math.cos(a) };
-		});
-		// Near an edge of the view the whole fan is moved in, so no button is out of reach.
-		const half = 30;
-		const w = root.clientWidth;
-		const h = root.clientHeight;
-		const xs = at.map((p) => p.x);
-		const ys = at.map((p) => p.y);
-		const cx = clamp(x, half + 8 - Math.min(...xs), Math.max(half + 8 - Math.min(...xs), w - half - 8 - Math.max(...xs)));
-		const cy = clamp(y, half + 8 - Math.min(...ys), Math.max(half + 8 - Math.min(...ys), h - half - 8 - Math.max(...ys)));
-		favorites.forEach((f, i) => {
-			const p = at[i] as { x: number; y: number };
-			const b = bigButton(this.node, f, dark, () => onPick(f));
-			b.style.left = `${cx + p.x}px`;
-			b.style.top = `${cy + p.y}px`;
-			this.spots.push({ x: cx + p.x, y: cy + p.y, b, f });
-		});
-		const r = root.getBoundingClientRect();
-		this.left = r.left;
-		this.top = r.top;
+	/** Put the row where it was dragged to, or, if it never was, leave it to the style sheet: the middle of the top. */
+	private place(at: { x: number; y: number } | null): void {
+		const sig = at ? `${at.x} ${at.y}` : '';
+		if (sig === this.placed) return;
+		this.placed = sig;
+		this.bar.classList.toggle('is-placed', !!at);
+		if (!at) return;
+		this.bar.style.setProperty('--foolscap-palette-x', String(at.x));
+		this.bar.style.setProperty('--foolscap-palette-y', String(at.y));
 	}
 
-	/** The pen, still down, is here now (window px): light the button it is on. */
-	move(clientX: number, clientY: number): void {
-		const x = clientX - this.left;
-		const y = clientY - this.top;
-		let best = -1;
-		let near = FAN_REACH;
-		this.spots.forEach((s, i) => {
-			const d = Math.hypot(s.x - x, s.y - y);
-			if (d < near) {
-				near = d;
-				best = i;
+	private readonly onDown = (e: PointerEvent): void => {
+		if (this.press || (e.pointerType === 'mouse' && e.button !== 0)) return;
+		if (e.target instanceof Element && e.target.closest('.foolscap-palette-close')) return;
+		const r = this.bar.getBoundingClientRect();
+		const press = {
+			id: e.pointerId,
+			x: e.clientX,
+			y: e.clientY,
+			gx: e.clientX - r.left,
+			gy: e.clientY - r.top,
+			// Held still, it offers to go away.
+			timer: this.win.setTimeout(() => {
+				press.held = true;
+				this.bar.classList.add('has-close');
+			}, HOLD),
+			dragged: false,
+			held: false,
+			at: null as { x: number; y: number } | null,
+		};
+		this.press = press;
+	};
+
+	private readonly onMove = (e: PointerEvent): void => {
+		const p = this.press;
+		if (!p || e.pointerId !== p.id) return;
+		if (!p.dragged) {
+			if (Math.hypot(e.clientX - p.x, e.clientY - p.y) <= SLOP) return;
+			p.dragged = true;
+			this.win.clearTimeout(p.timer);
+			this.bar.classList.add('is-dragging');
+			try {
+				this.bar.setPointerCapture(p.id);
+			} catch {
+				// Not a live pointer; the drag still works while the pointer stays over the row.
 			}
-		});
-		if (best === this.at) return;
-		this.at = best;
-		this.spots.forEach((s, i) => s.b.classList.toggle('is-active', i === best));
-	}
+		}
+		e.preventDefault();
+		// How far across and down the room there is for it, so that it keeps its place when the view changes shape.
+		const root = this.root.getBoundingClientRect();
+		const roomX = root.width - 2 * GAP - this.bar.offsetWidth;
+		const roomY = root.height - 2 * GAP - this.bar.offsetHeight;
+		p.at = {
+			x: roomX > 0 ? clamp((e.clientX - p.gx - root.left - GAP) / roomX, 0, 1) : 0.5,
+			y: roomY > 0 ? clamp((e.clientY - p.gy - root.top - GAP) / roomY, 0, 1) : 0,
+		};
+		this.place(p.at);
+	};
 
-	/** The pen lifted. On a button, that favourite is taken; anywhere else the fan waits for a tap. */
-	lift(): void {
-		const s = this.spots[this.at];
-		if (s) this.onPick(s.f);
-	}
+	private readonly onUp = (e: PointerEvent): void => {
+		const p = this.press;
+		if (!p || e.pointerId !== p.id) return;
+		this.press = null;
+		this.win.clearTimeout(p.timer);
+		this.bar.classList.remove('is-dragging');
+		if (!p.dragged && !p.held) return;
+		this.spent = true;
+		// The click, if one is coming, comes before this.
+		this.win.setTimeout(() => (this.spent = false), 0);
+		if (p.at) {
+			this.host.tools.paletteAt = { x: Number(p.at.x.toFixed(4)), y: Number(p.at.y.toFixed(4)) };
+			this.host.toolsChanged();
+		}
+	};
+
+	private readonly onClick = (e: MouseEvent): void => {
+		if (!this.spent) return;
+		this.spent = false;
+		e.stopPropagation();
+		e.preventDefault();
+	};
+
+	/** A press anywhere else puts the button that hides the row away again. */
+	private readonly onRootDown = (e: PointerEvent): void => {
+		if (e.target instanceof Node && !this.bar.contains(e.target)) this.bar.classList.remove('has-close');
+	};
 
 	destroy(): void {
-		this.node.remove();
+		if (this.press) this.win.clearTimeout(this.press.timer);
+		this.root.removeEventListener('pointerdown', this.onRootDown, true);
+		this.bar.remove();
 	}
 }

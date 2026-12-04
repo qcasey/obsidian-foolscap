@@ -1457,13 +1457,21 @@ test('inks keep the order they were dragged into, and one the order does not kno
 	assert.deepEqual(moved(['a', 'b', 'c'], 5, 0), ['a', 'b', 'c']);
 });
 
-test('the favourites along the top and round a held pen are off until asked for, and a hold is never shorter than a dot', () => {
+test('the floating favourites and dimming under a held pen are off until asked for, a hold is never shorter than a dot, and the row keeps its place', () => {
 	const d = defaultTools();
 	assert.equal(d.palette, false);
-	assert.equal(d.hold, 0);
-	assert.equal(normalizeTools({}).hold, 0);
-	assert.equal(normalizeTools({ hold: 100 }).hold, HOLD_MIN);
-	assert.equal(normalizeTools({ hold: 700, palette: true }).hold, 700);
-	assert.equal(normalizeTools({ hold: 700, palette: true }).palette, true);
-	assert.equal(normalizeTools({ hold: 99999 }).hold, 1500);
+	assert.equal(d.paletteAt, null);
+	assert.equal(d.dimHold, 0);
+	assert.equal(d.edge, 'off');
+	assert.equal(normalizeTools({}).dimHold, 0);
+	assert.equal(normalizeTools({ dimHold: 100 }).dimHold, HOLD_MIN);
+	assert.equal(normalizeTools({ dimHold: 700, palette: true }).dimHold, 700);
+	assert.equal(normalizeTools({ dimHold: 700, palette: true }).palette, true);
+	assert.equal(normalizeTools({ dimHold: 99999 }).dimHold, 1500);
+	// What 0.4.24 kept for the fan round a held pen does not turn into dimming unasked.
+	assert.equal(normalizeTools({ hold: 700 }).dimHold, 0);
+	assert.deepEqual(normalizeTools({ paletteAt: { x: 0.25, y: 3 } }).paletteAt, { x: 0.25, y: 1 });
+	assert.equal(normalizeTools({ paletteAt: { x: 'left' } }).paletteAt, null);
+	assert.equal(normalizeTools({ edge: 'shadow' }).edge, 'shadow');
+	assert.equal(normalizeTools({ edge: 'neon' }).edge, 'off');
 });

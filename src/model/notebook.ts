@@ -22,6 +22,9 @@ export type Ruling = 'blank' | 'ruled' | 'grid' | 'dots';
 export type Edge = 'off' | 'line' | 'shadow';
 export const EDGES: readonly Edge[] = ['off', 'line', 'shadow'];
 
+export type TapDim = 'off' | 'double' | 'triple';
+export const TAP_DIMS: readonly TapDim[] = ['off', 'double', 'triple'];
+
 export interface PageSettings {
 	layout: Layout;
 	/** A fixed colour, or `dynamic`: `day` on a light theme, `night` on a dark one. */
@@ -37,8 +40,8 @@ export interface PageSettings {
 	margin: boolean;
 	/** What marks the edge of the view, if anything */
 	edge: Edge;
-	/** Three quick taps of a finger on the page dim the screen */
-	tapDim: boolean;
+	/** Quick taps of a finger on the page that dim the screen: two, three, or never */
+	tapDim: TapDim;
 }
 
 export const DEFAULT_PAGE: PageSettings = {
@@ -51,7 +54,7 @@ export const DEFAULT_PAGE: PageSettings = {
 	lineWidth: 0.15,
 	margin: true,
 	edge: 'off',
-	tapDim: false,
+	tapDim: 'off',
 };
 
 export const SPACING_MIN = 4;
@@ -251,7 +254,8 @@ export function normalizePage(raw: unknown, fallback: PageSettings = DEFAULT_PAG
 		lineWidth: num(r.lineWidth, LINE_WIDTH_MIN, LINE_WIDTH_MAX, fallback.lineWidth),
 		margin: typeof r.margin === 'boolean' ? r.margin : fallback.margin,
 		edge: pick(r.edge, EDGES, fallback.edge),
-		tapDim: typeof r.tapDim === 'boolean' ? r.tapDim : fallback.tapDim,
+		// 0.4.26 kept a yes or no, and yes was three taps.
+		tapDim: r.tapDim === true ? 'triple' : r.tapDim === false ? 'off' : pick(r.tapDim, TAP_DIMS, fallback.tapDim),
 	};
 }
 

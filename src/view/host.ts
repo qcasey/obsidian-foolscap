@@ -306,6 +306,8 @@ export interface SurfaceHost {
 	nameBookmark?(name: string): Promise<string | null>;
 	/** A link to a bookmark in this notebook, as it would be written in a note; null where there is nothing to link to. */
 	bookmarkLink?(id: string): string | null;
+	/** How round the corners of the screen are, css px; 0 or absent where they are square, or nobody knows. The mark round the edge of the page follows them. */
+	corner?(): number;
 	/** Is there a button in the toolbar that dims the screen? Off unless the settings say so. */
 	dim?(): boolean;
 	/** Give the notebook the whole window, or give the window back. Absent where there is nothing to hide. */

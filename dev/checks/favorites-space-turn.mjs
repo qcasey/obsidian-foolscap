@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { open } from './lib.mjs';
 
-const { browser, page } = await open('');
+const { browser, page } = await open('?corner=18');
 const out = {};
 const shot = async (name) => {
 	const file = join(tmpdir(), name);
@@ -189,6 +189,8 @@ Object.assign(out, await page.evaluate(async () => {
 	o.captionShown = favs()[0].querySelector('.foolscap-fav-caption')?.textContent;
 	o.typingNotInterrupted = document.activeElement === input && input.isConnected;
 	o.label = favs()[0].getAttribute('aria-label');
+	// the pen in hand is this favourite: nothing to update it to
+	o.noUpdateForThePenInHand = !document.querySelector('.foolscap-fav-menu .foolscap-fav-update');
 	return o;
 }));
 await shot('foolscap-favorites-popover.png');
@@ -212,6 +214,20 @@ Object.assign(out, await page.evaluate(async () => {
 	// a press elsewhere puts the menu away
 	document.querySelector('.foolscap-popover-title').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
 	o.pressElsewherePutsMenuAway = !document.querySelector('.foolscap-fav-menu');
+	// adjusted since it was kept: held, it offers to be brought up to the pen in hand, and keeps its name
+	T.pens.fountain.size = 0.65; T.color = 'purple'; F.host.toolsChanged(); await frame();
+	o.adjustedIsNoFavourite = !favs().some((b) => b.classList.contains('is-active'));
+	{
+		const b = favs()[0]; const r = b.getBoundingClientRect();
+		const ev = (type) => (type === 'pointerdown' ? b : b.parentElement).dispatchEvent(new PointerEvent(type, { pointerId: 62, pointerType: 'touch', isPrimary: true, bubbles: true, cancelable: true, clientX: r.left + 10, clientY: r.top + 10 }));
+		ev('pointerdown'); await wait(420); ev('pointerup'); b.dispatchEvent(new MouseEvent('click', { bubbles: true })); await frame();
+	}
+	const up = document.querySelector('.foolscap-fav-menu .foolscap-fav-update');
+	o.updateOffered = up?.textContent;
+	up.click(); await frame();
+	o.updated = [T.favorites.length, T.favorites[0].name, T.favorites[0].color, T.favorites[0].state.size].join(' '); // 3 Daily notes purple 0.65
+	o.updatedIsThePenInHand = favs()[0].classList.contains('is-active') && !document.querySelector('.foolscap-fav-menu');
+	T.favorites[0].color = 'navy'; T.favorites[0].state.size = 0.5; T.color = 'navy'; T.pens.fountain.size = 0.5; F.host.toolsChanged(); await frame();
 	// a plain tap still takes the pen
 	favs()[1].click(); await frame();
 	o.tapTakes = T.pen; // ballpoint
@@ -338,7 +354,7 @@ Object.assign(out, await page.evaluate(async () => {
 	return o;
 }));
 
-// ---- three taps of a finger dim the screen; the edge; both this notebook's own, set from the Page popover
+// ---- two or three taps of a finger dim the screen; the edge, round where the screen is; both this notebook's own, set from the Page popover
 Object.assign(out, await page.evaluate(async () => {
 	const F = window.foolscap; const S = F.surface; const o = {}; const T = F.tools; const { penAt, wait, frame, at } = window;
 	T.tool = 'pen'; F.host.toolsChanged();
@@ -373,11 +389,18 @@ Object.assign(out, await page.evaluate(async () => {
 	[...pop().querySelectorAll('.foolscap-segmented > *')].find((b) => b.textContent === 'Thin line').click(); await frame();
 	o.edge = [S.notebook.page.edge, root.dataset.edge].join(' '); // line line
 	o.edgeDrawn = getComputedStyle(root, '::after').boxShadow.includes('inset');
+	// the view fills the window here, so all four of its corners are the screen's
+	o.edgeRoundAtScreenCorners = getComputedStyle(root, '::after').borderRadius; // 18px
+	// the line is the colour of the app's bars
+	const probe = document.createElement('div'); probe.style.color = 'var(--background-primary)'; root.append(probe);
+	o.lineIsBarColour = getComputedStyle(root, '::after').boxShadow.startsWith(getComputedStyle(probe).color); probe.remove();
 	o.edgeLetsThePenThrough = getComputedStyle(root, '::after').pointerEvents === 'none';
-	[...pop().querySelectorAll('.foolscap-check')].find((l) => l.textContent.includes('dim the screen')).querySelector('input').click(); await frame();
-	o.tapDimSet = S.notebook.page.tapDim;
+	const seg = (label) => [...pop().querySelectorAll('.foolscap-segmented > *')].find((b) => b.textContent === label);
+	o.tapChoices = ['Off', 'Double tap', 'Triple tap'].every((l) => !!seg(l)) && !pop().querySelector('.foolscap-check input[type=checkbox]:not(:checked) ~ span')?.textContent.includes('taps');
+	seg('Triple tap').click(); await frame();
+	o.tapDimSet = S.notebook.page.tapDim; // triple
 	o.noteGone = ![...pop().querySelectorAll('.foolscap-note')].some((n) => n.textContent.includes('every notebook'));
-	o.keptInTheFile = /"edge":\s*"line"/.test(F.serialize()) && /"tapDim":\s*true/.test(F.serialize());
+	o.keptInTheFile = /"edge":\s*"line"/.test(F.serialize()) && /"tapDim":\s*"triple"/.test(F.serialize());
 	o.notInTheTools = !('edge' in T) && !('dimHold' in T);
 	document.querySelector('.foolscap-tool[aria-label="Page"]').click(); await frame();
 	await wait(450);
@@ -396,6 +419,16 @@ Object.assign(out, await page.evaluate(async () => {
 	await wait(500);
 	await tap(x, y); await tap(x + 150, y); await tap(x + 300, y);
 	o.scatteredTapsNoDim = !cover();
+	// set to two: two taps are enough
+	await wait(500);
+	S.setPage({ tapDim: 'double' }); await frame();
+	await tap();
+	o.doubleOneTapNoDim = !cover();
+	await tap();
+	o.doubleTwoTapsDim = !!cover();
+	await tap();
+	o.doubleTapBringsPageBack = !cover();
+	S.setPage({ tapDim: 'triple' }); await frame();
 	// the pen tapping three times writes three dots and dims nothing
 	await wait(500);
 	for (let i = 0; i < 3; i++) { penAt('pointerdown', x, y, 300 + i); penAt('pointerup', x, y, 300 + i); await wait(60); }

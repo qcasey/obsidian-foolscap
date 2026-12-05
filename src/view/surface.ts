@@ -324,7 +324,7 @@ export class Surface {
 	private sel: Selection | null = null;
 	/** When the arm that turns a selection was last tapped, ms; long ago if the last thing done to it was not a tap */
 	private armTap = -1e9;
-	/** The quick taps of a finger so far: how many, and where and when the last one was. Three dim the screen, if this notebook asks. */
+	/** The quick taps of a finger so far: how many, and where and when the last one was. Two or three dim the screen, if this notebook asks. */
 	private taps = { n: 0, x: 0, y: 0, t: -1e9 };
 	/** Strokes lifted off the page by the lasso: the tiles leave them out */
 	private readonly floating = new Set<Stroke>();
@@ -596,6 +596,27 @@ export class Surface {
 
 	private relayout(): void {
 		timed('laying out the page', () => this.layoutNow());
+		this.roundCorners();
+	}
+
+	/**
+	 * The mark round the edge of the page follows the corners of the screen, where the screen has
+	 * round ones and a corner of the view lies in one: each corner of the view that is at a corner
+	 * of the window is given the screen's radius, and the others stay square.
+	 */
+	private roundCorners(): void {
+		const radius = this.host.corner?.() ?? 0;
+		const r = this.root.getBoundingClientRect();
+		const near = (a: number, b: number) => Math.abs(a - b) < 3;
+		const left = near(r.left, 0);
+		const right = near(r.right, this.win.innerWidth);
+		const top = near(r.top, 0);
+		const bottom = near(r.bottom, this.win.innerHeight);
+		const set = (name: string, on: boolean) => this.root.style.setProperty(`--foolscap-corner-${name}`, `${radius > 0 && on ? radius : 0}px`);
+		set('tl', top && left);
+		set('tr', top && right);
+		set('br', bottom && right);
+		set('bl', bottom && left);
 	}
 
 	private layoutNow(): void {
@@ -616,6 +637,7 @@ export class Surface {
 		if (this.destroyed) return;
 		this.endGesture('cut');
 		this.root.dataset.edge = this.notebook.page.edge;
+		this.roundCorners();
 		const w = this.scroller.clientWidth;
 		this.paneWidth = w;
 		const L = this.layout;
@@ -2507,13 +2529,14 @@ export class Surface {
 		else this.column.style.removeProperty('--foolscap-bookmark');
 	}
 
-	/** A finger has tapped the page. Is it the third of three quick taps in one place, in a notebook that dims at that? */
+	/** A finger has tapped the page. Is it the last of the two or three quick taps in one place that dim the screen in this notebook? */
 	private thirdTap(x: number, y: number): boolean {
 		const now = performance.now();
 		const t = this.taps;
 		const next = now - t.t < TAP_GAP && Math.hypot(x - t.x, y - t.y) < TAP_REACH ? t.n + 1 : 1;
 		this.taps = { n: next, x, y, t: now };
-		if (next < 3 || !this.notebook.page.tapDim) return false;
+		const want = this.notebook.page.tapDim;
+		if (want === 'off' || next < (want === 'double' ? 2 : 3)) return false;
 		this.taps.n = 0;
 		return true;
 	}

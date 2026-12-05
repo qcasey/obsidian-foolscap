@@ -1164,6 +1164,24 @@ svg.foolscap-fav-icon {
 	box-shadow: 0 6px 22px rgba(0, 0, 0, 0.28);
 }
 
+.foolscap-fav-update {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 5px;
+	height: 34px;
+	padding: 0 9px;
+	border-radius: 9px;
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+	font-size: 12px;
+}
+
+.foolscap-fav-update svg {
+	width: 15px;
+	height: 15px;
+}
+
 .foolscap-fav-remove {
 	display: flex;
 	flex: none;
@@ -1187,7 +1205,7 @@ svg.foolscap-fav-icon {
 /* The page forbids selecting text; a box for typing in has to be let off. */
 .foolscap-root input.foolscap-fav-name {
 	box-sizing: border-box;
-	width: 170px;
+	width: 132px;
 	height: 34px;
 	font-size: 13px;
 	user-select: text;
@@ -1353,25 +1371,24 @@ svg.foolscap-fav-icon {
 	position: absolute;
 	inset: 0;
 	z-index: 4;
+	/* Round where a corner of the view lies in a round corner of the screen (roundCorners in surface.ts). */
+	border-radius: var(--foolscap-corner-tl, 0) var(--foolscap-corner-tr, 0) var(--foolscap-corner-br, 0) var(--foolscap-corner-bl, 0);
 	content: '';
 	pointer-events: none;
 }
 
+/* The line is the colour of the app's own bars, so the page looks set into them. */
 .foolscap-root[data-edge='line']::after {
-	box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.3);
+	box-shadow: inset 0 0 0 2px var(--background-primary);
 }
 
 .foolscap-root[data-edge='shadow']::after {
-	box-shadow: inset 0 0 16px 3px rgba(0, 0, 0, 0.32);
+	box-shadow: inset 0 0 12px 1px rgba(0, 0, 0, 0.16);
 }
 
-/* On night paper the mark is light, or it would be black on black. */
-.foolscap-root.is-dark-paper[data-edge='line']::after {
-	box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.34);
-}
-
+/* On night paper the shadow is light, or it would be black on black. */
 .foolscap-root.is-dark-paper[data-edge='shadow']::after {
-	box-shadow: inset 0 0 16px 3px rgba(255, 255, 255, 0.3);
+	box-shadow: inset 0 0 12px 1px rgba(255, 255, 255, 0.13);
 }
 
 .foolscap-fav.is-active {

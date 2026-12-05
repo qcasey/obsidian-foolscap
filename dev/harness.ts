@@ -29,6 +29,7 @@ const ICONS: Record<string, string[]> = {
 	minimize: ['M8 3v3a2 2 0 0 1-2 2H3', 'M21 8h-3a2 2 0 0 1-2-2V3', 'M3 16h3a2 2 0 0 1 2 2v3', 'M16 21v-3a2 2 0 0 1 2-2h3'],
 	copy: ['M8 8h12v12H8z', 'M4 16V4h12'],
 	files: ['M9 2h8l4 4v12H9z', 'M5 6v16h12'],
+	'refresh-cw': ['M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8', 'M21 3v5h-5', 'M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16', 'M8 16H3v5'],
 	'trash-2': ['M3 6h18', 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6', 'M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2', 'M10 11v6', 'M14 11v6'],
 	'clipboard-paste': ['M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2', 'M9 2h6v4H9z'],
 	star: ['M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21 7 14.2 2 9.3l6.9-1z'],
@@ -187,6 +188,7 @@ const host: SurfaceHost = {
 	},
 	scrolled: () => void rests.push(surface.scrollY),
 	dim: () => q.get('dim') === '1',
+	corner: () => Number(q.get('corner') ?? 0),
 	nameBookmark: () => Promise.resolve(nextName),
 	bookmarkLink: (id) => `[[Harness#^${id}]]`,
 	full: {

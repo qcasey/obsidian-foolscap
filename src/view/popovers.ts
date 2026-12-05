@@ -25,6 +25,7 @@ import {
 	type PaperColor,
 	type PaperMode,
 	type Ruling,
+	type TapDim,
 } from '../model/notebook';
 import { lookOf } from '../paper/paper';
 import { heading, segmented, slider, type SliderHandle } from './controls';
@@ -140,6 +141,19 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 		input.addEventListener('keydown', (e) => {
 			if (e.key === 'Enter') closeMenu();
 		});
+		// The pen in hand, as it is now, takes this favourite's place and keeps its name: for one that has been adjusted since it was kept.
+		if (!sameFavorite(f, tools)) {
+			const update = button(m, 'foolscap-fav-update', 'Update to the pen in hand', () => {
+				closeMenu();
+				f.pen = tools.pen;
+				f.color = tools.color;
+				f.state = { ...tools.pens[tools.pen] };
+				changed();
+				drawFavs();
+			});
+			host.icon(update, 'refresh-cw');
+			el(update, 'span', undefined, 'Update');
+		}
 		const remove = button(m, 'foolscap-fav-remove', 'Remove from favorites', () => {
 			closeMenu();
 			tools.favorites = tools.favorites.filter((x) => x !== f);
@@ -705,12 +719,17 @@ export function buildPagePopover(node: HTMLElement, surface: Surface): () => voi
 			page.edge,
 			(edge) => surface.setPage({ edge }),
 		);
-		const row = el(node, 'label', 'foolscap-check');
-		const box = el(row, 'input');
-		box.type = 'checkbox';
-		box.checked = page.tapDim;
-		el(row, 'span', undefined, 'Three taps of a finger dim the screen');
-		box.addEventListener('change', () => surface.setPage({ tapDim: box.checked }));
+		heading(node, 'A finger dims the screen');
+		segmented<TapDim>(
+			node,
+			[
+				{ id: 'off', label: 'Off' },
+				{ id: 'double', label: 'Double tap' },
+				{ id: 'triple', label: 'Triple tap' },
+			],
+			page.tapDim,
+			(tapDim) => surface.setPage({ tapDim }),
+		);
 	};
 
 	render();

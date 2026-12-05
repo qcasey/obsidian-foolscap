@@ -4,7 +4,7 @@ Written at the end of a long working session, for whoever picks this up next. `C
 
 ## Where it stands
 
-- `master` is at **0.4.26**, released on 4 December, as 0.4.24 and 0.4.25 were earlier that day. 0.4.23 was released on 3 December, 0.4.22 on 2 December, with 0.4.19 to 0.4.21 as steps on the way to it, and 0.4.18 earlier that day (see "Not done" for what is in each). Before those 0.4.14 was the last release; 0.4.15 to 0.4.17 were never tagged and first reached the iPad as part of 0.4.18.
+- `master` is at **0.4.27**, released on 5 December. 0.4.24, 0.4.25 and 0.4.26 were all released on 4 December. 0.4.23 was released on 3 December, 0.4.22 on 2 December, with 0.4.19 to 0.4.21 as steps on the way to it, and 0.4.18 earlier that day (see "Not done" for what is in each). Before those 0.4.14 was the last release; 0.4.15 to 0.4.17 were never tagged and first reached the iPad as part of 0.4.18.
 - The owner writes with the fountain pen on an iPad Pro with an Apple Pencil, installs through BRAT, and tests by feel. He is part-way through the tests listed under "Being tested now".
 - Nothing from 0.4.4 onward has been confirmed on the iPad except where it says so.
 
@@ -113,6 +113,11 @@ Also: "Compare on the last thing written" (redraws recent strokes each way from 
   - *The star is only there for a pen that is not yet a favourite*; removal is by holding one.
   - *A pen held still no longer dims* (`dimHold`, `Surface.held` gone: the owner found it flaky, and it broke his rule that the pen only makes strokes). **Three quick taps of a finger** do (`thirdTap`: within 400 ms and 44 css px of each other; `page.tapDim`). A first tap on a link in a card still follows the link.
   - *Edge of the page and the three taps are each notebook's own* (`PageSettings.edge`, `tapDim`, written in the note with the rest). A notebook that does not say takes the plugin's page for new notebooks, and the edge chosen in 0.4.24 or 0.4.25 is moved there (`normalizeSettings`, not under test), so old notebooks keep their edge until they are next saved, and after.
+- **After 0.4.26, a list of 5 December. Released as 0.4.27. Nothing here has run inside Obsidian or on the iPad.** Checked in Chrome (`favorites-space-turn`, `turn-mark-dim`, `lasso-ways`) and by unit test:
+  - *Update a favourite*: held, a favourite that is not the pen in hand offers Update, which gives it the pen in hand's pen, ink and settings and leaves its name.
+  - *The edge follows the screen's corners* (`host.corner`, `Surface.roundCorners`, `--foolscap-corner-*`). Two guesses in it. The radius is 18 px for any iPad (`Platform.isIosApp && Platform.isTablet`), which is right for those without a home button and slightly wrong for those with one; a page cannot ask. And a corner of the view counts as the screen's when it is within 3 px of a corner of the window, which supposes the app's window is the whole screen. **If the corners stay square on the iPad, the second guess is the one to look at.**
+  - *The thin line is `--background-primary`*, taken to be the colour of the title bar in the owner's screenshot; on pale paper by day it barely shows, which is fine for what it is for. *The shadow is fainter*: 12 px at 13% white on night paper (was 16 px at 30%), 16% black by day.
+  - *Dimming by a finger is a choice of Off, Double tap, Triple tap* (`page.tapDim`; a `true` from 0.4.26 reads as triple).
 - **Asked for and left until full screen has been tried:** blending the app's tab bar and the toolbar better (a shadow, say).
 - Something on the owner's Mac rewrites `manifest.json` in this folder onto one line now and then (the folder may be a live plugin folder). `git checkout manifest.json` before bumping the version.
 

@@ -1466,11 +1466,15 @@ test('the floating favourites are off until asked for and keep their place; the 
 	assert.deepEqual(normalizeTools({ paletteAt: { x: 1, y: 0.5, col: true } }).paletteAt, { x: 1, y: 0.5, col: true });
 	assert.equal(normalizeTools({ paletteAt: { x: 'left' } }).paletteAt, null);
 	assert.equal(DEFAULT_PAGE.edge, 'off');
-	assert.equal(DEFAULT_PAGE.tapDim, false);
-	const nb = emptyNotebook({ ...DEFAULT_PAGE, edge: 'shadow', tapDim: true });
+	assert.equal(DEFAULT_PAGE.tapDim, 'off');
+	const nb = emptyNotebook({ ...DEFAULT_PAGE, edge: 'shadow', tapDim: 'double' });
 	const back = parse(serialize(nb), DEFAULT_PAGE);
 	assert.equal(back.page.edge, 'shadow');
-	assert.equal(back.page.tapDim, true);
+	assert.equal(back.page.tapDim, 'double');
+	// 0.4.26 kept a yes or no, and yes was three taps.
+	assert.equal(normalizePage({ tapDim: true }).tapDim, 'triple');
+	assert.equal(normalizePage({ tapDim: false }, { ...DEFAULT_PAGE, tapDim: 'double' }).tapDim, 'off');
+	assert.equal(normalizePage({ tapDim: 'often' }).tapDim, 'off');
 	// A notebook written before these were kept takes them from the page for new notebooks.
 	const old = JSON.parse(JSON.stringify(nb.page)) as Record<string, unknown>;
 	delete old.edge;

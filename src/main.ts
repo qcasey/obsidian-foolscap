@@ -12,6 +12,7 @@ import {
 	normalizePath,
 	type OpenViewState,
 	Notice,
+	Platform,
 	Plugin,
 	setIcon,
 	TFile,
@@ -421,6 +422,8 @@ export default class FoolscapPlugin extends Plugin {
 			},
 			full: { on: () => this.full, set: (on) => this.setFull(on) },
 			dim: () => this.settings.dimButton,
+			// Every iPad without a home button has corners of about this radius; the app cannot ask. One with a button has square corners and gets a slightly rounded mark.
+			corner: () => (Platform.isIosApp && Platform.isTablet ? 18 : 0),
 			nameBookmark: (name) => nameBookmark(this.app, name),
 			bookmarkLink: (id) => (view.file ? this.app.fileManager.generateMarkdownLink(view.file, '', `#^${id}`) : null),
 			alert: () => {

@@ -426,6 +426,7 @@ export class Surface {
 		this.redoStack = [];
 		this.bands = BANDS_PER_PAGE;
 		this.scroller.scrollTop = 0;
+		this.pendingScroll = null;
 		this.rebuild();
 		this.inkVisible();
 		this.toolbar.refresh();
@@ -552,7 +553,8 @@ export class Surface {
 
 	/** Where the top of the viewport is, in mm down the notebook. */
 	get scrollY(): number {
-		return this.anchor();
+		// Before the first layout the place is the one waiting to be put back, not the top.
+		return this.paneWidth ? this.anchor() : (this.pendingScroll ?? 0);
 	}
 
 	set scrollY(mm: number) {

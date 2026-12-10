@@ -35,6 +35,9 @@ import { selectTool, TOOLS, type Clip, type Inserted, type InsertKind, type Surf
 import { stallReport } from './view/stalls';
 import { renderStatic } from './view/static';
 
+/** Where in its local storage the app keeps this device's place in each notebook. */
+const PLACES = 'foolscap-places';
+
 /** A notebook drawn inside another note, from its ink block. */
 class Embed extends MarkdownRenderChild {
 	private dispose: (() => void) | null = null;
@@ -316,6 +319,43 @@ export default class FoolscapPlugin extends Plugin {
 		void view.leaf.setViewState({ type: 'markdown', state: { file: file.path, mode: 'source' }, active: true });
 	}
 
+	/**
+	 * This device's place in each notebook, mm down the page, kept in this device's storage
+	 * under the vault's name: not in the notebook, and not synced. (The app's own
+	 * loadLocalStorage would do this, but needs a newer app than the plugin asks for.)
+	 */
+	private places(): Record<string, number> {
+		try {
+			const data: unknown = JSON.parse(window.localStorage.getItem(this.placesKey()) ?? '{}');
+			return data && typeof data === 'object' ? (data as Record<string, number>) : {};
+		} catch {
+			return {};
+		}
+	}
+
+	private placesKey(): string {
+		return `${PLACES}:${this.app.vault.getName()}`;
+	}
+
+	placeOf(path: string): number {
+		const mm = this.places()[path];
+		return typeof mm === 'number' && mm > 0 ? mm : 0;
+	}
+
+	keepPlace(path: string, mm: number): void {
+		const places = this.places();
+		delete places[path];
+		places[path] = Math.round(mm);
+		// The most recent last; the oldest go once there are more than enough.
+		const paths = Object.keys(places);
+		for (const old of paths.slice(0, Math.max(0, paths.length - 200))) delete places[old];
+		try {
+			window.localStorage.setItem(this.placesKey(), JSON.stringify(places));
+		} catch {
+			// Storage full or refused: the workspace still keeps the place of open panes.
+		}
+	}
+
 	/** Extra entries for a notebook's own menu. */
 	notebookMenu(menu: Menu, view: NotebookView): void {
 		menu.addItem((i) => i.setTitle('Export as PDF').setIcon('file-down').setSection('action').onClick(() => void this.export(view, 'pdf')));
@@ -440,7 +480,10 @@ export default class FoolscapPlugin extends Plugin {
 				};
 			},
 			extract: (notebook) => this.extract(notebook, view),
-			scrolled: () => this.app.workspace.requestSaveLayout(),
+			scrolled: () => {
+				view.rememberPlace();
+				this.app.workspace.requestSaveLayout();
+			},
 		};
 	}
 

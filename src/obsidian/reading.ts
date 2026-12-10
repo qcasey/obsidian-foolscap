@@ -11,8 +11,6 @@ import type { NotebookView } from './notebook-view';
 
 /** How long the pen must rest before changed sheets are read, ms */
 const IDLE_MS = 60_000;
-/** After opening a notebook */
-const OPEN_MS = 6_000;
 /** After a failure, automatic reading waits this long before trying again */
 const BACKOFF_MS = 10 * 60_000;
 
@@ -39,8 +37,8 @@ export class Reading {
 		this.reader = new Reader(() => plugin.settings, http);
 	}
 
-	/** A notebook was opened or edited: read it once things have been quiet. */
-	touch(view: NotebookView, opened = false): void {
+	/** A notebook was edited on this device: read it once things have been quiet. */
+	touch(view: NotebookView): void {
 		this.forget(view);
 		if (!this.plugin.settings.autoRead || !this.reader.enabled) return;
 		this.timers.set(
@@ -48,7 +46,7 @@ export class Reading {
 			window.setTimeout(() => {
 				this.timers.delete(view);
 				void this.run(view, false);
-			}, opened ? OPEN_MS : IDLE_MS),
+			}, IDLE_MS),
 		);
 	}
 

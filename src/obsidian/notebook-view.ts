@@ -69,6 +69,7 @@ export class NotebookView extends TextFileView {
 	}
 
 	async onClose(): Promise<void> {
+		this.rememberPlace();
 		this.cancelSave();
 		this.plugin.reading.forget(this);
 		this.surface?.destroy();
@@ -132,10 +133,22 @@ export class NotebookView extends TextFileView {
 		return { ...super.getState(), scroll: Math.round(this.surface?.scrollY ?? 0) };
 	}
 
+	/**
+	 * Where to be on opening: the place the workspace kept for this pane, or else the place
+	 * this device was last at in this notebook. The second covers every way a notebook is
+	 * opened without the workspace's word on it: from the file list, a link, the last notebook
+	 * opened by the plugin, or the plugin being updated and its panes opened again.
+	 */
 	async setState(state: unknown, result: ViewStateResult): Promise<void> {
 		await super.setState(state, result);
-		const scroll = (state as { scroll?: unknown } | null)?.scroll;
-		if (typeof scroll === 'number' && scroll > 0 && this.surface) this.surface.scrollY = scroll;
+		const kept = (state as { scroll?: unknown } | null)?.scroll;
+		const scroll = typeof kept === 'number' && kept > 0 ? kept : this.file ? this.plugin.placeOf(this.file.path) : 0;
+		if (scroll > 0 && this.surface && this.unreadable === null) this.surface.scrollY = scroll;
+	}
+
+	/** Note this device's place in the notebook, for the next time it is opened. */
+	rememberPlace(): void {
+		if (this.file && this.surface && this.unreadable === null) this.plugin.keepPlace(this.file.path, this.surface.scrollY);
 	}
 
 	setViewData(data: string, clear: boolean): void {
@@ -173,8 +186,11 @@ export class NotebookView extends TextFileView {
 			if (keep > 0) surface.scrollY = keep;
 			surface.root.show();
 			this.prepack(notebook);
-			// Just opened: read it soon. Changed underneath while open: someone is writing, so wait for quiet.
-			this.plugin.reading.touch(this, clear);
+			// Not read here, on opening or when another device has changed it: only a device that has
+			// written in a notebook writes to it of its own accord. One that only had it open, with a
+			// copy sync had not yet brought up to date, would write that old copy back; and where both
+			// devices write, Obsidian Sync merges the two files line by line, which leaves a line of
+			// ink that neither device wrote and that cannot be read.
 		} catch (e) {
 			// Leave the file alone: show why, and write nothing back.
 			this.unreadable = data;
@@ -182,7 +198,7 @@ export class NotebookView extends TextFileView {
 			surface.root.hide();
 			this.errorEl = this.contentEl.createDiv({
 				cls: 'foolscap-error',
-				text: `This notebook could not be read (${e instanceof Error ? e.message : String(e)}). The file has not been changed.`,
+				text: `This notebook could not be read (${e instanceof Error ? e.message : String(e)}). The file has not been changed. An earlier copy can be brought back from its version history in Sync or File recovery.`,
 			});
 		}
 	}
@@ -193,6 +209,7 @@ export class NotebookView extends TextFileView {
 	}
 
 	async onUnloadFile(file: Parameters<TextFileView['onUnloadFile']>[0]): Promise<void> {
+		this.rememberPlace();
 		this.cancelSave();
 		this.plugin.reading.forget(this);
 		if (this.dirty) await this.save();

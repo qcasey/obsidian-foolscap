@@ -350,7 +350,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 		}
 		new Setting(containerEl)
 			.setName('Read as you go')
-			.setDesc('Read a page again about a minute after you stop writing on it, and when a notebook with unread pages is opened. Off, pages are read only when you run the command to read handwriting now. Each read is one request per changed page.')
+			.setDesc('Read a page again about a minute after you stop writing on it. Unread pages are caught up the next time you write in that notebook. Off, pages are read only when you run the command to read handwriting now. Each read is one request per changed page.')
 			.addToggle((t) =>
 				t.setValue(s.autoRead).onChange((v) => {
 					s.autoRead = v;

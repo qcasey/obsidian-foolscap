@@ -37,6 +37,7 @@ import { renderStatic } from './view/static';
 
 /** Where in its local storage the app keeps this device's place in each notebook. */
 const PLACES = 'foolscap-places';
+const WIDTHS = 'foolscap-widths';
 
 /** A notebook drawn inside another note, from its ink block. */
 class Embed extends MarkdownRenderChild {
@@ -103,6 +104,7 @@ export default class FoolscapPlugin extends Plugin {
 		this.registerView(VIEW_TYPE, (leaf: WorkspaceLeaf) => new NotebookView(leaf, this));
 		this.registerExtensions([FILE_EXT], VIEW_TYPE);
 		this.openNotesAsNotebooks();
+		this.markNotebooksInSwitcher();
 		this.registerMarkdownCodeBlockProcessor(PROPERTY, (source, el, ctx) => {
 			ctx.addChild(new Embed(el, this, source, ctx.sourcePath));
 		});
@@ -307,6 +309,53 @@ export default class FoolscapPlugin extends Plugin {
 		});
 	}
 
+	/**
+	 * A notebook's row in the quick switcher carries the notebook's icon, so it can be told
+	 * from a note of the same name. The switcher is the app's own and gives a plugin no way
+	 * in, so its drawing of a row is wrapped; if the app changes underneath, the icon is
+	 * lost and nothing else.
+	 */
+	private markNotebooksInSwitcher(): void {
+		type Row = { type?: unknown; file?: unknown } | null;
+		type Drawn = (this: unknown, row: Row, el: HTMLElement) => unknown;
+		const isNotebook = (path: string): boolean => this.isNotebook(path);
+		const mark = (row: Row, el: HTMLElement): void => {
+			if (!row || (row.type !== 'file' && row.type !== 'alias') || !(row.file instanceof TFile)) return;
+			if (row.file.extension !== 'md' || !isNotebook(row.file.path)) return;
+			const aux = el.querySelector('.suggestion-aux');
+			if (!aux) return;
+			// A plain file's row has an empty place for a mark; an alias has used its own.
+			const empty = aux.querySelector('.suggestion-flair:empty');
+			const flair = empty instanceof HTMLElement ? empty : aux.createSpan({ cls: 'suggestion-flair' });
+			flair.addClass('foolscap-switcher-mark');
+			setIcon(flair, 'notebook-pen');
+			flair.setAttribute('aria-label', 'Notebook');
+		};
+		try {
+			const plugins = (this.app as unknown as { internalPlugins?: { getPluginById?: (id: string) => unknown } }).internalPlugins;
+			const switcher = plugins?.getPluginById?.('switcher') as { instance?: { QuickSwitcherModal?: { prototype?: { renderSuggestion?: unknown } } } } | undefined;
+			const proto = switcher?.instance?.QuickSwitcherModal?.prototype;
+			if (!proto || typeof proto.renderSuggestion !== 'function') return;
+			this.register(
+				around(proto as { renderSuggestion: Drawn }, {
+					renderSuggestion(next) {
+						return function (this: unknown, row: Row, el: HTMLElement) {
+							const out = next.call(this, row, el);
+							try {
+								mark(row, el);
+							} catch {
+								// The row is drawn; it only goes without its mark.
+							}
+							return out;
+						};
+					},
+				}),
+			);
+		} catch {
+			// No switcher to mark.
+		}
+	}
+
 	private openAsNotebook(leaf: WorkspaceLeaf, file: TFile): void {
 		this.asMarkdown.delete(leaf);
 		void leaf.setViewState({ type: VIEW_TYPE, state: { file: file.path }, active: true });
@@ -353,6 +402,30 @@ export default class FoolscapPlugin extends Plugin {
 			window.localStorage.setItem(this.placesKey(), JSON.stringify(places));
 		} catch {
 			// Storage full or refused: the workspace still keeps the place of open panes.
+		}
+	}
+
+	/**
+	 * How wide the page last stood whole on this device, css px, for each way up the screen
+	 * has been. Kept in this device's storage, like the places: an iPad and a desktop differ.
+	 */
+	private wholeWidth(turn: string): number {
+		try {
+			const data = JSON.parse(window.localStorage.getItem(WIDTHS) ?? '{}') as Record<string, unknown> | null;
+			const px = data?.[turn];
+			return typeof px === 'number' && px > 0 ? px : 0;
+		} catch {
+			return 0;
+		}
+	}
+
+	private setWholeWidth(turn: string, px: number): void {
+		try {
+			const data = (JSON.parse(window.localStorage.getItem(WIDTHS) ?? '{}') ?? {}) as Record<string, unknown>;
+			data[turn] = px;
+			window.localStorage.setItem(WIDTHS, JSON.stringify(data));
+		} catch {
+			// Storage full or refused: a notebook opened in a narrow pane starts at the whole width.
 		}
 	}
 
@@ -462,6 +535,8 @@ export default class FoolscapPlugin extends Plugin {
 			},
 			full: { on: () => this.full, set: (on) => this.setFull(on) },
 			dim: () => this.settings.dimButton,
+			zoom: () => ({ pinch: this.settings.pinchAlways, keep: this.settings.keepSize }),
+			wholeWidth: { get: (turn) => this.wholeWidth(turn), set: (turn, px) => this.setWholeWidth(turn, px) },
 			// Every iPad without a home button has corners of about this radius; the app cannot ask. One with a button has square corners and gets a slightly rounded mark.
 			corner: () => (Platform.isIosApp && Platform.isTablet ? 18 : 0),
 			nameBookmark: (name) => nameBookmark(this.app, name),

@@ -19,6 +19,7 @@ const ICONS: Record<string, string[]> = {
 	'sliders-horizontal': ['M21 4h-7', 'M10 4H3', 'M21 12h-9', 'M8 12H3', 'M21 20h-5', 'M12 20H3', 'M14 2v4', 'M8 10v4', 'M16 18v4'],
 	highlighter: ['m9 11-6 6v3h9l3-3', 'm22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4'],
 	map: ['M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z', 'M9 3v15', 'M15 6v15'],
+	'zoom-out': ['M11 3a8 8 0 1 0 0 16 8 8 0 0 0 0-16z', 'm21 21-4.3-4.3', 'M8 11h6'],
 	'zoom-in': ['M11 3a8 8 0 1 0 0 16 8 8 0 0 0 0-16z', 'm21 21-4.3-4.3', 'M11 8v6', 'M8 11h6'],
 	info: ['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z', 'M12 16v-4', 'M12 8h.01'],
 	lasso: ['M7 22a5 5 0 0 1-2-4', 'M3.3 14A6.8 6.8 0 0 1 2 10c0-4.4 4.5-8 10-8s10 3.6 10 8-4.5 8-10 8a12 12 0 0 1-5-1', 'M5 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4z'],
@@ -44,6 +45,7 @@ const ICONS: Record<string, string[]> = {
 	'link-2': ['M9 17H7A5 5 0 0 1 7 7h2', 'M15 7h2a5 5 0 1 1 0 10h-2', 'M8 12h8'],
 	bookmark: ['m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z'],
 	'eye-off': ['M9.9 5.1A10.4 10.4 0 0 1 12 5c7 0 10 7 10 7a13.2 13.2 0 0 1-1.7 2.7', 'M6.6 6.6A13.5 13.5 0 0 0 2 12s3 7 10 7a9.7 9.7 0 0 0 5.4-1.6', 'm2 2 20 20', 'M14.1 14.1a3 3 0 0 1-4.2-4.2'],
+	dices: ['M4 10h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z', 'm17.92 14 3.5-3.5a2.24 2.24 0 0 0 0-3l-5-4.92a2.24 2.24 0 0 0-3 0L10 6', 'M6 18h.01', 'M10 14h.01', 'M15 6h.01', 'M18 9h.01'],
 	'notepad-text': ['M8 2v4', 'M12 2v4', 'M16 2v4', 'M6 4h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', 'M8 10h6', 'M8 14h8', 'M8 18h5'],
 };
 
@@ -76,6 +78,9 @@ let saves = 0;
 const opened: string[] = [];
 let clip: Clip | null = null;
 let nextInsert: string | null = null;
+/** What the settings would say of zooming: ?pinch=1 and ?keep=1, or set from a check. */
+const zooms = { pinch: q.get('pinch') === '1', keep: q.get('keep') === '1' };
+const wholeWidths: Record<string, number> = {};
 let alerting = false;
 const alerts: string[] = [];
 const extracted: Notebook[] = [];
@@ -188,6 +193,9 @@ const host: SurfaceHost = {
 	},
 	scrolled: () => void rests.push(surface.scrollY),
 	dim: () => q.get('dim') === '1',
+	// Both off unless asked for, so the older checks see the page as it was.
+	zoom: () => ({ pinch: zooms.pinch, keep: zooms.keep }),
+	wholeWidth: { get: (turn) => wholeWidths[turn] ?? 0, set: (turn, px) => void (wholeWidths[turn] = px) },
 	corner: () => Number(q.get('corner') ?? 0),
 	nameBookmark: () => Promise.resolve(nextName),
 	bookmarkLink: (id) => `[[Harness#^${id}]]`,
@@ -303,6 +311,8 @@ function pen(kind: 'hover' | 'down' | 'move' | 'up' | 'cancel', flat: number[], 
 }
 
 Object.assign(window, {
+	zooms,
+	wholeWidths,
 	foolscap: {
 		surface,
 		pen,

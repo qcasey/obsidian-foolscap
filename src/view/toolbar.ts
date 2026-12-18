@@ -2,7 +2,7 @@
 // page, or sits in the app's own title bar, out of the way of the margins.
 
 import { button, el, setDisabled, svgIcon } from './dom';
-import { Palette } from './favorites';
+import { Palette, Ring } from './favorites';
 import type { Tool, ToolbarPlace } from './host';
 import { PEN_ICONS } from './icons';
 import {
@@ -37,6 +37,7 @@ export class Toolbar {
 	private readonly pageBtn: HTMLElement;
 	private readonly overviewBtn: HTMLElement;
 	private readonly zoomBtn: HTMLElement;
+	private shownAlways: boolean | null = null;
 	private readonly fullBtn: HTMLElement | null = null;
 	private readonly leaveFull: HTMLElement | null = null;
 	private shownFull: boolean | null = null;
@@ -48,6 +49,7 @@ export class Toolbar {
 	private place: ToolbarPlace = 'left';
 	/** The favourite pens floating over the page, when they are asked for */
 	private readonly palette: Palette;
+	private readonly ring: Ring;
 
 	constructor(
 		private readonly root: HTMLElement,
@@ -88,8 +90,8 @@ export class Toolbar {
 			host.toolsChanged();
 		});
 		host.icon(this.overviewBtn, 'map');
-		this.zoomBtn = this.button('Pinch to zoom', () => surface.setPinch(!surface.pinch));
-		host.icon(this.zoomBtn, 'zoom-in');
+		// Where two fingers always zoom there is nothing to allow: the button brings the whole width back.
+		this.zoomBtn = this.button('Pinch to zoom', () => (surface.zooms.pinch ? surface.fitWidth() : surface.setPinch(!surface.pinch)));
 		const full = host.full;
 		if (full) {
 			this.fullBtn = this.button('Full screen', () => full.set(!full.on()));
@@ -116,6 +118,7 @@ export class Toolbar {
 		host.icon(this.alertBtn, 'alert-triangle');
 
 		this.palette = new Palette(root, host);
+		this.ring = new Ring(root, host);
 
 		// A tap anywhere that is not the toolbar or its popover puts the popover away.
 		root.addEventListener('pointerdown', this.onRootDown, true);
@@ -161,7 +164,14 @@ export class Toolbar {
 		}
 		for (const kind of Object.keys(this.toolBtns) as Tool[]) this.toolBtns[kind].classList.toggle('is-active', t.tool === kind);
 		this.overviewBtn.classList.toggle('is-on', t.overview);
-		this.zoomBtn.classList.toggle('is-on', this.surface.pinch);
+		const always = this.surface.zooms.pinch;
+		if (always !== this.shownAlways) {
+			this.shownAlways = always;
+			this.zoomBtn.replaceChildren();
+			this.surface.host.icon(this.zoomBtn, always ? 'zoom-out' : 'zoom-in');
+			this.zoomBtn.setAttribute('aria-label', always ? 'Whole page width' : 'Pinch to zoom');
+		}
+		this.zoomBtn.classList.toggle('is-on', always ? this.surface.zoomLevel > 1 : this.surface.pinch);
 		const full = this.surface.host.full?.on() ?? false;
 		if (this.fullBtn && full !== this.shownFull) {
 			this.shownFull = full;
@@ -176,6 +186,7 @@ export class Toolbar {
 		this.favBtn.classList.toggle('is-on', t.palette);
 		this.dimBtn.hidden = !this.surface.host.dim?.();
 		this.palette.refresh();
+		this.ring.refresh();
 		const alert = this.surface.host.alert?.() ?? null;
 		this.alertBtn.hidden = !alert;
 		if (alert) this.alertBtn.setAttribute('aria-label', alert.label);
@@ -246,6 +257,7 @@ export class Toolbar {
 		this.root.removeEventListener('pointerdown', this.onRootDown, true);
 		this.closePopover();
 		this.palette.destroy();
+		this.ring.destroy();
 		this.bar.remove();
 	}
 }

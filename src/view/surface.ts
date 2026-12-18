@@ -18,6 +18,7 @@ import { bracketSide, copyCard, copyStroke, inside, lassoed, polyBox, rotateStro
 import { boxIsEmpty, emptyBox, joinBox, nibsBox, StrokePainter, strokePath, Sweep, type Box, type Nib } from '../ink/painter';
 import { HIGHLIGHTER, nibAngleHeld, PENS, type PenDef } from '../ink/pens';
 import { Q, Shaper } from '../ink/shaper';
+import { Hold, holdOf, tipOffset } from '../ink/tip';
 import {
 	boxOf,
 	CARD_MIN_W,
@@ -45,10 +46,11 @@ import { DOT_OPACITY, selectTool, TAIL_WAIT, type Inserted, type InsertKind, typ
 import { Hud } from './hud';
 import { openCompare, type Take } from './compare';
 import { openInfo, type InfoKey } from './info';
-import { BAND_H, BANDS_PER_PAGE, PAGE_H, PAGE_W, PageLayout, ZOOM_MAX } from './layout';
+import { BAND_H, BANDS_PER_PAGE, PAGE_H, PAGE_W, PageLayout, ZOOM_MAX, zoomForWidth } from './layout';
 import { Overview } from './overview';
 import { arrived, timed } from './stalls';
 import { EMBED_PAD } from './static';
+import { openTip } from './tip';
 import { Toolbar } from './toolbar';
 
 interface Tile {
@@ -217,6 +219,8 @@ interface LiveZoom {
 	spread: number;
 	/** The limit it is pressed against, as last announced */
 	edge: string;
+	/** Two fingers that have only slid the page so far: no zoom until they spread or close in earnest. */
+	sliding: boolean;
 }
 
 /** A contact wider than this (css px radius) is a resting hand, not a fingertip. */
@@ -236,6 +240,10 @@ const DOUBLE_TAP = 450;
 /** Taps of a finger this close together, ms and css px, are one after another: three dim the screen */
 const TAP_GAP = 400;
 const TAP_REACH = 44;
+const NO_SHIFT: readonly [number, number] = [0, 0];
+const NO_ZOOMS = { pinch: false, keep: false };
+/** How far two fingers may spread or close, as a share of their spread (natural log), and still only be sliding the page. A guess. */
+const SLIDE_SLACK = 0.08;
 /** Paper kept around lifted ink so its antialiased edge is not clipped, mm */
 const FLOAT_PAD = 0.5;
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -252,8 +260,14 @@ export class Surface {
 	readonly root: HTMLElement;
 	readonly layout = new PageLayout();
 	notebook: Notebook = emptyNotebook(DEFAULT_PAGE);
-	/** Pinch (or ctrl-scroll) zooms the page. Off by default so a stray pinch cannot. */
+	/** Pinch (or ctrl-scroll) zooms the page: the toolbar's switch, used where the settings do not have two fingers always zoom. */
 	pinch = false;
+	/** The page's width as last laid out, css px: what a narrower pane keeps to. 0 before the first layout. */
+	private wantW = 0;
+	/** Which way up the screen was at the last layout */
+	private turned = '';
+	/** Has the page been given its first size in a pane? */
+	private sized = false;
 
 	private readonly scroller: HTMLElement;
 	private readonly column: HTMLElement;
@@ -284,6 +298,8 @@ export class Surface {
 	private fineness = new Map<string, Fineness>();
 	/** Which way the pencil's barrel leans, steadied: a unit vector on the screen, and when it was last told */
 	private lean: { x: number; y: number; at: number } | null = null;
+	/** How the pencil was last held while it was on the page: what the line is moved by, if it is set to move with the lean */
+	private readonly hold = new Hold();
 	/** When the page under a hovering pencil was last looked over, ms */
 	private readiedAt = 0;
 	/** Squares of the page copied ahead of a stroke, by the key a stroke would file them under */
@@ -299,6 +315,8 @@ export class Surface {
 	private dpr = 1;
 	private rawDpr = 1;
 	private pendingScroll: number | null = null;
+	/** Where the view was the last time it was seen to move, mm down the notebook: its place once it is hidden or taken out of the page */
+	private place = 0;
 	/** Painter sub-step, mm */
 	private step = 0.1;
 	private undoStack: Step[][] = [];
@@ -426,7 +444,9 @@ export class Surface {
 		this.redoStack = [];
 		this.bands = BANDS_PER_PAGE;
 		this.scroller.scrollTop = 0;
+		this.place = 0;
 		this.pendingScroll = null;
+		this.openSize(this.scroller.clientWidth);
 		this.rebuild();
 		this.inkVisible();
 		this.toolbar.refresh();
@@ -450,6 +470,9 @@ export class Surface {
 	refreshTools(): void {
 		const tools = this.host.tools;
 		if (tools.tool !== 'select') this.deselect();
+		if (tools.tool === 'eraser') this.eraseInstead();
+		// Two fingers no longer zoom and the button is off: a page left zoomed would have no way back.
+		if (!this.pinches && !this.zooms.keep && this.zoom !== 1 && this.paneWidth) this.fitWidth();
 		this.root.dataset.tool = tools.tool;
 		this.root.dataset.edge = this.notebook.page.edge;
 		this.toolbar.refresh();
@@ -505,17 +528,46 @@ export class Surface {
 	/** Allow or forbid zooming. Turning it off goes back to the whole page width. */
 	setPinch(on: boolean): void {
 		this.pinch = on;
-		if (!on && this.zoom !== 1) {
-			const r = this.scroller.getBoundingClientRect();
-			this.zoomTo(1, r.left + r.width / 2, r.top + r.height / 3);
-		}
+		if (!on) this.fitWidth();
 		this.toolbar.refresh();
+	}
+
+	/** Show the whole width of the page. */
+	fitWidth(): void {
+		if (this.zoom === 1) return;
+		const r = this.scroller.getBoundingClientRect();
+		this.zoomTo(1, r.left + r.width / 2, r.top + r.height / 3);
+		this.toolbar.refresh();
+	}
+
+	/** What the settings say of zooming. */
+	get zooms(): { pinch: boolean; keep: boolean } {
+		return this.host.zoom?.() ?? NO_ZOOMS;
+	}
+
+	/** Do two fingers zoom the page just now? */
+	private get pinches(): boolean {
+		return this.pinch || this.zooms.pinch;
+	}
+
+	/** Which way up the screen is, as far as the browser says: a turn of the screen is not a narrower pane. */
+	private turn(): string {
+		// An iPad older than iPadOS 16.4 does not say; there a turn counts as a change of width.
+		const angle = this.win.screen?.orientation?.angle ?? 0;
+		return String(Math.abs(angle) % 180);
 	}
 
 	/** Explain a pen setting, with a demonstration. */
 	showInfo(key: InfoKey): void {
 		this.closeInfo?.();
 		this.closeInfo = openInfo(this.root, this.host, key);
+	}
+
+	/** Set where the line goes relative to the pencil's tip, with a square to try it in. */
+	showTip(): void {
+		this.closeInfo?.();
+		this.toolbar.closePopover();
+		this.closeInfo = openTip(this.root, this.host, this.layout.sx, this.look.dark);
 	}
 
 	/** Draw the last thing written again, with each way of steadying it, to compare. */
@@ -554,7 +606,10 @@ export class Surface {
 	/** Where the top of the viewport is, in mm down the notebook. */
 	get scrollY(): number {
 		// Before the first layout the place is the one waiting to be put back, not the top.
-		return this.paneWidth ? this.anchor() : (this.pendingScroll ?? 0);
+		if (!this.paneWidth) return this.pendingScroll ?? 0;
+		// Out of the page (its tab is being closed) or hidden, the view has no place of its own to read: it reads as the top.
+		// The place it was last seen at stands.
+		return this.scroller.clientHeight ? this.anchor() : this.place;
 	}
 
 	set scrollY(mm: number) {
@@ -630,8 +685,37 @@ export class Surface {
 		}
 		const anchor = this.paneWidth ? this.anchor() : (this.pendingScroll ?? 0);
 		this.pendingScroll = null;
+		this.keepSize(w);
 		this.rebuild();
 		this.restore(anchor);
+	}
+
+	/**
+	 * The pane has a new width. Where the settings ask, the writing keeps its size: a narrower
+	 * pane shows part of the page, to be slid across, and a pane wide enough shows it whole
+	 * again. A notebook newly opened starts at the width the page last stood whole on this
+	 * device. Turning the screen is left as it was: the page keeps its zoom, not its width.
+	 */
+	private keepSize(w: number): void {
+		if (!this.sized) {
+			this.openSize(w);
+			return;
+		}
+		const turn = this.turn();
+		const turnedNow = turn !== this.turned;
+		this.turned = turn;
+		if (!this.zooms.keep || turnedNow || !this.wantW) return;
+		this.zoom = zoomForWidth(this.wantW, w, this.notebook.page.layout === 'pages');
+	}
+
+	/** The first time the page is laid out in a pane: start at the width it last stood whole on this device, if this pane is narrower. */
+	private openSize(w: number): void {
+		if (this.sized || !w) return;
+		this.sized = true;
+		this.turned = this.turn();
+		if (!this.zooms.keep) return;
+		const want = this.host.wholeWidth?.get(this.turned) ?? 0;
+		if (want > 0) this.zoom = zoomForWidth(want, w, this.notebook.page.layout === 'pages');
 	}
 
 	/** Throw away every tile and lay the notebook out again for the current pane, zoom, paper and theme. */
@@ -659,6 +743,11 @@ export class Surface {
 		this.root.classList.toggle('is-zoomed', L.zoom > 1);
 		this.root.style.setProperty('--foolscap-paper', this.look.fill);
 		this.column.style.width = `${L.width}px`;
+		if (w) {
+			this.wantW = L.width;
+			const whole = this.host.wholeWidth;
+			if (whole && L.zoom === 1 && this.zooms.keep && whole.get(this.turned) !== L.width) whole.set(this.turned, L.width);
+		}
 		this.bands = Math.max(this.bands, this.inkBands());
 		this.sizeColumn();
 		this.syncTiles();
@@ -1166,7 +1255,76 @@ export class Surface {
 		}
 	}
 
+	/**
+	 * The eraser was chosen while the pen was down and writing: a squeeze that took a moment
+	 * to arrive, and a hand that had already begun to rub. The pen stops writing there and
+	 * erases from here on, without having to be lifted. What it wrote since it came down was
+	 * meant as rubbing, so that stroke is taken off the page and the eraser is run over where
+	 * it went. Nothing is lost by it: the stroke is kept as a step of its own, so undoing once
+	 * brings back what was rubbed out and the stroke with it, and once more takes the stroke away.
+	 */
+	private eraseInstead(): void {
+		const was = this.gesture;
+		if (!was || was.erase || was.aux || !was.shaper) return;
+		const strokes = this.notebook.strokes;
+		const before = strokes.length;
+		this.endGesture('finish');
+		const g: Gesture = {
+			pointerId: was.pointerId,
+			erase: true,
+			left: was.left,
+			top: was.top,
+			stale: true,
+			page: was.page,
+			box: emptyBox(),
+			color: '',
+			nib: { aspect: 1, angle: 0 },
+			highlight: false,
+			steps: [],
+			ex: was.shaper.rawX,
+			ey: was.shaper.rawY,
+			tip: null,
+			cells: new Map(),
+			shifted: false,
+		};
+		this.gesture = g;
+		const stroke = strokes.length > before ? strokes[strokes.length - 1] : undefined;
+		if (!stroke) return;
+		this.perform(g.steps, { kind: 'stroke', add: false, stroke, index: strokes.length - 1 });
+		// Along the line it drew, at the spacing the eraser itself steps at.
+		const pts = stroke.pts;
+		const gap = this.host.tools.eraser * 0.5;
+		g.ex = (pts[0] as number) / Q;
+		g.ey = (pts[1] as number) / Q;
+		const r = this.host.tools.eraser;
+		this.eraseAt(g, g.ex, g.ey, r);
+		for (let i = 3; i + 2 < pts.length; i += 3) {
+			const x = (pts[i] as number) / Q;
+			const y = (pts[i + 1] as number) / Q;
+			if (i + 5 < pts.length && Math.hypot(x - g.ex, y - g.ey) < gap) continue;
+			this.eraseAt(g, x, y, r);
+			g.ex = x;
+			g.ey = y;
+		}
+		this.flush();
+	}
+
 	// ---------------------------------------------------------------- input
+
+	/**
+	 * How far from the reported tip the line is to go, css px (experimental, see ink/tip.ts).
+	 * Nothing, and no work, unless it has been set; and only ever for a pencil.
+	 */
+	private tipShift(e: PointerEvent): readonly [number, number] {
+		const tip = this.host.tools.tip;
+		if (e.pointerType !== 'pen' || (!tip.x && !tip.y && !tip.lean)) return NO_SHIFT;
+		// A hovering pencil does not say how it is held, or says upright: only one on the glass is believed.
+		if (tip.lean && (e.pressure > 0 || (e.buttons & 1) !== 0)) {
+			const held = holdOf(e);
+			if (held) this.hold.take(held[0], held[1], e.timeStamp);
+		}
+		return tipOffset(tip, this.hold);
+	}
 
 	private measure(g: Gesture): void {
 		const c = this.column.getBoundingClientRect();
@@ -1221,7 +1379,9 @@ export class Surface {
 		};
 		this.measure(g);
 		const L = this.layout;
-		const y = L.toDoc(e.clientY - g.top);
+		// The lasso and the space tool go by where the pencil says it is.
+		const [ox, oy] = !g.erase && (tools.tool === 'select' || tools.tool === 'space') ? NO_SHIFT : this.tipShift(e);
+		const y = L.toDoc(e.clientY + oy - g.top);
 		if (y === null) return; // between sheets
 		if (L.paged) g.page = Math.floor(y / PAGE_H);
 
@@ -1234,7 +1394,7 @@ export class Surface {
 		this.gesture = g;
 
 		if (g.erase) {
-			g.ex = (e.clientX - g.left) / L.sx;
+			g.ex = (e.clientX + ox - g.left) / L.sx;
 			g.ey = y;
 		} else if (tools.tool === 'select' || tools.tool === 'space') {
 			this.auxStart(g, clamp((e.clientX - g.left) / L.sx, 0, PAGE_W), y);
@@ -1334,6 +1494,7 @@ export class Surface {
 
 	private readonly onScroll = (): void => {
 		if (this.gesture) this.gesture.stale = true;
+		if (this.scroller.clientHeight) this.place = this.anchor();
 		this.tap = null;
 		this.dot.classList.remove('is-visible');
 		this.placeActions();
@@ -1396,7 +1557,7 @@ export class Surface {
 			e.preventDefault();
 			return;
 		}
-		if (this.pinch && e.touches.length === 2) {
+		if (this.pinches && e.touches.length === 2) {
 			// Two fingers with zoom allowed: take the gesture from the browser.
 			e.preventDefault();
 			this.pinchStart(e);
@@ -1405,7 +1566,7 @@ export class Surface {
 
 	private readonly onWheel = (e: WheelEvent): void => {
 		// A trackpad pinch arrives as a wheel event with ctrl held.
-		if (!this.pinch || !e.ctrlKey) return;
+		if (!this.pinches || !e.ctrlKey) return;
 		e.preventDefault();
 		if (!this.live) this.zoomStart(e.clientX, e.clientY, 0);
 		const z = this.live;
@@ -1425,22 +1586,23 @@ export class Surface {
 		if (parent.pointerType === 'pen') arrived((samples[0] ?? parent).timeStamp, started, false);
 		if (g.stale) this.measure(g);
 		const L = this.layout;
+		const [ox, oy] = g.aux ? NO_SHIFT : this.tipShift(parent);
 
 		if (g.aux) {
 			this.auxMove(g, g.aux, parent);
 		} else if (g.erase) {
 			for (const s of samples) {
-				const y = L.toDoc(s.clientY - g.top, g.page);
-				if (y !== null) this.eraseTo(g, (s.clientX - g.left) / L.sx, y);
+				const y = L.toDoc(s.clientY + oy - g.top, g.page);
+				if (y !== null) this.eraseTo(g, (s.clientX + ox - g.left) / L.sx, y);
 			}
-			this.showCursor(parent.clientX, parent.clientY);
+			this.showCursor(parent.clientX + ox, parent.clientY + oy);
 		} else if (g.shaper && g.painter) {
 			const before = g.painter.count;
 			const out = g.shaper.out;
 			const fine = this.fine(parent.pointerType);
 			for (const s of samples) {
-				const x = clamp((s.clientX - g.left) / L.sx, 0, PAGE_W);
-				const y = L.toDoc(s.clientY - g.top, g.page) ?? 0;
+				const x = clamp((s.clientX + ox - g.left) / L.sx, 0, PAGE_W);
+				const y = L.toDoc(s.clientY + oy - g.top, g.page) ?? 0;
 				// Some browsers report a pressed pen at zero force for its first sample.
 				const p = g.highlight ? 1 : s.pressure > 0 ? s.pressure : 0.02;
 				// A batch of samples handed over a second time: nothing in it is new.
@@ -1471,10 +1633,10 @@ export class Surface {
 				if (device) {
 					const ahead = g.ahead as number[];
 					for (const p of guess) {
-						const y = L.toDoc(p.clientY - g.top, g.page);
+						const y = L.toDoc(p.clientY + oy - g.top, g.page);
 						const ms = p.timeStamp - from;
 						if (y === null || (timed && (!(ms > 0) || ms > tools.lead))) continue;
-						ahead.push(clamp((p.clientX - g.left) / L.sx, 0, PAGE_W), y, ms);
+						ahead.push(clamp((p.clientX + ox - g.left) / L.sx, 0, PAGE_W), y, ms);
 					}
 				}
 				this.hud?.guessed(guess.length, timed ? (guess[guess.length - 1] as PointerEvent).timeStamp - from : null);
@@ -1671,6 +1833,7 @@ export class Surface {
 			cy,
 			spread,
 			edge: '',
+			sliding: spread > 0 && this.zooms.pinch,
 		};
 	}
 
@@ -1689,6 +1852,8 @@ export class Surface {
 		this.column.style.removeProperty('--foolscap-live');
 		// Close enough to the whole page is the whole page.
 		const fit = z.to < 1.04;
+		// Two fingers that only slid the page have already scrolled it: there is nothing to redraw.
+		if (z.sliding) return;
 		if (fit && z.from > 1 && z.edge !== 'Fit') this.toast('Fit');
 		this.zoomTo(fit ? 1 : z.to, z.cx, z.cy, z.docX, z.docY);
 	}
@@ -1740,9 +1905,27 @@ export class Surface {
 			return;
 		}
 		// Spreading zooms; moving both fingers together slides the page along with them.
-		z.cx = (a.clientX + b.clientX) / 2;
-		z.cy = (a.clientY + b.clientY) / 2;
-		this.zoomAim(z, (z.from * Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)) / z.spread);
+		const cx = (a.clientX + b.clientX) / 2;
+		const cy = (a.clientY + b.clientY) / 2;
+		const spread = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+		if (z.sliding) {
+			// Where two fingers always zoom, they are far more often sliding the page, or resting on it.
+			// Until they spread or close by more than SLIDE_SLACK the page only scrolls under them.
+			if (Math.abs(Math.log(spread / z.spread)) < SLIDE_SLACK) {
+				this.scroller.scrollLeft -= cx - z.cx;
+				this.scroller.scrollTop -= cy - z.cy;
+				z.cx = cx;
+				z.cy = cy;
+				return;
+			}
+			// In earnest: the zoom starts from here, with the page as it now lies.
+			this.zoomStart(cx, cy, spread);
+			if (this.live) this.live.sliding = false;
+			return;
+		}
+		z.cx = cx;
+		z.cy = cy;
+		this.zoomAim(z, (z.from * spread) / z.spread);
 		this.zoomPreview();
 	}
 
@@ -2853,8 +3036,10 @@ export class Surface {
 		const turning = e.pointerType === 'pen' && tools.tool === 'pen' && tools.nibTurns && PENS[tools.pen].aspect <= 0.995;
 		this.hud?.sample(e, turning ? this.nibAngle(PENS[tools.pen]) : undefined);
 		if (e.pointerType === 'pen' && e.target !== this.scroller) this.ready(e);
+		// The dot and the eraser's circle go where the line or the rubbing would: moved as they are, by the hold of the stroke before.
+		const [ox, oy] = this.tipShift(e);
 		if (tools.tool === 'eraser') {
-			this.showCursor(e.clientX, e.clientY);
+			this.showCursor(e.clientX + ox, e.clientY + oy);
 			return;
 		}
 		if (e.pointerType !== 'pen' && !(e.pointerType === 'mouse' && this.tagsStylus)) return;
@@ -2880,7 +3065,7 @@ export class Surface {
 		dot.style.opacity = String(opacity);
 		dot.style.background = inkColor(marking ? tools.highlighter.color : tools.color, marking ? false : this.look.dark);
 		const angle = marking ? nib.angle : this.nibAngle(PENS[tools.pen]);
-		dot.style.transform = `translate(${e.clientX - r.left - long / 2}px, ${e.clientY - r.top - short / 2}px) rotate(${-angle}deg)`;
+		dot.style.transform = `translate(${e.clientX + ox - r.left - long / 2}px, ${e.clientY + oy - r.top - short / 2}px) rotate(${-angle}deg)`;
 		dot.classList.add('is-visible');
 	}
 
@@ -2899,6 +3084,7 @@ export class Surface {
 		}
 		this.grow();
 		this.scroller.scrollTop = mm > 0 ? Math.round(this.layout.toCss(mm)) : 0;
+		this.place = Math.max(0, mm);
 		this.syncTiles();
 		this.inkVisible();
 		this.overview?.sync();

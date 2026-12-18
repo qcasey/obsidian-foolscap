@@ -30,6 +30,10 @@ export interface FoolscapSettings extends ReaderSettings {
 	toolbarFull: ToolbarPlace;
 	/** Put a button in the toolbar that dims the screen */
 	dimButton: boolean;
+	/** Two fingers always zoom the page, with no button to allow it first */
+	pinchAlways: boolean;
+	/** A pane made narrower keeps the writing its size and shows part of the page */
+	keepSize: boolean;
 	/** Read changed pages on their own once the pen has rested, rather than only on command */
 	autoRead: boolean;
 	/** Show a warning sign in the toolbar of a notebook that is nearing the size a sync service will take */
@@ -66,6 +70,8 @@ export function normalizeSettings(raw: unknown): FoolscapSettings {
 		// Until one is chosen, full screen keeps the bar where it floats already, or at the left if it lives in the title bar.
 		toolbarFull: FLOATING.includes(r.toolbarFull as ToolbarPlace) ? (r.toolbarFull as ToolbarPlace) : FLOATING.includes(r.toolbar as ToolbarPlace) ? (r.toolbar as ToolbarPlace) : 'left',
 		dimButton: r.dimButton === true,
+		pinchAlways: r.pinchAlways !== false,
+		keepSize: r.keepSize !== false,
 		autoRead: r.autoRead !== false,
 		sizeWarning: r.sizeWarning === true,
 		snoozed: normalizeSnoozed(r.snoozed),
@@ -148,6 +154,30 @@ export class FoolscapSettingTab extends PluginSettingTab {
 			.addToggle((t) =>
 				t.setValue(s.dimButton).onChange((v) => {
 					s.dimButton = v;
+					save();
+					this.plugin.refreshViews();
+				}),
+			);
+
+		new Setting(containerEl).setName('Zoom').setHeading();
+
+		new Setting(containerEl)
+			.setName('Two fingers always zoom')
+			.setDesc('Spread or pinch two fingers to zoom the page, and slide them together to move it. The zoom button in the toolbar brings back the whole width. Off: two fingers zoom only while that button is on.')
+			.addToggle((t) =>
+				t.setValue(s.pinchAlways).onChange((v) => {
+					s.pinchAlways = v;
+					save();
+					this.plugin.refreshViews();
+				}),
+			);
+
+		new Setting(containerEl)
+			.setName('Keep the size of the writing in a narrower pane')
+			.setDesc('When a notebook is given less room (another app beside it, a sidebar opened) the writing stays the size it was and part of the page is shown, to be slid across with a finger. Off: the whole width is always fitted to the pane. Turning the screen keeps the zoom, not the size, either way.')
+			.addToggle((t) =>
+				t.setValue(s.keepSize).onChange((v) => {
+					s.keepSize = v;
 					save();
 					this.plugin.refreshViews();
 				}),

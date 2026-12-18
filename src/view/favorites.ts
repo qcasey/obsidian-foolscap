@@ -1,12 +1,14 @@
 // Favourite pens away from the pen's popover: a row of large buttons that floats over
 // the page, for changing pens in one tap. A button in the toolbar shows and hides it.
 // It can be dragged anywhere in the view, and stays where it is put. Taken to the left
-// or right side it stands there as a column.
+// or right side it stands there as a column. Or, instead of the row, a ring: the pens
+// and the highlighter in a circle round a grey dot, which opens and shuts it and is the
+// only part that drags it.
 
 import { inkColor } from '../ink/colors';
 import { PENS } from '../ink/pens';
 import { button, clamp, el, svgIcon } from './dom';
-import { sameFavorite, useFavorite, type Favorite, type PalettePlace, type SurfaceHost } from './host';
+import { sameFavorite, selectTool, useFavorite, type Favorite, type PalettePlace, type SurfaceHost } from './host';
 import { PEN_ICONS } from './icons';
 
 /** What a favourite is called where there is no room to draw it: its own name, or the pen and its size. */
@@ -93,8 +95,9 @@ export class Palette {
 
 	refresh(): void {
 		const t = this.host.tools;
-		this.bar.classList.toggle('is-visible', t.palette);
-		if (!t.palette) {
+		const on = t.palette && t.paletteShape === 'row';
+		this.bar.classList.toggle('is-visible', on);
+		if (!on) {
 			this.bar.classList.remove('has-close');
 			if (this.shown) this.row.replaceChildren();
 			this.shown = '';
@@ -222,5 +225,161 @@ export class Palette {
 		if (this.press) this.win.clearTimeout(this.press.timer);
 		this.root.removeEventListener('pointerdown', this.onRootDown, true);
 		this.bar.remove();
+	}
+}
+
+/** Side of a pen in the ring, and the least the ring's radius is (to the middle of its pens), css px. The style sheet says the same. */
+const RING_ITEM = 46;
+const RING_MIN = 58;
+/** Kept between the dot and the edges of the view when the ring is shut, css px: the gap and half the dot. The style sheet says the same. */
+const RING_REACH = 26;
+
+/**
+ * The favourites in a ring: a grey dot with the pens standing round it, the first at
+ * twelve o'clock and the rest clockwise, the highlighter last. A tap on the dot shuts the
+ * ring down to the dot alone, and opens it again. Only the dot drags it. Near an edge of
+ * the view the open ring moves in far enough to be whole, and goes back when it is shut.
+ */
+export class Ring {
+	private readonly box: HTMLElement;
+	private readonly items: HTMLElement;
+	private readonly hub: HTMLElement;
+	private shown = '';
+	private press: { id: number; x: number; y: number; gx: number; gy: number; dragged: boolean; at: { x: number; y: number } | null } | null = null;
+
+	constructor(
+		private readonly root: HTMLElement,
+		private readonly host: SurfaceHost,
+	) {
+		this.box = el(root, 'div', 'foolscap-ring');
+		el(this.box, 'div', 'foolscap-ring-disc');
+		this.items = el(this.box, 'div', 'foolscap-ring-items');
+		this.hub = el(this.box, 'div', 'foolscap-ring-hub');
+		this.hub.setAttribute('role', 'button');
+		this.hub.tabIndex = 0;
+		this.hub.addEventListener('pointerdown', this.onDown);
+		this.hub.addEventListener('pointermove', this.onMove);
+		this.hub.addEventListener('pointerup', this.onUp);
+		this.hub.addEventListener('pointercancel', this.onUp);
+		this.hub.addEventListener('keydown', (e) => {
+			if (e.key !== 'Enter' && e.key !== ' ') return;
+			e.preventDefault();
+			this.toggle();
+		});
+		// A finger on the dot drags it; the page under it does not scroll.
+		this.hub.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+	}
+
+	refresh(): void {
+		const t = this.host.tools;
+		const on = t.palette && t.paletteShape === 'ring';
+		this.box.classList.toggle('is-visible', on);
+		if (!on) {
+			if (this.shown) this.items.replaceChildren();
+			this.shown = '';
+			return;
+		}
+		this.box.classList.toggle('is-open', t.ringOpen);
+		this.hub.setAttribute('aria-label', t.ringOpen ? 'Put the favorite pens away' : 'Show the favorite pens');
+		this.hub.setAttribute('aria-expanded', String(t.ringOpen));
+		if (!this.press?.dragged) this.place(t.ringAt);
+		const dark = this.host.dark();
+		// With no favourites yet there is still the pen in hand to go back to from the highlighter.
+		const pens: Favorite[] = t.favorites.length ? t.favorites : [{ pen: t.pen, color: t.color, state: t.pens[t.pen] }];
+		const sig = JSON.stringify([pens, t.highlighter.color, dark]);
+		if (sig !== this.shown) {
+			this.shown = sig;
+			this.items.replaceChildren();
+			const n = pens.length + 1;
+			// Far enough out that the pens do not touch, and never so close in that they crowd the dot.
+			const r = Math.max(RING_MIN, Math.ceil((n * (RING_ITEM + 6)) / (2 * Math.PI)));
+			this.box.style.setProperty('--foolscap-ring-r', `${r}px`);
+			const stand = (b: HTMLElement, i: number) => b.style.setProperty('--foolscap-ring-turn', `${(360 * i) / n}deg`);
+			pens.forEach((f, i) => {
+				const b = button(this.items, 'foolscap-ring-item', favoriteLabel(f), () => {
+					useFavorite(t, f);
+					this.host.toolsChanged();
+				});
+				favoriteIcon(b, f, dark);
+				stand(b, i);
+			});
+			const hl = button(this.items, 'foolscap-ring-item foolscap-ring-hl', 'Highlighter', () => {
+				selectTool(t, 'highlighter');
+				this.host.toolsChanged();
+			});
+			hl.style.setProperty('--foolscap-ring-ink', inkColor(t.highlighter.color, dark));
+			this.host.icon(hl, 'highlighter');
+			stand(hl, n - 1);
+		}
+		const at = t.tool === 'highlighter' ? pens.length : t.tool === 'pen' ? pens.findIndex((f) => sameFavorite(f, t)) : -1;
+		Array.from(this.items.children).forEach((c, i) => {
+			c.classList.toggle('is-active', i === at);
+			// Shut, the pens are not there to be tabbed to.
+			(c as HTMLElement).tabIndex = t.ringOpen ? 0 : -1;
+		});
+	}
+
+	/** Where the dot was dragged to, or, if it never was, where the style sheet has it: half-way down the right-hand side. */
+	private place(at: { x: number; y: number } | null): void {
+		this.box.classList.toggle('is-placed', !!at);
+		if (!at) return;
+		this.box.style.setProperty('--foolscap-ring-x', String(at.x));
+		this.box.style.setProperty('--foolscap-ring-y', String(at.y));
+	}
+
+	private toggle(): void {
+		const t = this.host.tools;
+		t.ringOpen = !t.ringOpen;
+		this.host.toolsChanged();
+	}
+
+	private readonly onDown = (e: PointerEvent): void => {
+		if (this.press || (e.pointerType === 'mouse' && e.button !== 0)) return;
+		e.preventDefault();
+		e.stopPropagation();
+		const r = this.hub.getBoundingClientRect();
+		this.press = { id: e.pointerId, x: e.clientX, y: e.clientY, gx: e.clientX - (r.left + r.width / 2), gy: e.clientY - (r.top + r.height / 2), dragged: false, at: null };
+		try {
+			this.hub.setPointerCapture(e.pointerId);
+		} catch {
+			// Not a live pointer; it still works while the pointer stays over the dot.
+		}
+	};
+
+	private readonly onMove = (e: PointerEvent): void => {
+		const p = this.press;
+		if (!p || e.pointerId !== p.id) return;
+		if (!p.dragged) {
+			if (Math.hypot(e.clientX - p.x, e.clientY - p.y) <= SLOP) return;
+			p.dragged = true;
+			this.box.classList.add('is-dragging');
+		}
+		e.preventDefault();
+		// How far across and down the dot is, of as far as it can go.
+		const root = this.root.getBoundingClientRect();
+		const across = root.width - 2 * RING_REACH;
+		const down = root.height - 2 * RING_REACH;
+		p.at = {
+			x: across > 0 ? clamp((e.clientX - p.gx - root.left - RING_REACH) / across, 0, 1) : 0.5,
+			y: down > 0 ? clamp((e.clientY - p.gy - root.top - RING_REACH) / down, 0, 1) : 0.5,
+		};
+		this.place(p.at);
+	};
+
+	private readonly onUp = (e: PointerEvent): void => {
+		const p = this.press;
+		if (!p || e.pointerId !== p.id) return;
+		this.press = null;
+		this.box.classList.remove('is-dragging');
+		if (p.dragged) {
+			if (p.at) {
+				this.host.tools.ringAt = { x: Number(p.at.x.toFixed(4)), y: Number(p.at.y.toFixed(4)) };
+				this.host.toolsChanged();
+			}
+		} else if (e.type === 'pointerup') this.toggle();
+	};
+
+	destroy(): void {
+		this.box.remove();
 	}
 }

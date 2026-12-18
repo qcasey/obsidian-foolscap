@@ -1482,3 +1482,163 @@ test('the floating favourites are off until asked for and keep their place; the 
 	assert.equal(normalizePage(old, { ...DEFAULT_PAGE, edge: 'line' }).edge, 'line');
 	assert.equal(normalizePage({ ...old, edge: 'neon' }).edge, 'off');
 });
+
+import { Hold, holdOf, normalizeTip, NO_SHIFT, TIP_MAX, tipOffset } from '../src/ink/tip';
+import { tryingNow, tryVariant, variantBase, variantsOf } from '../src/view/variants';
+
+test('the tip is not shifted unless asked, a fixed shift is the same however the pencil is held, and a shift with the lean grows as it is laid flatter', () => {
+	const hold = new Hold();
+	// Leaning towards the lower right, the ordinary right-handed hold, half-way down.
+	hold.take(Math.PI / 4, Math.PI / 4, 1000);
+	assert.deepEqual(tipOffset(NO_SHIFT, hold), [0, 0], 'nothing set: the line is where the pencil says');
+	assert.deepEqual(tipOffset(normalizeTip(undefined), hold), [0, 0]);
+	assert.deepEqual(tipOffset({ x: -1.5, y: -1.5, lean: 0 }, hold), [-1.5, -1.5]);
+	assert.deepEqual(tipOffset({ x: -1.5, y: -1.5, lean: 0 }, null), [-1.5, -1.5]);
+
+	// With the lean: away from the barrel, so up and to the left for that hold, and by cos 45° of the setting.
+	const [x, y] = tipOffset({ x: 0, y: 0, lean: 2 }, hold);
+	assert.ok(Math.abs(x + 1) < 1e-9 && Math.abs(y + 1) < 1e-9, `${x}, ${y}`);
+	// Upright: nothing, whichever way it is said to lean.
+	const up = new Hold();
+	up.take(Math.PI / 2, 1.3, 0);
+	const [ux, uy] = tipOffset({ x: 0, y: 0, lean: 4 }, up);
+	assert.ok(Math.hypot(ux, uy) < 1e-9);
+	// Flat along the x axis: the whole of it.
+	const flat = new Hold();
+	flat.take(0, 0, 0);
+	assert.deepEqual(tipOffset({ x: 0.5, y: 0, lean: 3 }, flat), [-2.5, 0]);
+	// Below 0 it goes towards the barrel instead.
+	assert.deepEqual(tipOffset({ x: 0, y: 0, lean: -3 }, flat), [3, 0]);
+});
+
+test('the hold is steadied from one sample to the next, and taken as it is after a pause', () => {
+	const h = new Hold();
+	h.take(0, 0, 0);
+	assert.deepEqual([h.x, h.y], [1, 0]);
+	// A sample 8 ms on that says something else moves it only a little.
+	h.take(0, Math.PI / 2, 8);
+	assert.ok(h.x > 0.9 && h.y > 0 && h.y < 0.1, `${h.x}, ${h.y}`);
+	// Long after, the new reading stands.
+	h.take(0, Math.PI / 2, 5000);
+	assert.ok(Math.abs(h.x) < 1e-9 && Math.abs(h.y - 1) < 1e-9);
+	// Through upright there is no jump: a pencil a hair either side of straight up casts next to no shadow.
+	const a = new Hold();
+	a.take(Math.PI / 2 - 0.01, 0, 0);
+	const b = new Hold();
+	b.take(Math.PI / 2 - 0.01, Math.PI, 0);
+	assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 0.03);
+});
+
+test('how a pencil is held is read from angles or from tilts, and a saved shift is kept within bounds', () => {
+	assert.deepEqual(holdOf({ altitudeAngle: 1, azimuthAngle: 2 }), [1, 2]);
+	assert.equal(holdOf({}), null);
+	const tilted = holdOf({ tiltX: 45, tiltY: 0 });
+	assert.ok(tilted && Math.abs(tilted[0] - Math.PI / 4) < 1e-9 && Math.abs(tilted[1]) < 1e-9);
+	assert.deepEqual(holdOf({ tiltX: 0, tiltY: 0 }), [Math.PI / 2, 0]);
+	assert.deepEqual(normalizeTip({ x: 99, y: 'no', lean: -99 }), { x: TIP_MAX, y: 0, lean: -TIP_MAX });
+	assert.deepEqual(normalizeTools({ tip: { x: -1.5, y: -1.5, lean: 2 } }).tip, { x: -1.5, y: -1.5, lean: 2 });
+	assert.deepEqual(defaultTools().tip, { x: 0, y: 0, lean: 0 });
+});
+
+test('a variant of a favourite changes a few of its settings, stays inside the sliders, and leaves the favourite alone', () => {
+	const t = defaultTools();
+	const fav = { pen: 'fountain' as const, color: 'navy', state: { ...t.pens.fountain, size: 0.5 }, name: 'Mine' };
+	t.favorites = [fav];
+	const kept = JSON.stringify(fav);
+	const all = variantsOf(fav, t.favorites);
+	assert.ok(all.length >= 9, String(all.length));
+	assert.equal(new Set(all.map((v) => v.name)).size, all.length);
+	for (const v of all) {
+		const s = v.state;
+		const changed = (Object.keys(s) as (keyof typeof s)[]).filter((k) => Math.abs(s[k] - fav.state[k]) > 1e-9);
+		assert.ok(v.pen !== fav.pen || (changed.length >= 1 && changed.length <= 3), `${v.name}: ${changed.join()}`);
+		assert.ok(s.size >= 0.2 && s.size <= 5 && s.pressure >= 1 && s.pressure <= 10 && s.minWidth >= 0 && s.minWidth <= 1, v.name);
+		assert.ok(s.widthSmoothing >= 0 && s.widthSmoothing <= 1 && s.motionSmoothing >= 0 && s.motionSmoothing <= 10, v.name);
+		assert.equal(s.pressure, Math.round(s.pressure));
+		assert.equal(s.dotSize, fav.state.dotSize);
+	}
+	assert.ok(all.some((v) => v.pen === 'ballpoint') && all.some((v) => v.pen === 'calligraphy') && !all.some((v) => v.name === 'As a fountain pen'));
+
+	// A pen at the end of a slider is not offered more of the same.
+	const fine = { pen: 'ballpoint' as const, color: 'navy', state: { ...t.pens.ballpoint, size: 0.2, minWidth: 1, motionSmoothing: 0, widthSmoothing: 0 } };
+	const names = variantsOf(fine).map((v) => v.name);
+	assert.ok(!names.includes('Finer') && !names.includes('Straight from the hand') && names.includes('Bolder'), names.join());
+	// One that is a pen already kept has been tried.
+	const bolder = all.find((v) => v.name === 'Bolder');
+	assert.ok(bolder);
+	assert.ok(!variantsOf(fav, [fav, { pen: bolder.pen, color: 'navy', state: bolder.state }]).some((v) => v.name === 'Bolder'));
+
+	// Only a favourite in hand can be varied.
+	assert.equal(variantBase(t), null);
+	assert.equal(tryVariant(t), null);
+	useFavorite(t, fav);
+	assert.equal(variantBase(t), fav);
+
+	// Each press is another, none twice until all have been seen, always from the favourite and never from the variant before.
+	const seen: string[] = [];
+	let n = 0;
+	const rand = () => ((n++ * 7) % 10) / 10;
+	for (let i = 0; i < all.length; i++) {
+		const v = tryVariant(t, rand);
+		assert.ok(v);
+		assert.ok(!seen.includes(v.name), `${v.name} twice`);
+		seen.push(v.name);
+		assert.deepEqual(v.state, all.find((a) => a.name === v.name)?.state);
+		assert.equal(t.tool, 'pen');
+		assert.equal(t.pen, v.pen);
+		assert.equal(t.color, 'navy');
+		assert.deepEqual(t.pens[v.pen], v.state);
+		assert.equal(tryingNow(t)?.name, v.name);
+	}
+	const last = seen[seen.length - 1];
+	assert.notEqual(tryVariant(t, rand)?.name, last, 'round again, not straight back to the same one');
+	assert.equal(JSON.stringify(fav), kept);
+
+	// A slider moved, and it is a pen of its owner's making: nothing to vary, nothing being tried.
+	t.pens[t.pen].size += 0.05;
+	assert.equal(tryingNow(t), null);
+	assert.equal(variantBase(t), null);
+	// The eraser in hand is not a favourite in hand.
+	useFavorite(t, fav);
+	selectTool(t, 'eraser');
+	assert.equal(variantBase(t), null);
+	// A variant being tried is not kept between sessions; the shape of the floating favourites is.
+	useFavorite(t, fav);
+	tryVariant(t, rand);
+	t.paletteShape = 'ring';
+	t.ringAt = { x: 0.25, y: 2 };
+	const again = normalizeTools(JSON.parse(JSON.stringify(t)));
+	assert.equal(again.trying, null);
+	assert.equal(again.paletteShape, 'ring');
+	assert.deepEqual(again.ringAt, { x: 0.25, y: 1 });
+	assert.equal(normalizeTools({}).paletteShape, 'row');
+});
+
+import { fitWidth, ZOOM_MAX, zoomForWidth } from '../src/view/layout';
+
+test('a narrower pane can keep the page its width: the zoom that does it, never under the whole page', () => {
+	// A page that stood whole in a pane of 1180 px, in a pane half as wide: twice the zoom, the same width.
+	const z = zoomForWidth(1180, 590, false);
+	assert.equal(z, 2);
+	const L = new PageLayout();
+	L.configure(590, false, z);
+	assert.equal(L.width, 1180);
+	// Any width, any pane: the page comes out the width asked for, to within a tile's rounding.
+	for (const pane of [320, 375, 507, 678, 820, 1024]) {
+		const zz = zoomForWidth(1180, pane, false);
+		L.configure(pane, false, zz);
+		assert.ok(Math.abs(L.width - 1180) <= L.div, `${pane}: ${L.width}`);
+	}
+	// A pane as wide, or wider, shows the whole page; a hair over the whole page is the whole page.
+	assert.equal(zoomForWidth(1180, 1180, false), 1);
+	assert.equal(zoomForWidth(1180, 1400, false), 1);
+	assert.equal(zoomForWidth(600, 590, false), 1);
+	// And there is a most.
+	assert.equal(zoomForWidth(5000, 320, false), ZOOM_MAX);
+	// Sheets have a margin each side, which the fitted width leaves out.
+	assert.equal(fitWidth(600, true), 568);
+	assert.equal(zoomForWidth(1136, 600, true), 2);
+	// At a zoom of 1 the layout is what it was before there was any of this.
+	L.configure(700, false, 1);
+	assert.equal(L.width, fitWidth(700, false));
+});

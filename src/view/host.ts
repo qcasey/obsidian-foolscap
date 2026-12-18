@@ -15,6 +15,8 @@ import {
 	type PenId,
 	type PenTuning,
 } from '../ink/pens';
+import { normalizeTip, type TipShift } from '../ink/tip';
+import type { Trying } from './variants';
 import { DEFAULT_BOOKMARK, isBookmarkColor, type BookmarkColor, type Card, type Notebook, type PageSettings, type Stroke } from '../model/notebook';
 
 /** The tools that write. */
@@ -113,6 +115,16 @@ export interface ToolState {
 	 * Null until it is moved, and then it sits at the middle of the top.
 	 */
 	paletteAt: PalettePlace | null;
+	/** How the floating favourites are laid out: a row (a column at a side of the view), or a ring round a dot that opens and shuts it */
+	paletteShape: 'row' | 'ring';
+	/** The ring is open: its pens stand round the dot. Shut, only the dot shows. */
+	ringOpen: boolean;
+	/** Where the ring's dot has been dragged to, as far across and down the view as it can go, each from 0 to 1. Null until it is moved. */
+	ringAt: { x: number; y: number } | null;
+	/** Experimental: the line drawn a little way off from where the pencil says its tip is. All 0 unless asked for. */
+	tip: TipShift;
+	/** A variant of a favourite that is being tried. Not kept between sessions. */
+	trying: Trying | null;
 }
 
 export interface PalettePlace {
@@ -151,6 +163,11 @@ export function defaultTools(): ToolState {
 		favorites: [],
 		palette: false,
 		paletteAt: null,
+		paletteShape: 'row',
+		ringOpen: true,
+		ringAt: null,
+		tip: normalizeTip(null),
+		trying: null,
 	};
 }
 
@@ -209,6 +226,11 @@ export function normalizeTools(raw: unknown): ToolState {
 	d.palette = r.palette === true;
 	const at = r.paletteAt;
 	if (at && typeof at === 'object' && Number.isFinite(at.x) && Number.isFinite(at.y)) d.paletteAt = { x: num(at.x, 0, 1, 0.5), y: num(at.y, 0, 1, 0), col: at.col === true };
+	if (r.paletteShape === 'ring') d.paletteShape = 'ring';
+	if (typeof r.ringOpen === 'boolean') d.ringOpen = r.ringOpen;
+	const ring = r.ringAt;
+	if (ring && typeof ring === 'object' && Number.isFinite(ring.x) && Number.isFinite(ring.y)) d.ringAt = { x: num(ring.x, 0, 1, 0.5), y: num(ring.y, 0, 1, 0.5) };
+	d.tip = normalizeTip(r.tip);
 	return d;
 }
 
@@ -310,6 +332,17 @@ export interface SurfaceHost {
 	corner?(): number;
 	/** Is there a button in the toolbar that dims the screen? Off unless the settings say so. */
 	dim?(): boolean;
+	/**
+	 * How the page zooms. `pinch`: two fingers always zoom, with no button to allow it first.
+	 * `keep`: a pane made narrower keeps the writing its size and shows part of the page.
+	 * Absent, both are off.
+	 */
+	zoom?(): { pinch: boolean; keep: boolean };
+	/**
+	 * How wide the page last stood whole on this device, css px, with the screen turned the way
+	 * `turn` says (0 where nobody has said). A notebook opened in a narrower pane starts at that size.
+	 */
+	wholeWidth?: { get(turn: string): number; set(turn: string, px: number): void };
 	/** Give the notebook the whole window, or give the window back. Absent where there is nothing to hide. */
 	full?: { on(): boolean; set(on: boolean): void };
 }

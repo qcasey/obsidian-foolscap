@@ -18,6 +18,22 @@ export const ZOOM_MAX = 5;
 /** Widest the page is drawn at 1×, css px. Beyond this it sits centred in the pane. */
 const MAX_WIDTH = 1400;
 
+/** How wide the whole page is drawn in a pane of this width, css px: what a zoom of 1 comes to. */
+export function fitWidth(paneWidth: number, paged: boolean): number {
+	const inset = paged ? 16 : 0;
+	return Math.max(120, Math.min(MAX_WIDTH, Math.floor(paneWidth - inset * 2)));
+}
+
+/**
+ * The zoom that draws the page `want` css px wide in a pane of this width: for keeping the
+ * writing its size when the pane changes. Never less than the whole page (1), and a hair
+ * over the whole page is the whole page.
+ */
+export function zoomForWidth(want: number, paneWidth: number, paged: boolean): number {
+	const z = want / fitWidth(paneWidth, paged);
+	return z < 1.04 ? 1 : Math.min(ZOOM_MAX, z);
+}
+
 export class PageLayout {
 	paged = false;
 	zoom = 1;
@@ -41,8 +57,7 @@ export class PageLayout {
 		this.paged = paged;
 		this.zoom = Math.min(ZOOM_MAX, Math.max(1, zoom));
 		this.div = Math.max(1, Math.ceil(this.zoom - 1e-6));
-		const inset = paged ? 16 : 0;
-		const fit = Math.max(120, Math.min(MAX_WIDTH, Math.floor(paneWidth - inset * 2)));
+		const fit = fitWidth(paneWidth, paged);
 		this.tileW = Math.max(1, Math.round((fit * this.zoom) / this.div));
 		this.width = this.tileW * this.div;
 		this.sx = this.width / PAGE_W;

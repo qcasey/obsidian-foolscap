@@ -48,6 +48,7 @@ import {
 import { PEN_ICONS } from './icons';
 import type { InfoKey } from './info';
 import { reorderable } from './reorder';
+import { tryingNow, tryVariant, variantBase, variantsOf } from './variants';
 import type { Surface } from './surface';
 
 const mm = (v: number) => `${Number(v.toFixed(2))} mm`;
@@ -114,6 +115,7 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 	let shownCustom = tools.color.startsWith('#');
 	let shownFavs = tools.favorites.length;
 	let favRow: HTMLElement | null = null;
+	let tryRow: HTMLElement | null = null;
 
 	let menu: HTMLElement | null = null;
 	const closeMenu = () => {
@@ -176,10 +178,42 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 		true,
 	);
 
+	/**
+	 * Under the favourites, for a favourite in hand: a button that puts a variant of it in hand,
+	 * a few of its settings changed. With a variant in hand it says which, and offers another or
+	 * the way back. The favourite itself is not touched; the star keeps a variant that is liked.
+	 */
+	const drawTry = () => {
+		const row = tryRow;
+		if (!row?.isConnected) return;
+		row.replaceChildren();
+		const trying = tryingNow(tools);
+		const base = variantBase(tools);
+		row.hidden = !base || !variantsOf(base, tools.favorites).length;
+		if (!base || row.hidden) return;
+		const roll = button(row, 'foolscap-try-roll', 'Try a variant of this favorite', () => {
+			if (!tryVariant(tools)) return;
+			changed();
+			render();
+		});
+		host.icon(roll, 'dices');
+		el(roll, 'span', undefined, trying ? 'Another' : 'Try a variant');
+		if (!trying) return;
+		el(row, 'span', 'foolscap-try-name', trying.name);
+		const back = button(row, 'foolscap-link foolscap-try-back', `Back to ${favoriteLabel(base)}`, () => {
+			useFavorite(tools, base);
+			tools.trying = null;
+			changed();
+			render();
+		});
+		back.textContent = 'Back';
+	};
+
 	/** Saved pens, each with the kind of pen it is, in its ink, beside the line it makes, over its name or its size; the star keeps the pen in hand. Held, one offers its name and its removal. */
 	const drawFavs = () => {
 		const row = favRow;
 		if (!row?.isConnected) return;
+		drawTry();
 		row.replaceChildren();
 		shownFavs = tools.favorites.length;
 		// They lie on the popover, not on paper: the ink is shown as it would be on that.
@@ -247,6 +281,7 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 
 		if (tab === 'pen') {
 			favRow = el(node, 'div', 'foolscap-favs');
+			tryRow = el(node, 'div', 'foolscap-try');
 			drawFavs();
 			// Held and dragged, a favourite goes to another place in the row. Held and let go, it shows what can be done with it.
 			reorderable(
@@ -337,6 +372,24 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 				});
 				drop.textContent = 'Remove this color';
 			}
+
+			// The favourites within reach over the page: not at all, in a row, or in a ring round a dot.
+			heading(node, 'Favorites over the page');
+			segmented(
+				node,
+				[
+					{ id: 'off', label: 'Off' },
+					{ id: 'row', label: 'Row' },
+					{ id: 'ring', label: 'Ring' },
+				],
+				tools.palette ? tools.paletteShape : 'off',
+				(id) => {
+					tools.palette = id !== 'off';
+					if (id !== 'off') tools.paletteShape = id;
+					if (id === 'ring') tools.ringOpen = true;
+					changed();
+				},
+			);
 		} else {
 			const info = (key: InfoKey) => ({ icon: (b: HTMLElement) => host.icon(b, 'info'), open: () => surface.showInfo(key) });
 			const back = (value: number) => ({ icon: (b: HTMLElement) => host.icon(b, 'rotate-ccw'), value });
@@ -440,8 +493,12 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 					changed();
 				},
 			});
+			button(node, 'foolscap-link', null, () => {
+				surface.showTip();
+			}).textContent = 'Tip position (experimental)';
 			const reset = button(node, 'foolscap-link', null, () => {
 				Object.assign(tools.pens[tools.pen], PENS[tools.pen].tuning, { dotSize: DOT_SIZE, dotOpacity: DOT_OPACITY });
+				tools.tip.x = tools.tip.y = tools.tip.lean = 0;
 				tools.lead = 0;
 				tools.leadFrom = 'own';
 				tools.adaptive = false;

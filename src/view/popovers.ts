@@ -44,6 +44,8 @@ import {
 	useFavorite,
 	type Favorite,
 	type InsertKind,
+	RING_ARC_MIN,
+	RING_ARC_STEP,
 } from './host';
 import { PEN_ICONS } from './icons';
 import type { InfoKey } from './info';
@@ -373,8 +375,8 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 				drop.textContent = 'Remove this color';
 			}
 
-			// The favourites within reach over the page: not at all, in a row, or in a ring round a dot.
-			heading(node, 'Favorites over the page');
+			// Pens and highlighters within reach over the page: not at all, in a row, or in a ring round a dot.
+			heading(node, 'Pens over the page');
 			segmented(
 				node,
 				[
@@ -390,6 +392,19 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 					changed();
 				},
 			);
+			// How much of a circle the ring's pens are spread round: a fan, or all the way.
+			slider(node, {
+				label: 'Ring spread',
+				min: RING_ARC_MIN,
+				max: 360,
+				step: RING_ARC_STEP,
+				value: tools.ringArc,
+				format: (v) => (v >= 360 ? 'Whole circle' : `${v}\u00b0`),
+				onInput: (v) => {
+					tools.ringArc = v;
+					changed();
+				},
+			});
 		} else {
 			const info = (key: InfoKey) => ({ icon: (b: HTMLElement) => host.icon(b, 'info'), open: () => surface.showInfo(key) });
 			const back = (value: number) => ({ icon: (b: HTMLElement) => host.icon(b, 'rotate-ccw'), value });

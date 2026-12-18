@@ -46,6 +46,18 @@ export interface Favorite {
 }
 
 export const MAX_FAVORITES = 8;
+
+/**
+ * A pen or a highlighter kept within reach over the page, in the row or the ring. A pen is
+ * kept as a favourite is, with its ink and every setting; a highlighter with its size and colour.
+ */
+export type Quick = ({ kind: 'pen' } & Favorite) | { kind: 'highlighter'; size: number; color: string };
+
+export const MAX_QUICK = 12;
+
+/** The least of a circle the ring's pens are spread round, and the steps it is set in, degrees */
+export const RING_ARC_MIN = 120;
+export const RING_ARC_STEP = 30;
 /** Longest name a favourite can have, characters */
 export const MAX_FAVORITE_NAME = 16;
 export const MAX_CUSTOM_INKS = 12;
@@ -107,7 +119,9 @@ export interface ToolState {
 	/** The inks in the order their owner put them: ids, his own colours among them. One not named here comes after those that are. */
 	inkOrder: string[];
 	favorites: Favorite[];
-	/** Show the favourites as a row of large buttons floating over the page */
+	/** The pens and highlighters over the page, in the order they were added. None until some are added there. */
+	quick: Quick[];
+	/** Show those as large buttons floating over the page */
 	palette: boolean;
 	/**
 	 * Where that row has been dragged to: how far across and down the view it is, each from 0 to 1.
@@ -119,6 +133,8 @@ export interface ToolState {
 	paletteShape: 'row' | 'ring';
 	/** The ring is open: its pens stand round the dot. Shut, only the dot shows. */
 	ringOpen: boolean;
+	/** How much of a circle the ring's pens are spread round, degrees: from RING_ARC_MIN to 360, the whole circle */
+	ringArc: number;
 	/** Where the ring's dot has been dragged to, as far across and down the view as it can go, each from 0 to 1. Null until it is moved. */
 	ringAt: { x: number; y: number } | null;
 	/** Experimental: the line drawn a little way off from where the pencil says its tip is. All 0 unless asked for. */
@@ -161,10 +177,12 @@ export function defaultTools(): ToolState {
 		customInks: [],
 		inkOrder: [],
 		favorites: [],
+		quick: [],
 		palette: false,
 		paletteAt: null,
 		paletteShape: 'row',
 		ringOpen: true,
+		ringArc: 360,
 		ringAt: null,
 		tip: normalizeTip(null),
 		trying: null,
@@ -223,11 +241,24 @@ export function normalizeTools(raw: unknown): ToolState {
 		}
 	}
 	if (Array.isArray(r.inkOrder)) d.inkOrder = Array.from(new Set(r.inkOrder.filter((id): id is string => isInk(id)))).slice(0, INKS.length + MAX_CUSTOM_INKS);
+	if (Array.isArray(r.quick)) {
+		for (const q of r.quick as Partial<Quick>[]) {
+			if (!q || !isInk(q.color) || d.quick.length >= MAX_QUICK) continue;
+			if (q.kind === 'highlighter') d.quick.push({ kind: 'highlighter', size: num(q.size, HIGHLIGHT_MIN, HIGHLIGHT_MAX, d.highlighter.size), color: q.color });
+			else if (q.kind === 'pen' && isPen(q.pen)) {
+				const pen: Quick = { kind: 'pen', pen: q.pen, color: q.color, state: normalizePen(q.pen, q.state) };
+				const name = typeof q.name === 'string' ? favoriteName(q.name) : '';
+				if (name) pen.name = name;
+				d.quick.push(pen);
+			}
+		}
+	}
 	d.palette = r.palette === true;
 	const at = r.paletteAt;
 	if (at && typeof at === 'object' && Number.isFinite(at.x) && Number.isFinite(at.y)) d.paletteAt = { x: num(at.x, 0, 1, 0.5), y: num(at.y, 0, 1, 0), col: at.col === true };
 	if (r.paletteShape === 'ring') d.paletteShape = 'ring';
 	if (typeof r.ringOpen === 'boolean') d.ringOpen = r.ringOpen;
+	d.ringArc = Math.round(num(r.ringArc, RING_ARC_MIN, 360, 360) / RING_ARC_STEP) * RING_ARC_STEP;
 	const ring = r.ringAt;
 	if (ring && typeof ring === 'object' && Number.isFinite(ring.x) && Number.isFinite(ring.y)) d.ringAt = { x: num(ring.x, 0, 1, 0.5), y: num(ring.y, 0, 1, 0.5) };
 	d.tip = normalizeTip(r.tip);
@@ -277,6 +308,57 @@ export function selectTool(t: ToolState, tool: Tool | 'toggle'): void {
 	t.tool = tool;
 	if (tool !== 'eraser') t.last = tool;
 	if (tool === 'pen' || tool === 'highlighter') t.marker = tool;
+}
+
+/** The pen or highlighter in hand, as it would be kept over the page. With another tool in hand, the one that last wrote. */
+export function quickInHand(t: ToolState): Quick {
+	const marker = t.tool === 'pen' || t.tool === 'highlighter' ? t.tool : t.marker;
+	if (marker === 'highlighter') return { kind: 'highlighter', size: t.highlighter.size, color: t.highlighter.color };
+	const pen: Quick = { kind: 'pen', pen: t.pen, color: t.color, state: { ...t.pens[t.pen] } };
+	// A favourite keeps its name over the page.
+	const name = t.favorites.find((f) => sameFavorite(f, t))?.name;
+	if (name) pen.name = name;
+	return pen;
+}
+
+/** Are these the same pen, or the same highlighter? A name does not make two pens differ. */
+export function sameQuick(a: Quick, b: Quick): boolean {
+	if (a.kind === 'highlighter') return b.kind === 'highlighter' && a.color === b.color && Math.abs(a.size - b.size) < 1e-6;
+	if (b.kind === 'highlighter') return false;
+	if (a.pen !== b.pen || a.color !== b.color) return false;
+	return (Object.keys(a.state) as (keyof PenState)[]).every((k) => Math.abs(a.state[k] - b.state[k]) < 1e-6);
+}
+
+/** Which of those over the page is in hand, or -1: only while a pen or a highlighter is the tool. */
+export function quickAt(t: ToolState): number {
+	if (t.tool !== 'pen' && t.tool !== 'highlighter') return -1;
+	const hand = quickInHand(t);
+	return t.quick.findIndex((q) => sameQuick(q, hand));
+}
+
+/** Can what is in hand be added over the page? Not twice, and not past the most there is room for. */
+export function canAddQuick(t: ToolState): boolean {
+	if (t.quick.length >= MAX_QUICK) return false;
+	const hand = quickInHand(t);
+	return !t.quick.some((q) => sameQuick(q, hand));
+}
+
+/** Keep what is in hand over the page, after those already there. False if it is there already, or there is no room. */
+export function addQuick(t: ToolState): boolean {
+	if (!canAddQuick(t)) return false;
+	t.quick = [...t.quick, quickInHand(t)];
+	return true;
+}
+
+/** Take one of those over the page in hand. */
+export function useQuick(t: ToolState, q: Quick): void {
+	if (q.kind === 'pen') {
+		useFavorite(t, q);
+		return;
+	}
+	t.highlighter = { size: q.size, color: q.color };
+	if (q.color.startsWith('#') && !t.customInks.includes(q.color)) t.customInks = [...t.customInks, q.color].slice(-MAX_CUSTOM_INKS);
+	selectTool(t, 'highlighter');
 }
 
 export function sameFavorite(f: Favorite, t: ToolState): boolean {

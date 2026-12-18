@@ -1642,3 +1642,104 @@ test('a narrower pane can keep the page its width: the zoom that does it, never 
 	L.configure(700, false, 1);
 	assert.equal(L.width, fitWidth(700, false));
 });
+
+import { addQuick, canAddQuick, quickAt, quickInHand, sameQuick, useQuick, MAX_QUICK, type Quick } from '../src/view/host';
+
+test('pens over the page: a list of its own, empty to begin with, of pens and highlighters as they were in hand', () => {
+	const t = defaultTools();
+	t.favorites = [{ pen: 'fountain', color: 'navy', state: { ...t.pens.fountain, size: 0.5 }, name: 'Notes' }];
+	// Favourites do not put anything over the page.
+	assert.deepEqual(t.quick, []);
+	assert.deepEqual(normalizeTools({ favorites: t.favorites }).quick, []);
+	// The pen in hand is added as it is, once; a favourite keeps its name.
+	useFavorite(t, t.favorites[0]!);
+	assert.equal(addQuick(t), true);
+	assert.equal(addQuick(t), false);
+	assert.equal(t.quick.length, 1);
+	const first = (): Quick => t.quick[0]!;
+	const kept = first();
+	assert.equal(kept.kind === 'pen' && kept.name, 'Notes');
+	assert.equal(quickAt(t), 0);
+	// What was added is a copy: changing the pen afterwards leaves it as it was, and makes the pen in hand another pen.
+	t.pens.fountain.size = 0.9;
+	const still = first();
+	assert.equal(still.kind === 'pen' && still.state.size, 0.5);
+	assert.equal(quickAt(t), -1);
+	assert.equal(canAddQuick(t), true);
+	// A highlighter is kept with its size and its colour, and two that differ in either are two.
+	selectTool(t, 'highlighter');
+	t.highlighter = { size: 6, color: 'hl-pink' };
+	assert.equal(addQuick(t), true);
+	t.highlighter = { size: 12, color: 'hl-pink' };
+	assert.equal(addQuick(t), true);
+	t.highlighter = { size: 12, color: 'hl-yellow' };
+	assert.equal(addQuick(t), true);
+	assert.equal(addQuick(t), false);
+	assert.equal(t.quick.length, 4);
+	assert.equal(sameQuick(t.quick[1]!, t.quick[2]!), false);
+	assert.equal(sameQuick(t.quick[0]!, t.quick[1]!), false);
+	// Taking one in hand puts the tool as it was kept.
+	useQuick(t, t.quick[1]!);
+	assert.deepEqual([t.tool, t.highlighter.size, t.highlighter.color], ['highlighter', 6, 'hl-pink']);
+	assert.equal(quickAt(t), 1);
+	useQuick(t, t.quick[0]!);
+	assert.deepEqual([t.tool, t.pen, t.color, t.pens.fountain.size], ['pen', 'fountain', 'navy', 0.5]);
+	// With the eraser in hand none is marked, and what would be added is what last wrote.
+	selectTool(t, 'eraser');
+	assert.equal(quickAt(t), -1);
+	assert.equal(quickInHand(t).kind, 'pen');
+	// It is kept between sessions, and what cannot be read is left out.
+	const again = normalizeTools(JSON.parse(JSON.stringify({ ...t, quick: [...t.quick, { kind: 'highlighter', color: 'no-such-ink', size: 6 }, { kind: 'pen', pen: 'quill', color: 'navy' }, null, { kind: 'highlighter', color: 'hl-blue', size: 9999 }] })));
+	assert.equal(again.quick.length, 5);
+	assert.deepEqual(again.quick.slice(0, 4), t.quick);
+	const last = again.quick[4]!;
+	assert.ok(last.kind === 'highlighter' && last.size < 9999);
+	// There is a most.
+	const many = normalizeTools({ quick: Array.from({ length: 40 }, (_, i) => ({ kind: 'highlighter', color: 'hl-pink', size: 2 + i * 0.1 })) });
+	assert.equal(many.quick.length, MAX_QUICK);
+	assert.equal(canAddQuick(many), false);
+});
+
+import { ringPlaces } from '../src/view/favorites';
+
+test('the ring spread round less than a whole circle is a fan that opens into the page and reads from the top down', () => {
+	// The whole circle is as it was: from twelve, clockwise, evenly.
+	assert.deepEqual(ringPlaces(4, 360, true).turns, [0, 90, 180, 270]);
+	assert.deepEqual(ringPlaces(4, 360, false).turns, [0, 90, 180, 270]);
+	assert.equal(ringPlaces(4, 360, true).r, 58);
+	// Half a circle, the dot at the right: from twelve round the left to six.
+	assert.deepEqual(ringPlaces(3, 180, true).turns, [360, 270, 180]);
+	// The dot at the left: from twelve round the right to six.
+	assert.deepEqual(ringPlaces(3, 180, false).turns, [0, 90, 180]);
+	// A third of a circle sits about nine o'clock, or three.
+	assert.deepEqual(ringPlaces(3, 120, true).turns, [330, 270, 210]);
+	assert.deepEqual(ringPlaces(3, 120, false).turns, [30, 90, 150]);
+	// The first is always the highest, and they go down in order.
+	for (const arc of [120, 150, 180, 240, 300, 330]) {
+		for (const left of [true, false]) {
+			const { turns } = ringPlaces(6, arc, left);
+			const ys = turns.map((d) => -Math.cos((d * Math.PI) / 180));
+			if (arc <= 180) for (let i = 1; i < ys.length; i++) assert.ok(ys[i]! > ys[i - 1]!, `${arc} ${left}`);
+			// and they are on the side the fan opens to, or straight up or down
+			if (arc <= 180) for (const d of turns) assert.ok((left ? -1 : 1) * Math.sin((d * Math.PI) / 180) > -1e-9);
+		}
+	}
+	// Never so close that two touch: the fewer degrees, the farther out.
+	for (const arc of [120, 180, 240, 360]) {
+		for (const n of [2, 5, 9, 13]) {
+			const { turns, r } = ringPlaces(n, arc, true);
+			const gap = (Math.abs(turns[1]! - turns[0]!) * Math.PI * r) / 180;
+			assert.ok(gap >= 51.9, `${arc} ${n}: ${gap}`);
+			assert.ok(r >= 58);
+		}
+	}
+	assert.ok(ringPlaces(13, 120, true).r > ringPlaces(13, 360, true).r);
+	// One thing alone has a place, and under the least the least is used.
+	assert.equal(ringPlaces(1, 120, true).turns.length, 1);
+	assert.deepEqual(ringPlaces(3, 10, false).turns, ringPlaces(3, 120, false).turns);
+	// The setting is kept, in its steps, within its ends.
+	assert.equal(normalizeTools({}).ringArc, 360);
+	assert.equal(normalizeTools({ ringArc: 185 }).ringArc, 180);
+	assert.equal(normalizeTools({ ringArc: 20 }).ringArc, 120);
+	assert.equal(normalizeTools({ ringArc: 9999 }).ringArc, 360);
+});

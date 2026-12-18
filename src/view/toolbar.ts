@@ -101,8 +101,8 @@ export class Toolbar {
 		}
 
 		el(this.bar, 'div', 'foolscap-toolbar-sep');
-		// The favourite pens, floating over the page: there or not, as the overview is.
-		this.favBtn = this.button('Favorite pens', () => {
+		// The pens kept over the page: there or not, as the overview is.
+		this.favBtn = this.button('Pens over the page', () => {
 			tools().palette = !tools().palette;
 			host.toolsChanged();
 		});

@@ -1284,13 +1284,6 @@ svg.foolscap-fav-icon {
 	cursor: grabbing;
 }
 
-.foolscap-palette-none {
-	max-width: 220px;
-	padding: 6px 8px;
-	color: var(--text-muted);
-	font-size: 12px;
-}
-
 /* Hides the row. Only there once the row has been held. */
 .foolscap-palette-close {
 	position: absolute;
@@ -1372,8 +1365,9 @@ svg.foolscap-fav-icon {
 	/* Kept between the middle of the dot and the edges of the view: little while the ring is shut, the whole ring while it is open. (RING_REACH in favorites.ts.) */
 	--foolscap-ring-reach: 26px;
 	position: absolute;
-	top: clamp(var(--foolscap-ring-reach), calc(26px + var(--foolscap-ring-y, 0.5) * (100% - 52px)), calc(100% - var(--foolscap-ring-reach)));
-	left: clamp(var(--foolscap-ring-reach), calc(26px + var(--foolscap-ring-x, 1) * (100% - 52px)), calc(100% - var(--foolscap-ring-reach)));
+	/* A fan (less than the whole circle) reaches less far on some sides than others; the script says how far on each. */
+	top: clamp(var(--foolscap-ring-reach-t, var(--foolscap-ring-reach)), calc(26px + var(--foolscap-ring-y, 0.5) * (100% - 52px)), calc(100% - var(--foolscap-ring-reach-b, var(--foolscap-ring-reach))));
+	left: clamp(var(--foolscap-ring-reach-l, var(--foolscap-ring-reach)), calc(26px + var(--foolscap-ring-x, 1) * (100% - 52px)), calc(100% - var(--foolscap-ring-reach-r, var(--foolscap-ring-reach))));
 	z-index: 5;
 	display: none;
 	width: 0;
@@ -1433,6 +1427,9 @@ svg.foolscap-fav-icon {
 	border-radius: 50%;
 	background: radial-gradient(closest-side, transparent calc(100% - 55px), rgba(128, 128, 128, 0.22) calc(100% - 54px));
 	background: radial-gradient(closest-side, transparent calc(100% - 55px), color-mix(in srgb, var(--background-primary) 58%, transparent) calc(100% - 54px));
+	/* Only as far round as the pens go. */
+	-webkit-mask-image: var(--foolscap-ring-mask, none);
+	mask-image: var(--foolscap-ring-mask, none);
 	opacity: 0;
 	transform: scale(0.4);
 	transition: opacity 0.15s ease, transform 0.15s ease;
@@ -2100,4 +2097,70 @@ body.foolscap-full .titlebar {
 /* A notebook's row in the app's quick switcher: its icon, quiet, at the right. */
 .suggestion-flair.foolscap-switcher-mark {
 	color: var(--text-faint);
+}
+
+/* ---------------------------------------------------------------- pens over the page: adding and taking away */
+
+/* The plus at the end of the row and of the ring: faint, so that it is there without being looked at. */
+.foolscap-quick-add {
+	color: var(--text-faint);
+	opacity: 0.55;
+}
+
+.foolscap-quick-add:hover {
+	opacity: 1;
+}
+
+/* What is in hand is there already, or there is no more room. */
+.foolscap-quick-add.is-off {
+	opacity: 0.25;
+}
+
+.foolscap-fav-big.foolscap-quick-add {
+	min-width: 40px;
+}
+
+.foolscap-quick-add svg {
+	width: 20px;
+	height: 20px;
+}
+
+/* A highlighter in the row: its icon on a spot of its colour, as in the ring. */
+.foolscap-fav-spot {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 30px;
+	height: 30px;
+	border-radius: 50%;
+	background: var(--foolscap-ring-ink, transparent);
+	color: var(--text-normal);
+}
+
+.foolscap-fav-spot svg {
+	width: 18px;
+	height: 18px;
+}
+
+/* Held, each shows a cross: a tap on one takes it away. */
+.foolscap-palette.has-close .foolscap-fav-big:not(.foolscap-quick-add) {
+	position: relative;
+}
+
+.foolscap-palette.has-close .foolscap-fav-big:not(.foolscap-quick-add)::after,
+.foolscap-ring.is-editing .foolscap-ring-item:not(.foolscap-quick-add)::after {
+	content: "\00d7";
+	position: absolute;
+	top: -3px;
+	right: -3px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	border-radius: 50%;
+	background: var(--text-muted);
+	color: var(--background-primary);
+	font-size: 13px;
+	line-height: 1;
 }

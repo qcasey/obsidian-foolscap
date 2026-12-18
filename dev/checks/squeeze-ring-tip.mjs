@@ -215,18 +215,20 @@ out.ring = await page.evaluate(async () => {
 	const F = window.foolscap; const o = {}; const t = F.tools;
 	const { penAt, frame, wait, centre } = window;
 	// chosen in the pen's popover
+	// The ring holds pens of its own since 0.4.30; here it is given the favourites and a highlighter, as it used to show them.
+	t.quick = [...t.favorites.map((f) => ({ kind: 'pen', ...f })), { kind: 'highlighter', size: t.highlighter.size, color: t.highlighter.color }];
 	const seg = Array.from(document.querySelectorAll('.foolscap-segment')).find((b) => b.textContent === 'Ring');
 	seg.click(); await frame(); await wait(250);
 	o.chosen = [t.palette, t.paletteShape, t.ringOpen]; // true, ring, true
 	document.querySelector('.foolscap-toolbar .foolscap-tool').click(); await frame();
 	const ring = document.querySelector('.foolscap-ring'); const hub = ring.querySelector('.foolscap-ring-hub');
-	const items = () => Array.from(ring.querySelectorAll('.foolscap-ring-item'));
+	const items = () => Array.from(ring.querySelectorAll('.foolscap-ring-item:not(.foolscap-quick-add)'));
 	o.rowHidden = getComputedStyle(document.querySelector('.foolscap-palette')).display; // none
 	o.items = items().length; // three pens and the highlighter
 	const root = document.querySelector('.foolscap-root').getBoundingClientRect();
 	const whole = () => items().every((b) => { const r = b.getBoundingClientRect(); return r.left >= root.left && r.top >= root.top && r.right <= root.right && r.bottom <= root.bottom; });
 	const clock = () => { const [hx, hy] = centre(hub); return items().map((b) => { const [x, y] = centre(b); return Math.round(((Math.atan2(x - hx, hy - y) * 180) / Math.PI + 360) % 360); }); };
-	o.clock = clock(); // from twelve, clockwise: 0, 90, 180, 270
+	o.clock = clock(); // from twelve, clockwise, with the plus making five places: 0, 72, 144, 216
 	o.radius = Math.round(Math.hypot(centre(items()[0])[0] - centre(hub)[0], centre(items()[0])[1] - centre(hub)[1]));
 	o.wholeAtTheSide = whole(); // want true: it starts at the right-hand side and has moved in
 	// a tap on the dot shuts it and opens it

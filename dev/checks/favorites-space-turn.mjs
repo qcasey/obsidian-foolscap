@@ -258,11 +258,13 @@ Object.assign(out, await page.evaluate(async () => {
 	const bar = document.querySelector('.foolscap-palette');
 	const labels = [...document.querySelectorAll('.foolscap-toolbar .foolscap-tool')].map((b) => b.getAttribute('aria-label'));
 	o.inkButtonGone = !labels.includes('Ink') && !document.querySelector('.foolscap-ink-dot');
-	const btn = document.querySelector('.foolscap-tool[aria-label="Favorite pens"]');
+	const btn = document.querySelector('.foolscap-tool[aria-label="Pens over the page"]');
 	o.paletteHiddenUntilAsked = getComputedStyle(bar).display === 'none' && !btn.classList.contains('is-on');
+	// The row holds pens of its own since 0.4.30; here it is given the favourites, as it used to show them.
+	T.quick = T.favorites.map((f) => ({ kind: 'pen', ...f }));
 	btn.click(); await frame();
 	o.paletteOn = T.palette && getComputedStyle(bar).display !== 'none' && btn.classList.contains('is-on');
-	const big = () => [...bar.querySelectorAll('.foolscap-fav-big')];
+	const big = () => [...bar.querySelectorAll('.foolscap-fav-big:not(.foolscap-quick-add)')];
 	o.paletteButtons = big().length;
 	const r = big()[0].getBoundingClientRect();
 	o.tapAreaPx = [Math.round(r.width), Math.round(r.height)];
@@ -307,7 +309,7 @@ await shot('foolscap-favorites-column.png');
 Object.assign(out, await page.evaluate(async () => {
 	const F = window.foolscap; const o = {}; const T = F.tools; const { frame } = window;
 	const bar = document.querySelector('.foolscap-palette');
-	const btn = document.querySelector('.foolscap-tool[aria-label="Favorite pens"]');
+	const btn = document.querySelector('.foolscap-tool[aria-label="Pens over the page"]');
 	const ev = (type, x, y, target, id = 71) => target.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: 'pen', isPrimary: true, bubbles: true, cancelable: true, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y }));
 	const rt = document.querySelector('.foolscap-root').getBoundingClientRect();
 	// wobbling about where it stands up does not make it flicker: it lies down again only well away from the side
@@ -329,7 +331,7 @@ await shot('foolscap-favorites-floating.png');
 Object.assign(out, await page.evaluate(async () => {
 	const F = window.foolscap; const o = {}; const T = F.tools; const { frame, wait } = window;
 	const bar = document.querySelector('.foolscap-palette');
-	const big = () => [...bar.querySelectorAll('.foolscap-fav-big')];
+	const big = () => [...bar.querySelectorAll('.foolscap-fav-big:not(.foolscap-quick-add)')];
 	const close = bar.querySelector('.foolscap-palette-close');
 	const ev = (type, x, y, target, id = 73) => target.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: 'pen', isPrimary: true, bubbles: true, cancelable: true, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y }));
 	o.noCloseUntilHeld = getComputedStyle(close).display === 'none';
@@ -346,11 +348,11 @@ Object.assign(out, await page.evaluate(async () => {
 	o.pressElsewherePutsCloseAway = getComputedStyle(close).display === 'none';
 	ev('pointerdown', x, y, big()[0], 75); await wait(560); ev('pointerup', x, y, bar, 75); big()[0].dispatchEvent(new MouseEvent('click', { bubbles: true }));
 	close.click(); await frame();
-	o.closeHides = !T.palette && getComputedStyle(bar).display === 'none' && !document.querySelector('.foolscap-tool[aria-label="Favorite pens"]').classList.contains('is-on');
-	// with no favourites it says how to get one
-	const kept = T.favorites; T.favorites = []; T.palette = true; F.host.toolsChanged(); await frame();
-	o.emptySays = bar.querySelector('.foolscap-palette-none')?.textContent.slice(0, 22);
-	T.favorites = kept; T.palette = false; F.host.toolsChanged(); await frame();
+	o.closeHides = !T.palette && getComputedStyle(bar).display === 'none' && !document.querySelector('.foolscap-tool[aria-label="Pens over the page"]').classList.contains('is-on');
+	// with nothing in it there is only the plus (see quick-pens)
+	const kept = T.quick; T.quick = []; T.palette = true; F.host.toolsChanged(); await frame();
+	o.emptyHasOnlyThePlus = big().length === 0 && bar.querySelectorAll('.foolscap-quick-add').length === 1;
+	T.quick = kept; T.palette = false; F.host.toolsChanged(); await frame();
 	return o;
 }));
 

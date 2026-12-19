@@ -399,7 +399,7 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 				max: 360,
 				step: RING_ARC_STEP,
 				value: tools.ringArc,
-				format: (v) => (v >= 360 ? 'Whole circle' : `${v}\u00b0`),
+				format: (v) => (v >= 360 ? 'Whole' : `${v}\u00b0`),
 				onInput: (v) => {
 					tools.ringArc = v;
 					changed();

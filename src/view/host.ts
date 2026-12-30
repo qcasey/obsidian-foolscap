@@ -406,8 +406,6 @@ export interface SurfaceHost {
 	extract?(notebook: Notebook): Promise<string | null>;
 	/** The view moved to another part of the notebook and has come to rest. */
 	scrolled?(): void;
-	/** Ask for a new name for a bookmark; null leaves it as it is. Absent where there is no way to ask. */
-	nameBookmark?(name: string): Promise<string | null>;
 	/** A link to a bookmark in this notebook, as it would be written in a note; null where there is nothing to link to. */
 	bookmarkLink?(id: string): string | null;
 	/** How round the corners of the screen are, css px; 0 or absent where they are square, or nobody knows. The mark round the edge of the page follows them. */

@@ -175,15 +175,66 @@ Object.assign(out, await page.evaluate(async () => {
 	o.linkCopied = copied; // want [[Harness#^mark-1]]
 	// a name of its own: asked for, tidied, shown, used by the link, and undone
 	o.nameShown = document.querySelector('.foolscap-bookmark-name span').textContent; // want ^mark-1
-	F.naming('Chapter 2');
+	// it is named in a bar at the top of the page; with a keyboard over the lower part of the screen the bookmark is brought above it
+	const tabY = () => document.querySelector('.foolscap-bookmark').getBoundingClientRect().top + 18;
+	const real = window.visualViewport;
+	const kb = new EventTarget(); kb.offsetTop = 0; kb.height = window.innerHeight; kb.width = window.innerWidth;
+	Object.defineProperty(window, 'visualViewport', { configurable: true, value: kb });
+	sc.scrollTop += tabY() - (window.innerHeight - 60); await frame();
+	o.tabLowBefore = tabY() > 500;
 	press('Rename this bookmark');
-	await wait(30);
+	await frame();
+	const nbar = document.querySelector('.foolscap-naming'); const input = nbar.querySelector('input');
+	o.barAtTop = nbar.getBoundingClientRect().top - document.querySelector('.foolscap-root').getBoundingClientRect().top < 20;
+	o.fieldFocused = document.activeElement === input;
+	o.fieldEmptyForGivenName = input.value === ''; // mark-1 says nothing, so there is nothing to edit
+	o.menuPutAway = !document.querySelector('.foolscap-bookmark.is-open');
+	kb.height = 400; kb.dispatchEvent(new Event('resize')); await frame();
+	o.tabAboveKeyboard = tabY() < 400 - 20 && tabY() > nbar.getBoundingClientRect().bottom;
+	// what the name does to links is behind the info button
+	const help = nbar.querySelector('.foolscap-naming-help');
+	o.helpHiddenAtFirst = getComputedStyle(help).display === 'none';
+	nbar.querySelector('[aria-label="More about bookmark names"]').click();
+	o.helpShown = getComputedStyle(help).display !== 'none' && /old name/.test(help.textContent);
+	// the tab shows the name as it is typed
+	const label = () => { const l = document.querySelector('.foolscap-bookmark-label'); return getComputedStyle(l).display === 'none' ? null : l.textContent; };
+	o.noLabelForGivenName = label(); // want null
+	const type = (text) => { input.value = text; input.dispatchEvent(new Event('input', { bubbles: true })); };
+	type('Chapter 2');
+	o.labelWhileTyping = label(); // want Chapter 2
+	o.notRenamedYet = marks()[0].id === 'mark-1';
+	// a press on the page leaves the name as it was
+	sc.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 77, pointerType: 'mouse', bubbles: true, clientX: 600, clientY: 300 }));
+	sc.dispatchEvent(new PointerEvent('pointerup', { pointerId: 77, pointerType: 'mouse', bubbles: true, clientX: 600, clientY: 300 }));
+	o.pressElsewhereCancels = !document.querySelector('.foolscap-naming') && marks()[0].id === 'mark-1' && label() === null;
+	// Enter takes it
+	const rename = async (text, key = 'Enter') => {
+		const node = document.querySelector('.foolscap-bookmark');
+		if (!node.classList.contains('is-open')) { const tab = node.querySelector('.foolscap-bookmark-tab').getBoundingClientRect(); const at = { pointerId: 78, pointerType: 'mouse', isPrimary: true, button: 0, bubbles: true, cancelable: true, clientX: tab.left + 8, clientY: tab.top + 8 }; node.dispatchEvent(new PointerEvent('pointerdown', at)); node.dispatchEvent(new PointerEvent('pointerup', at)); }
+		press('Rename this bookmark'); await frame();
+		const field = document.querySelector('.foolscap-naming input');
+		field.value = text; field.dispatchEvent(new Event('input', { bubbles: true }));
+		field.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+		await wait(30);
+	};
+	await rename('Chapter 2');
 	o.renamed = marks()[0].id; // want Chapter-2
+	o.barGone = !document.querySelector('.foolscap-naming');
+	o.labelOnTab = label(); // want Chapter 2
+	const ntab = document.querySelector('.foolscap-bookmark-tab');
+	o.tabGrewForName = ntab.getBoundingClientRect().width > 60;
+	o.labelFont = getComputedStyle(document.querySelector('.foolscap-bookmark-label')).fontFamily.split(',')[0];
 	o.newNameShown = document.querySelector('.foolscap-bookmark-name span').textContent === '^Chapter-2';
 	o.oldNameGone = !S.showBookmark('mark-1') && S.showBookmark('chapter-2');
+	// its own name is offered for editing; Escape leaves it
+	await rename('Something else', 'Escape');
+	o.escapeLeavesIt = marks()[0].id === 'Chapter-2' && label() === 'Chapter 2' && !document.querySelector('.foolscap-naming');
+	// a name with nothing in it that a link can use leaves the bookmark as it was
+	await rename('!!!');
+	o.emptyNameLeftAlone = marks()[0].id === 'Chapter-2' && !document.querySelector('.foolscap-naming');
 	S.undo();
-	o.renameUndone = marks()[0].id === 'mark-1';
-	F.naming(null);
+	o.renameUndone = marks()[0].id === 'mark-1' && label() === null;
+	Object.defineProperty(window, 'visualViewport', { configurable: true, value: real });
 	// a link leads to it: from far away the page comes to it
 	sc.scrollTop = 3000; await frame();
 	o.linkFinds = S.showBookmark('mark-1');

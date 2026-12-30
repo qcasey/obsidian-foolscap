@@ -1960,7 +1960,11 @@ body.foolscap-full .titlebar {
 
 /* As long as the surface says (it is longer where a toolbar lies over the edge of the page), with a point 10px deep. */
 .foolscap-bookmark-tab {
-	width: var(--foolscap-bookmark, 34px);
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	box-sizing: border-box;
+	min-width: var(--foolscap-bookmark, 34px);
 	height: 20px;
 	background: currentColor;
 	clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%);
@@ -1969,7 +1973,34 @@ body.foolscap-full .titlebar {
 
 .foolscap-bookmark.is-dragging .foolscap-bookmark-tab,
 .foolscap-bookmark.is-open .foolscap-bookmark-tab {
-	width: calc(var(--foolscap-bookmark, 34px) + 10px);
+	min-width: calc(var(--foolscap-bookmark, 34px) + 10px);
+}
+
+/* A name the writer gave it, written on the tab in a hand. The tab grows as long as the name, and a little taller. */
+.foolscap-bookmark.is-named .foolscap-bookmark-tab {
+	height: 26px;
+	/* Where a toolbar lies over the edge of the page the name starts clear of it. */
+	padding: 0 16px 0 calc(var(--foolscap-bookmark, 31px) - 22px);
+}
+
+.foolscap-bookmark-label {
+	overflow: hidden;
+	max-width: 190px;
+	/* Room for the slant of the last letter and the loops below the line, which the clipping would cut. */
+	padding: 0 3px 1px 0;
+	color: #fff;
+	font-family: 'Snell Roundhand', 'Savoye LET', 'Apple Chancery', 'Segoe Script', 'Lucida Handwriting', cursive;
+	font-size: 18px;
+	font-weight: 700;
+	line-height: 25px;
+	text-overflow: ellipsis;
+	text-shadow: 0 0 2px rgba(0, 0, 0, 0.35);
+	white-space: nowrap;
+	pointer-events: none;
+}
+
+.foolscap-bookmark:not(.is-named) .foolscap-bookmark-label {
+	display: none;
 }
 
 /* While it is dragged, a line across the page shows the place it will keep. */
@@ -2038,8 +2069,75 @@ body.foolscap-full .titlebar {
 	height: 14px;
 }
 
-.foolscap-name-input {
-	width: 100%;
+/* The bar a bookmark is named in: at the top of the page, where a keyboard on the screen does not reach. */
+.foolscap-naming {
+	position: absolute;
+	top: 10px;
+	left: 50%;
+	z-index: 8;
+	box-sizing: border-box;
+	width: min(420px, calc(100% - 24px));
+	padding: 6px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 14px;
+	background: var(--background-primary);
+	box-shadow: 0 6px 24px rgba(0, 0, 0, 0.22);
+	color: var(--text-muted);
+	transform: translateX(-50%);
+	touch-action: manipulation;
+}
+
+.foolscap-naming-row {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+}
+
+.foolscap-root input.foolscap-naming-input {
+	flex: 1;
+	box-sizing: border-box;
+	min-width: 0;
+	height: 36px;
+	margin-right: 4px;
+	/* Smaller than this and an iPad zooms the page in on the field. */
+	font-size: 16px;
+	user-select: text;
+	-webkit-user-select: text;
+}
+
+.foolscap-naming-button {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 36px;
+	height: 36px;
+	border-radius: 8px;
+}
+
+.foolscap-naming-button:hover,
+.foolscap-naming-button.is-active {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.foolscap-naming-button.is-save {
+	color: var(--interactive-accent);
+}
+
+.foolscap-naming-button svg {
+	width: 18px;
+	height: 18px;
+}
+
+.foolscap-naming-help {
+	padding: 8px 8px 4px;
+	font-size: 13px;
+	line-height: 1.4;
+}
+
+.foolscap-naming-help[hidden] {
+	display: none;
 }
 
 .foolscap-bookmark-button {
@@ -2068,7 +2166,7 @@ body.foolscap-full .titlebar {
 
 @keyframes foolscap-found {
 	50% {
-		width: calc(var(--foolscap-bookmark, 34px) + 28px);
+		min-width: calc(var(--foolscap-bookmark, 34px) + 28px);
 	}
 }
 

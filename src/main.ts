@@ -25,7 +25,7 @@ import { exportPdf, exportPng, type ExportHost } from './export/export';
 import { importNoteful, type ImportReport } from './import/noteful';
 import { hasBlock, NEW_HEAD, PROPERTY, readBlock, readMarkdown, writeMarkdown } from './model/markdown';
 import { emptyNotebook, parse, pdfPageCard, pdfPageOf, sheetCards, type Notebook } from './model/notebook';
-import { editMarkdown, nameBookmark, ImportModal, isPdf, pickFile, pickFiles, pickLink, pickPhoto, SizeModal, TextModal } from './obsidian/modals';
+import { editMarkdown, ImportModal, isPdf, pickFile, pickFiles, pickLink, pickPhoto, SizeModal, TextModal } from './obsidian/modals';
 import { PdfPages } from './obsidian/pdf';
 import { NotebookView } from './obsidian/notebook-view';
 import { Reading } from './obsidian/reading';
@@ -182,10 +182,12 @@ export default class FoolscapPlugin extends Plugin {
 		});
 
 		// obsidian://foolscap?tool=toggle — what an Apple Pencil squeeze can reach, by way of a shortcut.
-		// With no notebook in front, there is nothing to switch tools on: the link goes to the
+		// With no notebook to be seen, there is nothing to switch tools on: the link goes to the
 		// notebook last used instead, and leaves the tool as it was.
 		this.registerObsidianProtocolHandler(PROTOCOL_ACTION, (params) => {
-			if (!this.app.workspace.getActiveViewOfType(NotebookView)) {
+			const shown = this.shownView();
+			if (this.settings.diagnostics) new Notice(shown ? 'Squeeze link: tool switched' : 'Squeeze link: no notebook in front, going to the last one');
+			if (!shown) {
 				void this.openLast();
 				return;
 			}
@@ -539,7 +541,6 @@ export default class FoolscapPlugin extends Plugin {
 			wholeWidth: { get: (turn) => this.wholeWidth(turn), set: (turn, px) => this.setWholeWidth(turn, px) },
 			// Every iPad without a home button has corners of about this radius; the app cannot ask. One with a button has square corners and gets a slightly rounded mark.
 			corner: () => (Platform.isIosApp && Platform.isTablet ? 18 : 0),
-			nameBookmark: (name) => nameBookmark(this.app, name),
 			bookmarkLink: (id) => (view.file ? this.app.fileManager.generateMarkdownLink(view.file, '', `#^${id}`) : null),
 			alert: () => {
 				const path = sourcePath();
@@ -725,6 +726,23 @@ export default class FoolscapPlugin extends Plugin {
 		if (active) return active;
 		let found: NotebookView | null = null;
 		this.eachView((v) => {
+			if (v === this.lastView || !found) found = v;
+		});
+		return found;
+	}
+
+	/**
+	 * A notebook that can be seen, for the squeeze link: the one the app counts as active, else
+	 * the one last written in if its page is on the screen. The app counts a sidebar, a search
+	 * box or another pane as active once it has been touched, while the notebook is still in
+	 * front and under the pencil; a squeeze then is still meant for the notebook.
+	 */
+	private shownView(): NotebookView | null {
+		const active = this.app.workspace.getActiveViewOfType(NotebookView);
+		if (active) return active;
+		let found: NotebookView | null = null;
+		this.eachView((v) => {
+			if (!v.surface?.root.isShown()) return;
 			if (v === this.lastView || !found) found = v;
 		});
 		return found;

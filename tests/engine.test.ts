@@ -1743,3 +1743,44 @@ test('the ring spread round less than a whole circle is a fan that opens into th
 	assert.equal(normalizeTools({ ringArc: 20 }).ringArc, 120);
 	assert.equal(normalizeTools({ ringArc: 9999 }).ringArc, 360);
 });
+
+// ---------------------------------------------------------------- the name on a bookmark, highlights in the overview
+
+import { bookmarkLabel } from '../src/view/bookmarks';
+import { highlightBands, vivid } from '../src/view/overview';
+
+test('a bookmark shows the name it was given, and nothing for the name it came with', () => {
+	assert.equal(bookmarkLabel('mark-3'), '');
+	assert.equal(bookmarkLabel('Mark-12'), '');
+	assert.equal(bookmarkLabel('Chapter-2-the-plan'), 'Chapter 2 the plan');
+	assert.equal(bookmarkLabel('mark-up'), 'mark up');
+	// What is typed, made a name and shown again, reads as it was typed.
+	assert.equal(bookmarkLabel(bookmarkName('Thailand plans')), 'Thailand plans');
+});
+
+test('highlights are flagged in the overview in a strong colour, those that touch as one', () => {
+	const hl = (y: number, color: string, more: Partial<Stroke> = {}): Stroke => ({
+		color,
+		aspect: 1,
+		angle: 0,
+		hl: true,
+		pts: [20 * Q, y * Q, 4 * Q, 60 * Q, y * Q, 4 * Q],
+		box: { minX: 18, minY: y - 2, maxX: 62, maxY: y + 2 },
+		...more,
+	});
+	const bands = highlightBands([hl(50, 'hl-yellow'), hl(53, 'hl-yellow'), hl(54, 'hl-blue'), hl(120, 'hl-yellow'), hl(200, 'ink', { hl: false })], false);
+	// Two yellow lines that overlap are one band; the blue beside them is its own; ink is not a highlight.
+	assert.deepEqual(
+		bands.map((b) => [b.y0, b.y1]),
+		[
+			[48, 55],
+			[52, 56],
+			[118, 122],
+		],
+	);
+	assert.equal(bands[0]?.color, bands[2]?.color);
+	assert.notEqual(bands[0]?.color, bands[1]?.color);
+	// The page's pale yellow is taken to a strong one of the same hue; a grey is left alone.
+	assert.match(vivid('#fff06a', false), /^hsl\(5\d 95% 4\d%\)$/);
+	assert.equal(vivid('#808080', false), '#808080');
+});

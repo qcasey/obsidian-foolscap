@@ -26,6 +26,7 @@ const ICONS: Record<string, string[]> = {
 	'move-vertical': ['M12 2v20', 'm8 18 4 4 4-4', 'm8 6 4-4 4 4'],
 	plus: ['M5 12h14', 'M12 5v14'],
 	x: ['M18 6 6 18', 'm6 6 12 12'],
+	check: ['M20 6 9 17l-5-5'],
 	maximize: ['M8 3H5a2 2 0 0 0-2 2v3', 'M21 8V5a2 2 0 0 0-2-2h-3', 'M3 16v3a2 2 0 0 0 2 2h3', 'M16 21h3a2 2 0 0 0 2-2v-3'],
 	minimize: ['M8 3v3a2 2 0 0 1-2 2H3', 'M21 8h-3a2 2 0 0 1-2-2V3', 'M3 16h3a2 2 0 0 1 2 2v3', 'M16 21v-3a2 2 0 0 1 2-2h3'],
 	copy: ['M8 8h12v12H8z', 'M4 16V4h12'],
@@ -86,7 +87,6 @@ const alerts: string[] = [];
 const extracted: Notebook[] = [];
 const rests: number[] = [];
 let nextEdit: string | null = null;
-let nextName: string | null = null;
 
 /** A stand-in for the app's Markdown renderer: links, image embeds and plain words. */
 function renderCard(el: HTMLElement, md: string): () => void {
@@ -197,7 +197,6 @@ const host: SurfaceHost = {
 	zoom: () => ({ pinch: zooms.pinch, keep: zooms.keep }),
 	wholeWidth: { get: (turn) => wholeWidths[turn] ?? 0, set: (turn, px) => void (wholeWidths[turn] = px) },
 	corner: () => Number(q.get('corner') ?? 0),
-	nameBookmark: () => Promise.resolve(nextName),
 	bookmarkLink: (id) => `[[Harness#^${id}]]`,
 	full: {
 		on: () => document.body.classList.contains('foolscap-full'),
@@ -326,9 +325,6 @@ Object.assign(window, {
 		alerts,
 		extracted,
 		rests,
-		naming: (name: string | null) => {
-			nextName = name;
-		},
 		alerting: (on: boolean) => {
 			alerting = on;
 			surface.refreshTools();

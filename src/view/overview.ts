@@ -24,9 +24,68 @@ export interface OverviewSource {
 	viewHeight(): number;
 }
 
-/** Thinnest a line is drawn, css px, so small writing still reads as texture. */
-const MIN_LINE = 1;
+/** Thinnest a line is drawn, css px: fine enough that a word keeps its shape and does not close up into a block. */
+const MIN_LINE = 0.55;
+/** Thinnest a highlight is drawn in the strip, css px */
+const MIN_BAND = 3;
+/** How wide the flag at the strip's right edge is that marks a highlight, css px */
+const FLAG = 7;
 
+/** A stretch of the notebook with highlighting in it, mm down, and the colour it is flagged in */
+interface Band {
+	y0: number;
+	y1: number;
+	color: string;
+}
+
+/**
+ * A highlighter's colour made strong enough to find in the strip. On the page a highlight is
+ * pale so that writing shows through it; a few pixels of that on paper cannot be seen.
+ */
+export function vivid(hex: string, dark: boolean): string {
+	const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+	if (!m) return hex;
+	const n = parseInt(m[1] as string, 16);
+	const r = (n >> 16) / 255;
+	const g = ((n >> 8) & 255) / 255;
+	const b = (n & 255) / 255;
+	const max = Math.max(r, g, b);
+	const min = Math.min(r, g, b);
+	const d = max - min;
+	// A grey has no hue to strengthen.
+	if (d < 0.04) return hex;
+	let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+	h = (h * 60 + 360) % 360;
+	// Yellow and green look lighter than blue at the same lightness, so they are taken darker.
+	const l = (dark ? 0.6 : 0.5) - (h > 40 && h < 170 ? 0.07 : 0);
+	return `hsl(${Math.round(h)} 95% ${Math.round(l * 100)}%)`;
+}
+
+/** Where the highlights are, top to bottom: those of one colour that touch or nearly touch are one band. */
+export function highlightBands(strokes: readonly Stroke[], dark: boolean): Band[] {
+	const bands: Band[] = [];
+	for (const s of strokes) {
+		if (!s.hl || s.pts.length < 3) continue;
+		let y0 = Infinity;
+		let y1 = -Infinity;
+		let half = 0;
+		for (let i = 0; i + 2 < s.pts.length; i += 3) {
+			const y = (s.pts[i + 1] as number) / Q;
+			if (y < y0) y0 = y;
+			if (y > y1) y1 = y;
+			half = Math.max(half, (s.pts[i + 2] as number) / Q / 2);
+		}
+		bands.push({ y0: y0 - half, y1: y1 + half, color: vivid(inkColor(s.color, dark), dark) });
+	}
+	bands.sort((a, b) => a.y0 - b.y0);
+	const merged: Band[] = [];
+	for (const b of bands) {
+		const last = merged.filter((m) => m.color === b.color).pop();
+		if (last && b.y0 <= last.y1 + 1) last.y1 = Math.max(last.y1, b.y1);
+		else merged.push(b);
+	}
+	return merged;
+}
 
 export class Overview {
 	readonly el: HTMLElement;
@@ -34,6 +93,8 @@ export class Overview {
 	private readonly win: Window;
 	private readonly observer: ResizeObserver;
 	private strip: HTMLCanvasElement | null = null;
+	/** Where the highlights are, from the last build */
+	private bands: Band[] = [];
 	/** Strip pixels per css px */
 	private density = 1;
 	private stale = true;
@@ -96,19 +157,22 @@ export class Overview {
 		const k = scale * density; // strip px per mm
 		ctx.lineCap = 'round';
 		ctx.lineJoin = 'round';
-		// At this size writing cannot be read, so it is drawn to be recognised instead:
-		// every line at full strength and no thinner than a firm pencil mark, highlights as
-		// solid bands of their colour, cards as blocks.
-		const gap = (0.6 / scale) * Q; // skip points closer than about half a css px
+		// At this size writing cannot be read, so it is drawn to be recognised instead. Ink is
+		// drawn fine and a little see-through, so a word keeps its outline, the gaps between
+		// words stay open and only heavy writing comes out dark. Highlights go underneath as
+		// bands of a strong colour, and are flagged at the edge when the strip is shown.
+		const gap = (0.3 / scale) * Q; // skip points closer than about a third of a css px
 		const paint = (highlights: boolean): void => {
+			ctx.globalAlpha = highlights ? 0.85 : 0.8;
 			for (const s of this.src.strokes()) {
 				const p = s.pts;
 				if (p.length < 3 || !!s.hl !== highlights) continue;
 				let width = 0;
 				for (let i = 2; i < p.length; i += 3) width += p[i] as number;
 				width = (width / (p.length / 3) / Q) * scale;
-				ctx.strokeStyle = inkColor(s.color, look.dark);
-				ctx.lineWidth = Math.max(width * (highlights ? 1 : 1.6), highlights ? 2.5 : MIN_LINE) * density;
+				const color = inkColor(s.color, look.dark);
+				ctx.strokeStyle = highlights ? vivid(color, look.dark) : color;
+				ctx.lineWidth = Math.max(width, highlights ? MIN_BAND : MIN_LINE) * density;
 				ctx.beginPath();
 				let lx = p[0] as number;
 				let ly = p[1] as number;
@@ -121,11 +185,15 @@ export class Overview {
 					lx = x;
 					ly = y;
 				}
+				// A dot has no length to draw; a line back to where it began gives it one.
+				if (p.length < 6) ctx.lineTo((lx / Q) * k, (ly / Q) * k);
 				ctx.stroke();
 			}
+			ctx.globalAlpha = 1;
 		};
 		paint(true);
 		paint(false);
+		this.bands = highlightBands(this.src.strokes(), look.dark);
 		ctx.fillStyle = look.dark ? 'rgba(150,170,255,0.55)' : 'rgba(60,90,200,0.4)';
 		for (const c of this.src.cards()) ctx.fillRect(c.x * k, c.y * k, Math.max(2, c.w * k), Math.max(2, cardHeight(c) * k));
 
@@ -181,6 +249,14 @@ export class Overview {
 		const d = this.density;
 		const sh = Math.min(strip.height - off * d, track * d);
 		if (sh > 0) ctx.drawImage(strip, 0, off * d, strip.width, sh, 0, 0, this.canvas.width, (sh / d) * dpr);
+		// Highlights: a flag at the right edge level with each, in its colour, so they can be found from across the strip.
+		for (const b of this.bands) {
+			const top = b.y0 * scale - off;
+			const tall = Math.max(4, (b.y1 - b.y0) * scale);
+			if (top + tall < 0 || top > track) continue;
+			ctx.fillStyle = b.color;
+			ctx.fillRect(this.canvas.width - FLAG * dpr, Math.round(top * dpr), FLAG * dpr, Math.round(tall * dpr));
+		}
 		// Bookmarks: a line right across and a tab at the left, each in its own colour, drawn over the strip so they stay sharp and plain to see.
 		for (const m of this.src.bookmarks()) {
 			const y = m.y * scale - off;

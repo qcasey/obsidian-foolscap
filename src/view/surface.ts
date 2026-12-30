@@ -399,7 +399,8 @@ export class Surface {
 				}
 			},
 			...(host.bookmarkLink ? { link: (mark: Bookmark) => this.copyBookmarkLink(mark) } : {}),
-			...(host.nameBookmark ? { rename: (mark: Bookmark) => void this.renameBookmark(mark) } : {}),
+			rename: (mark, raw) => this.renameBookmark(mark, raw),
+			reveal: (mark, top, bottom) => this.revealBookmark(mark, top, bottom),
 			remove: (mark) => this.commit([{ kind: 'mark', add: false, mark, index: this.notebook.bookmarks.indexOf(mark) }]),
 		});
 		this.toolbar = new Toolbar(this.root, this);
@@ -2659,23 +2660,34 @@ export class Surface {
 		return true;
 	}
 
-	/** Ask for a name of the writer's own for a bookmark. Links are made with it from then on. */
-	private async renameBookmark(mark: Bookmark): Promise<void> {
-		const raw = await this.host.nameBookmark?.(mark.id);
-		if (raw === null || raw === undefined || this.destroyed || !this.notebook.bookmarks.includes(mark)) return;
+	/** Give a bookmark the name the writer typed. Links are made with it from then on. Says whether the name could be taken. */
+	private renameBookmark(mark: Bookmark, raw: string): boolean {
+		if (this.destroyed || !this.notebook.bookmarks.includes(mark)) return true;
 		const name = bookmarkName(raw);
-		if (name === mark.id) return;
+		if (name === mark.id) return true;
 		if (!name) {
 			this.toast('A name needs letters or digits');
-			return;
+			return false;
 		}
 		if (this.notebook.bookmarks.some((m) => m !== mark && m.id.toLowerCase() === name.toLowerCase())) {
 			this.toast('Another bookmark has that name');
-			return;
+			return false;
 		}
 		// A name of the numbered kind counts as given out, like any other.
 		this.notebook.marked = bookmarkCount([{ ...mark, id: name }], this.notebook.marked);
 		this.commit([{ kind: 'name', mark, from: mark.id, to: name }]);
+		return true;
+	}
+
+	/**
+	 * Move the page so a bookmark lies between two heights in the window, css px: it is being
+	 * named, and a keyboard on the screen has taken the rest. Left alone if it is there already.
+	 */
+	private revealBookmark(mark: Bookmark, top: number, bottom: number): void {
+		if (!this.paneWidth || bottom <= top) return;
+		const at = this.column.getBoundingClientRect().top + this.layout.toCss(mark.y);
+		if (at >= top && at <= bottom) return;
+		this.scroller.scrollTop += at - (top + (bottom - top) * 0.35);
 	}
 
 	/** Put a link to a bookmark where it can be pasted into a note. */

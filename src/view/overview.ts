@@ -22,6 +22,34 @@ export interface OverviewSource {
 	extent(): number;
 	/** Height of the viewport, mm */
 	viewHeight(): number;
+	/** Where the top of the viewport is, mm down the notebook */
+	viewTop(): number;
+	/** The bottom of everything on the page, bookmarks too, mm */
+	contentEnd(): number;
+	/** Bring this place, mm down the notebook, to the top of the viewport. */
+	scrollTo(mm: number): void;
+}
+
+/** Clean paper the strip keeps below the last of the writing, in viewports: room for the next lines, and no further. */
+const SPARE = 0.5;
+
+/**
+ * How far down the strip reaches, mm. It ends a little below the last of the writing, not at
+ * the end of the paper, so the slider cannot be dragged off into empty sheets. A view already
+ * further down than that (a finger scrolled there) is still within it, so the slider always
+ * says where the view is.
+ */
+export function overviewReach(end: number, viewH: number, extent: number, viewTop: number): number {
+	const written = Math.min(Math.max(extent, viewH), end + viewH * SPARE);
+	return Math.max(viewH, written, viewTop + viewH);
+}
+
+/**
+ * How wide the strip is in a pane of this width, css px. A wide pane (an iPad on its side)
+ * gives it more, so the writing in it is drawn half as large again; a narrow one keeps the page.
+ */
+export function overviewWidth(pane: number): number {
+	return Math.round(Math.min(140, Math.max(92, pane * 0.115)));
 }
 
 /** Thinnest a line is drawn, css px: fine enough that a word keeps its shape and does not close up into a block. */
@@ -99,7 +127,10 @@ export class Overview {
 	private density = 1;
 	private stale = true;
 	private timer = 0;
-	private drag: { id: number; grab: number } | null = null;
+	/** The pointer dragging the slider, where on the slider it holds, and how far the strip reached when it took hold, mm */
+	private drag: { id: number; grab: number; reach: number } | null = null;
+	/** How far down the strip reaches, from the last draw, mm */
+	private reach = 0;
 	/** Slider geometry from the last draw, css px */
 	private track = 0;
 	private thumb = 0;
@@ -138,6 +169,7 @@ export class Overview {
 		this.el.remove();
 	}
 
+	/** Draw the writing into the off-screen strip. It is as long as what is written; paper below that is filled in when shown. */
 	private build(w: number, docH: number, scale: number): void {
 		const look = this.src.look();
 		// As sharp as the screen, short of a strip so long it would be all memory.
@@ -196,22 +228,6 @@ export class Overview {
 		this.bands = highlightBands(this.src.strokes(), look.dark);
 		ctx.fillStyle = look.dark ? 'rgba(150,170,255,0.55)' : 'rgba(60,90,200,0.4)';
 		for (const c of this.src.cards()) ctx.fillRect(c.x * k, c.y * k, Math.max(2, c.w * k), Math.max(2, cardHeight(c) * k));
-
-		// Sheet numbers down the edge: landmarks in a long notebook, whichever layout it is in.
-		const size = 8 * density;
-		ctx.font = `600 ${size}px -apple-system, "Segoe UI", sans-serif`;
-		ctx.textAlign = 'right';
-		ctx.textBaseline = 'top';
-		for (let n = 0; n * PAGE_H * k < strip.height; n++) {
-			const y = Math.round(n * PAGE_H * k);
-			if (n > 0) {
-				ctx.fillStyle = look.rule;
-				ctx.fillRect(0, y, strip.width, Math.max(1, Math.round(density)));
-			}
-			ctx.fillStyle = look.dark ? 'rgba(255,255,255,0.5)' : 'rgba(0,0,0,0.42)';
-			ctx.fillText(String(n + 1), strip.width - 3 * density, y + 3 * density);
-		}
-		ctx.globalAlpha = 1;
 		this.stale = false;
 	}
 
@@ -220,8 +236,8 @@ export class Overview {
 		const h = this.el.clientHeight;
 		if (!w || !h) return;
 		const scale = w / PAGE_W; // css px per mm
-		const docH = Math.max(1, this.src.extent() * scale);
-		if (this.stale || !this.strip) this.build(w, docH, scale);
+		const end = this.src.contentEnd();
+		if (this.stale || !this.strip) this.build(w, Math.max(1, Math.ceil(end * scale) + 2), scale);
 		const strip = this.strip;
 		if (!strip) return;
 
@@ -230,14 +246,19 @@ export class Overview {
 		const ctx = this.canvas.getContext('2d');
 		if (!ctx) return;
 		const look = this.src.look();
-		const sc = this.src.scroller;
-		const max = sc.scrollHeight - sc.clientHeight;
-		const p = max > 0 ? Math.min(1, Math.max(0, sc.scrollTop / max)) : 0;
+		const viewH = this.src.viewHeight();
+		const viewTop = this.src.viewTop();
+		// While the slider is held the strip keeps the reach it had, so it does not shift under the finger.
+		const reach = this.drag ? this.drag.reach : overviewReach(end, viewH, this.src.extent(), viewTop);
+		this.reach = reach;
+		const docH = Math.max(1, reach * scale);
+		const run = reach - viewH;
+		const p = run > 0 ? Math.min(1, Math.max(0, viewTop / run)) : 0;
 
 		// A notebook longer than the strip slides through it as you scroll, as in an editor's minimap.
 		const track = Math.min(h, docH);
 		const off = docH > h ? p * (docH - h) : 0;
-		const thumb = Math.min(track, Math.max(14, this.src.viewHeight() * scale));
+		const thumb = Math.min(track, Math.max(14, viewH * scale));
 		const thumbTop = p * (track - thumb);
 		this.track = track;
 		this.thumb = thumb;
@@ -246,9 +267,28 @@ export class Overview {
 		ctx.setTransform(1, 0, 0, 1, 0, 0);
 		ctx.fillStyle = look.dark ? '#141416' : '#ececec';
 		ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+		// Paper as far as the strip reaches, and the writing over it.
+		ctx.fillStyle = look.fill;
+		ctx.fillRect(0, 0, this.canvas.width, Math.round(track * dpr));
 		const d = this.density;
 		const sh = Math.min(strip.height - off * d, track * d);
 		if (sh > 0) ctx.drawImage(strip, 0, off * d, strip.width, sh, 0, 0, this.canvas.width, (sh / d) * dpr);
+		// Sheet numbers down the edge: landmarks in a long notebook, whichever layout it is in.
+		ctx.font = `600 ${8 * dpr}px -apple-system, "Segoe UI", sans-serif`;
+		ctx.textAlign = 'right';
+		ctx.textBaseline = 'top';
+		const sheet = PAGE_H * scale;
+		for (let n = Math.max(0, Math.floor(off / sheet)); n * sheet - off < track; n++) {
+			const y = Math.round((n * sheet - off) * dpr);
+			if (n > 0 && y >= 0) {
+				ctx.fillStyle = look.rule;
+				ctx.fillRect(0, y, this.canvas.width, Math.max(1, Math.round(dpr)));
+			}
+			// A number that would be cut off by the end of the strip is left out.
+			if (n * sheet - off + 12 > track) continue;
+			ctx.fillStyle = look.dark ? 'rgba(255,255,255,0.5)' : 'rgba(0,0,0,0.42)';
+			ctx.fillText(String(n + 1), this.canvas.width - 3 * dpr, y + 3 * dpr);
+		}
 		// Highlights: a flag at the right edge level with each, in its colour, so they can be found from across the strip.
 		for (const b of this.bands) {
 			const top = b.y0 * scale - off;
@@ -280,12 +320,12 @@ export class Overview {
 		ctx.fillRect(0, (thumbTop + thumb) * dpr - Math.max(1, dpr), this.canvas.width, Math.max(1, dpr));
 	}
 
+	/** Put the slider's top at `y - grab` down the strip. The furthest that goes is the end of the strip's reach. */
 	private scrollTo(y: number, grab: number): void {
-		const sc = this.src.scroller;
-		const max = sc.scrollHeight - sc.clientHeight;
 		const run = this.track - this.thumb;
-		if (max <= 0 || run <= 0) return;
-		sc.scrollTop = Math.min(1, Math.max(0, (y - grab) / run)) * max;
+		const far = (this.drag?.reach ?? this.reach) - this.src.viewHeight();
+		if (far <= 0 || run <= 0) return;
+		this.src.scrollTo(Math.min(1, Math.max(0, (y - grab) / run)) * far);
 	}
 
 	private readonly onDown = (e: PointerEvent): void => {
@@ -294,7 +334,7 @@ export class Overview {
 		const y = e.clientY - this.el.getBoundingClientRect().top;
 		// Grab the slider where it was touched; touching elsewhere brings the slider there.
 		const onThumb = y >= this.thumbTop && y <= this.thumbTop + this.thumb;
-		this.drag = { id: e.pointerId, grab: onThumb ? y - this.thumbTop : this.thumb / 2 };
+		this.drag = { id: e.pointerId, grab: onThumb ? y - this.thumbTop : this.thumb / 2, reach: this.reach };
 		try {
 			this.el.setPointerCapture(e.pointerId);
 		} catch {
@@ -309,6 +349,9 @@ export class Overview {
 	};
 
 	private readonly onUp = (e: PointerEvent): void => {
-		if (this.drag && e.pointerId === this.drag.id) this.drag = null;
+		if (!this.drag || e.pointerId !== this.drag.id) return;
+		this.drag = null;
+		// The strip may reach less far now that the view has come back up.
+		this.sync();
 	};
 }

@@ -1747,7 +1747,7 @@ test('the ring spread round less than a whole circle is a fan that opens into th
 // ---------------------------------------------------------------- the name on a bookmark, highlights in the overview
 
 import { bookmarkLabel } from '../src/view/bookmarks';
-import { highlightBands, vivid } from '../src/view/overview';
+import { highlightBands, overviewReach, overviewWidth, vivid } from '../src/view/overview';
 
 test('a bookmark shows the name it was given, and nothing for the name it came with', () => {
 	assert.equal(bookmarkLabel('mark-3'), '');
@@ -1783,4 +1783,19 @@ test('highlights are flagged in the overview in a strong colour, those that touc
 	// The page's pale yellow is taken to a strong one of the same hue; a grey is left alone.
 	assert.match(vivid('#fff06a', false), /^hsl\(5\d 95% 4\d%\)$/);
 	assert.equal(vivid('#808080', false), '#808080');
+});
+
+test('the overview ends a little below the writing, and is wider in a wide pane', () => {
+	// Six and a half sheets written, twelve of paper, a view 150 mm tall: the strip stops half a view below the writing.
+	assert.equal(overviewReach(1930, 150, 12 * 297, 0), 2005);
+	// So the furthest the slider takes the view leaves the last of the writing on the screen.
+	assert.ok(overviewReach(1930, 150, 12 * 297, 0) - 150 < 1930);
+	// A view a finger has taken further down is still inside the strip, at its foot.
+	assert.equal(overviewReach(1930, 150, 12 * 297, 2600), 2750);
+	// It never reaches past the paper there is, and an empty notebook is one view long.
+	assert.equal(overviewReach(880, 150, 891, 0), 891);
+	assert.equal(overviewReach(0, 150, 297, 0), 150);
+	// An 11-inch iPad on its side, upright, and a phone.
+	assert.deepEqual([1210, 834, 390].map(overviewWidth), [139, 96, 92]);
+	assert.equal(overviewWidth(2000), 140);
 });

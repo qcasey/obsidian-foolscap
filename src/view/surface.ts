@@ -47,7 +47,7 @@ import { Hud } from './hud';
 import { openCompare, type Take } from './compare';
 import { openInfo, type InfoKey } from './info';
 import { BAND_H, BANDS_PER_PAGE, PAGE_H, PAGE_W, PageLayout, ZOOM_MAX, zoomForWidth } from './layout';
-import { Overview } from './overview';
+import { Overview, overviewWidth } from './overview';
 import { arrived, timed } from './stalls';
 import { EMBED_PAD } from './static';
 import { openTip } from './tip';
@@ -509,6 +509,11 @@ export class Surface {
 				paged: () => this.layout.paged,
 				extent: () => this.bands * BAND_H,
 				viewHeight: () => this.scroller.clientHeight / this.layout.sy,
+				viewTop: () => this.layout.toDocNear(this.scroller.scrollTop),
+				contentEnd: () => this.notebook.bookmarks.reduce((b, m) => Math.max(b, m.y), contentBottom(this.notebook)),
+				scrollTo: (mm) => {
+					this.scroller.scrollTop = this.layout.toCss(mm);
+				},
 			});
 		} else if (!tools.overview && this.overview) {
 			this.overview.destroy();
@@ -678,6 +683,9 @@ export class Surface {
 	}
 
 	private layoutNow(): void {
+		// The overview's width goes by the pane's, and the page has what is left.
+		const pane = this.root.clientWidth;
+		if (pane) this.root.style.setProperty('--foolscap-overview', `${overviewWidth(pane)}px`);
 		const w = this.scroller.clientWidth;
 		const dpr = this.win.devicePixelRatio || 1;
 		if (!w || (w === this.paneWidth && dpr === this.rawDpr)) {

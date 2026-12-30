@@ -53,6 +53,35 @@ for (const dark of [false, true]) {
 		o.fullStrength = +(dark / all).toFixed(3); o.partStrength = +(mid / all).toFixed(3);
 		return o;
 	});
+	// The slider dragged to the foot of the strip and well past it: the view stops with the last of the writing still on the screen.
+	const box = await page.locator('.foolscap-overview').boundingBox();
+	const where = () => page.evaluate(() => {
+		const S = window.foolscap.surface; const sc = document.querySelector('.foolscap-scroller');
+		const end = Math.max(...S.notebook.strokes.map((s) => s.box.maxY));
+		return { top: Math.round(S.scrollY), tall: Math.round(sc.clientHeight / S.layout.sy), end: Math.round(end), paper: Math.round(sc.scrollHeight / S.layout.sy) };
+	});
+	out.width = Math.round(box.width);
+	await page.mouse.move(box.x + box.width / 2, box.y + 40);
+	await page.mouse.down();
+	await page.mouse.move(box.x + box.width / 2, box.y + box.height + 400, { steps: 12 });
+	await page.waitForTimeout(200);
+	const held = await where();
+	await page.mouse.up();
+	await page.waitForTimeout(200);
+	out.dragged = held;
+	out.writingStillSeen = held.top < held.end && held.top + held.tall > held.end;
+	// A finger takes the page further down than that; the slider follows at the foot of the strip, and a touch halfway up the strip comes back to the writing.
+	await page.evaluate(() => { document.querySelector('.foolscap-scroller').scrollTop += 2500; });
+	await page.waitForTimeout(300);
+	out.scrolledOn = await where();
+	const far = join(process.env.OUT || tmpdir(), `overview-far-${dark ? 'dark' : 'light'}.png`);
+	await page.locator('.foolscap-overview').screenshot({ path: far });
+	await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+	await page.waitForTimeout(300);
+	out.touchedBack = await where();
+	out.backInWriting = out.touchedBack.top < out.touchedBack.end;
+	await page.evaluate(() => { document.querySelector('.foolscap-scroller').scrollTop = 0; });
+	await page.waitForTimeout(300);
 	const shot = join(process.env.OUT || tmpdir(), `overview-${dark ? 'dark' : 'light'}.png`);
 	await page.locator('.foolscap-overview').screenshot({ path: shot });
 	console.log(dark ? 'dark' : 'light', JSON.stringify(out), shot);

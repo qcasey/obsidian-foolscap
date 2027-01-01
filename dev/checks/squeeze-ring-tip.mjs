@@ -260,9 +260,13 @@ out.ring = await page.evaluate(async () => {
 	const [hx, hy] = centre(hub);
 	penAt('pointerdown', hx + 28, hy, { id: 100 }); for (let i = 1; i <= 6; i++) penAt('move', hx + 28 + i * 0.5, hy + i, { id: 100 }); penAt('pointerup', hx + 31, hy + 6, { id: 100 });
 	o.writesThrough = S.notebook.strokes.length - n; // want 1
-	// taken into a corner, the open ring is still whole
+	// the dot is faint until it is dragged
+	o.dotFaint = getComputedStyle(hub).opacity; // want 0.25
+	{ const [x, y] = centre(hub); penAt('pointerdown', x, y, { id: 102 }); penAt('move', x + 30, y, { id: 102 }, hub); await wait(250); o.dotDragged = getComputedStyle(hub).opacity; penAt('pointerup', x + 30, y, { id: 102 }, hub); await frame(); await wait(250); } // want 1
+	// taken into a corner, the dot stays in sight and the pens run off the edge
 	await drag(hub, 2000, 2000, 101);
-	o.wholeInACorner = whole();
+	o.wholeInACorner = whole(); // want false
+	{ const r = hub.getBoundingClientRect(); o.dotSeenInACorner = r.left >= root.left && r.top >= root.top && r.right <= root.right && r.bottom <= root.bottom; o.dotFromCorner = [Math.round(root.right - centre(hub)[0]), Math.round(root.bottom - centre(hub)[1])]; } // want true, [26, 26]
 	o.clockInACorner = clock();
 	return o;
 });

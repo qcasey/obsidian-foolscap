@@ -1521,7 +1521,7 @@ svg.foolscap-fav-icon {
 	display: none;
 	width: 0;
 	height: 0;
-	/* Opened near an edge it moves in far enough to be whole, and goes back when shut. */
+	/* Never yet dragged, and opened near an edge, it moves in far enough to be whole, and goes back when shut. */
 	transition: top 0.18s ease, left 0.18s ease;
 	user-select: none;
 	-webkit-user-select: none;
@@ -1535,6 +1535,12 @@ svg.foolscap-fav-icon {
 /* The radius, half a pen and 8px clear. */
 .foolscap-ring.is-open {
 	--foolscap-ring-reach: calc(var(--foolscap-ring-r) + 31px);
+}
+
+/* Once it has been dragged somewhere it stays there, open or shut: only the dot is kept inside the view, and the pens may run off the edge. */
+.foolscap-ring.is-placed {
+	top: calc(26px + var(--foolscap-ring-y, 0.5) * (100% - 52px));
+	left: calc(26px + var(--foolscap-ring-x, 1) * (100% - 52px));
 }
 
 .foolscap-ring.is-dragging {
@@ -1555,6 +1561,9 @@ svg.foolscap-fav-icon {
 	box-shadow: 0 1px 6px rgba(0, 0, 0, 0.22);
 	cursor: grab;
 	touch-action: none;
+	/* Barely there until it is being dragged. */
+	opacity: 0.25;
+	transition: opacity 0.15s ease;
 }
 
 .foolscap-ring.is-open .foolscap-ring-hub {
@@ -1563,6 +1572,7 @@ svg.foolscap-fav-icon {
 
 .foolscap-ring.is-dragging .foolscap-ring-hub {
 	cursor: grabbing;
+	opacity: 1;
 }
 
 /* What the pens lie on: a band of the app's background, half seen through. The middle is left clear, and the pen writes through all of it but the pens themselves. */

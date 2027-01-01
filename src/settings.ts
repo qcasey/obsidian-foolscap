@@ -28,7 +28,7 @@ export interface FoolscapSettings extends ReaderSettings {
 	diagnostics: boolean;
 	/** Where the toolbar goes */
 	toolbar: ToolbarPlace;
-	/** Where it goes in full screen, where there is no title bar */
+	/** Where it goes in full screen, where there is no title bar. Only used while the toolbar lives in the title bar: at an edge it stays at that edge. */
 	toolbarFull: ToolbarPlace;
 	/** Put a button in the toolbar that dims the screen */
 	dimButton: boolean;
@@ -142,10 +142,13 @@ export class FoolscapSettingTab extends PluginSettingTab {
 						s.toolbar = v === 'header' || FLOATING.includes(v as ToolbarPlace) ? (v as ToolbarPlace) : 'left';
 						save();
 						this.plugin.refreshViews();
+						// The full screen choice below comes and goes with this one.
+						this.display();
 					}),
 			);
 
-		new Setting(containerEl)
+		// Only the title bar needs a second place: full screen has no title bar.
+		if (s.toolbar === 'header') new Setting(containerEl)
 			.setName('Toolbar in full screen')
 			.setDesc('Full screen has no title bar.')
 			.addDropdown((d) =>

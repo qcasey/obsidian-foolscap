@@ -186,7 +186,12 @@ export default class FoolscapPlugin extends Plugin {
 		// obsidian://foolscap?tool=toggle — what an Apple Pencil squeeze can reach, by way of a shortcut.
 		// With no notebook to be seen, there is nothing to switch tools on: the link goes to the
 		// notebook last used instead, and leaves the tool as it was.
+		// With a sudoku in front (the Pencil Sudoku plugin) the squeeze is not meant for a notebook: nothing happens.
 		this.registerObsidianProtocolHandler(PROTOCOL_ACTION, (params) => {
+			if (this.sudokuInFront()) {
+				if (this.settings.diagnostics) new Notice('Squeeze link: a sudoku is in front, nothing done');
+				return;
+			}
 			const shown = this.shownView();
 			if (this.settings.diagnostics) new Notice(shown ? 'Squeeze link: tool switched' : 'Squeeze link: no notebook in front, going to the last one');
 			if (!shown) {
@@ -778,6 +783,13 @@ export default class FoolscapPlugin extends Plugin {
 			if (v === this.lastView || !found) found = v;
 		});
 		return found;
+	}
+
+	/** Is a puzzle of the Pencil Sudoku plugin on the screen, with no notebook the app counts as active? */
+	private sudokuInFront(): boolean {
+		const { workspace } = this.app;
+		if (workspace.getActiveViewOfType(NotebookView)) return false;
+		return workspace.getLeavesOfType('pencil-sudoku').some((leaf) => leaf.view.containerEl.isShown());
 	}
 
 	/** Is the notebook being given the whole window? Not kept between sessions. */

@@ -187,7 +187,7 @@ const host: SurfaceHost = {
 		clip = c;
 	},
 	toolbar: () => ({ place: (document.body.classList.contains('foolscap-full') ? (q.get('toolbarFull') ?? 'left') : (q.get('toolbar') ?? 'left')) as ToolbarPlace, slot: document.getElementById('slot') }),
-	fade: () => q.get('fade') === '1',
+	fade: () => Number(q.get('fade') ?? 100) / 100,
 	// A check sets `window.tapDim`.
 	tapDim: () => (window as { tapDim?: 'off' | 'double' | 'triple' }).tapDim ?? 'off',
 	moveToolbar: (side) => q.set(document.body.classList.contains('foolscap-full') ? 'toolbarFull' : 'toolbar', side),

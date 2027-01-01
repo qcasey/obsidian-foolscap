@@ -1663,11 +1663,11 @@ test('pens over the page: a list of its own, empty to begin with, of pens and hi
 	assert.equal(canAddQuick(t), true);
 	// A highlighter is kept with its size and its colour, and two that differ in either are two.
 	selectTool(t, 'highlighter');
-	t.highlighter = { size: 6, color: 'hl-pink' };
+	t.highlighter = { size: 6, color: 'hl-pink', erase: false };
 	assert.equal(addQuick(t), true);
-	t.highlighter = { size: 12, color: 'hl-pink' };
+	t.highlighter = { size: 12, color: 'hl-pink', erase: false };
 	assert.equal(addQuick(t), true);
-	t.highlighter = { size: 12, color: 'hl-yellow' };
+	t.highlighter = { size: 12, color: 'hl-yellow', erase: false };
 	assert.equal(addQuick(t), true);
 	assert.equal(addQuick(t), false);
 	assert.equal(t.quick.length, 4);
@@ -1743,6 +1743,7 @@ test('the ring spread round less than a whole circle is a fan that opens into th
 
 import { bookmarkLabel } from '../src/view/bookmarks';
 import { highlightBands, overviewReach, overviewWidth, vivid } from '../src/view/overview';
+import { fadeTo } from '../src/view/host';
 
 test('a bookmark shows the name it was given, and nothing for the name it came with', () => {
 	assert.equal(bookmarkLabel('mark-3'), '');
@@ -1823,4 +1824,23 @@ test('a toolbar that is held goes to another edge only when carried well clear o
 	assert.equal(edgeFor(600, 700, 1200, 800, 'top'), 'bottom');
 	// Out in the page but still nearest its own edge, it stays.
 	assert.equal(edgeFor(150, 400, 1200, 800, 'left'), 'left');
+});
+
+test('the highlighter can be set to take highlighting off, and a colour kept over the page sets it back', () => {
+	assert.equal(defaultTools().highlighter.erase, false);
+	assert.equal(normalizeTools({ highlighter: { size: 6, color: 'hl-pink', erase: true } } as never).highlighter.erase, true);
+	assert.equal(normalizeTools({ highlighter: { size: 6, color: 'hl-pink' } } as never).highlighter.erase, false);
+	const t = defaultTools();
+	selectTool(t, 'highlighter');
+	t.highlighter = { size: 6, color: 'hl-pink', erase: false };
+	addQuick(t);
+	assert.equal(quickAt(t), 0);
+	// Taking highlighting off, it is not the pink highlighter that is in hand.
+	t.highlighter.erase = true;
+	assert.equal(quickAt(t), -1);
+	useQuick(t, t.quick[0] as Quick);
+	assert.equal(t.highlighter.erase, false);
+	assert.equal(quickAt(t), 0);
+	// What a faint toolbar may be set to: tens from 10 to 100.
+	assert.deepEqual([fadeTo(34, 30), fadeTo(5, 30), fadeTo(250, 30), fadeTo('half', 30), fadeTo(undefined, 100)], [30, 10, 100, 30, 100]);
 });

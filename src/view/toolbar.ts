@@ -50,7 +50,8 @@ export class Toolbar {
 	private readonly win: Window;
 	private readonly sizes: ResizeObserver;
 	private idleTimer = 0;
-	private fades = false;
+	/** How much of the bar shows when it has been left alone, 0.1 to 1; at 1 it never goes faint */
+	private fades = 1;
 	private readonly toolBtns = {} as Record<Tool, HTMLElement>;
 	private readonly undoBtn: HTMLElement;
 	private readonly redoBtn: HTMLElement;
@@ -211,7 +212,7 @@ export class Toolbar {
 	private readonly wake = (): void => {
 		this.win.clearTimeout(this.idleTimer);
 		this.dock.classList.remove('is-idle');
-		if (!this.surface.host.fade?.()) return;
+		if (this.fades >= 1) return;
 		this.idleTimer = this.win.setTimeout(() => {
 			if (this.popover || this.press) this.wake();
 			else this.dock.classList.add('is-idle');
@@ -374,9 +375,10 @@ export class Toolbar {
 		this.favBtn.classList.toggle('is-on', t.palette);
 		this.dimBtn.hidden = !this.surface.host.dim?.();
 		// The setting may have changed: a bar that should not be faint is not, and one that may be starts its wait.
-		const fades = this.surface.host.fade?.() ?? false;
+		const fades = Math.min(1, Math.max(0.1, this.surface.host.fade?.() ?? 1));
 		if (fades !== this.fades) {
 			this.fades = fades;
+			this.dock.style.setProperty('--foolscap-dock-faint', String(fades));
 			this.wake();
 		}
 		this.palette.refresh();

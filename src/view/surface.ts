@@ -140,6 +140,8 @@ interface Selection {
 interface Gesture {
 	pointerId: number;
 	erase: boolean;
+	/** The rubbing is the highlighter's: only highlighting goes, as wide as the highlighter, and writing is left */
+	hlOnly?: boolean;
 	/** Where the column sits in the window, refreshed if the page moves mid-stroke */
 	left: number;
 	top: number;
@@ -1228,7 +1230,7 @@ export class Surface {
 
 	/** Rub the eraser from its last position to (x, y), mm. */
 	private eraseTo(g: Gesture, x: number, y: number): void {
-		const r = this.host.tools.eraser;
+		const r = g.hlOnly ? this.host.tools.highlighter.size / 2 : this.host.tools.eraser;
 		// Step along the path so a quick swipe leaves no gaps between samples.
 		const far = Math.hypot(x - g.ex, y - g.ey);
 		const n = Math.max(1, Math.ceil(far / (r * 0.5)));
@@ -1240,12 +1242,13 @@ export class Surface {
 
 	private eraseAt(g: Gesture, x: number, y: number, r: number): void {
 		const strokes = this.notebook.strokes;
-		const precise = this.host.tools.eraserMode === 'precise';
+		// The highlighter taking highlighting off takes only what it goes over, whichever way the eraser is set.
+		const precise = g.hlOnly || this.host.tools.eraserMode === 'precise';
 		const qx = x * Q;
 		const qy = y * Q;
 		for (let i = strokes.length - 1; i >= 0; i--) {
 			const s = strokes[i];
-			if (!s) continue;
+			if (!s || (g.hlOnly && !s.hl)) continue;
 			const b = s.box;
 			if (x < b.minX - r || x > b.maxX + r || y < b.minY - r || y > b.maxY + r) continue;
 			if (precise) {
@@ -1370,7 +1373,8 @@ export class Surface {
 		const g: Gesture = {
 			pointerId: e.pointerId,
 			// A stylus that reports its eraser end erases whatever the toolbar says.
-			erase: tools.tool === 'eraser' || (e.buttons & 32) !== 0,
+			erase: tools.tool === 'eraser' || (e.buttons & 32) !== 0 || this.unhighlighting,
+			hlOnly: tools.tool !== 'eraser' && (e.buttons & 32) === 0 && this.unhighlighting,
 			left: 0,
 			top: 0,
 			stale: false,
@@ -2938,9 +2942,15 @@ export class Surface {
 
 	// ---------------------------------------------------------------- cursors
 
+	/** Is the highlighter in hand, and set to take highlighting off? */
+	private get unhighlighting(): boolean {
+		const t = this.host.tools;
+		return t.tool === 'highlighter' && t.highlighter.erase;
+	}
+
 	private showCursor(clientX: number, clientY: number): void {
 		const r = this.root.getBoundingClientRect();
-		const d = this.host.tools.eraser * 2 * this.layout.sx;
+		const d = (this.unhighlighting ? this.host.tools.highlighter.size : this.host.tools.eraser * 2) * this.layout.sx;
 		const c = this.cursor;
 		c.style.width = c.style.height = `${d}px`;
 		c.style.transform = `translate(${clientX - r.left - d / 2}px, ${clientY - r.top - d / 2}px)`;
@@ -3058,7 +3068,7 @@ export class Surface {
 		if (e.pointerType === 'pen' && e.target !== this.scroller) this.ready(e);
 		// The dot and the eraser's circle go where the line or the rubbing would: moved as they are, by the hold of the stroke before.
 		const [ox, oy] = this.tipShift(e);
-		if (tools.tool === 'eraser') {
+		if (tools.tool === 'eraser' || this.unhighlighting) {
 			this.showCursor(e.clientX + ox, e.clientY + oy);
 			return;
 		}

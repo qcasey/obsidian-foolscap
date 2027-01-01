@@ -72,6 +72,10 @@ export interface Clip {
 export type ToolbarPlace = 'left' | 'right' | 'top' | 'bottom' | 'header';
 /** The places a toolbar can float; in full screen there is no title bar to sit in */
 export const FLOATING: readonly ToolbarPlace[] = ['left', 'right', 'top', 'bottom'];
+/** What a faint toolbar may be set to, percent: tens from 10 to 100. Anything else is `fallback`. */
+export function fadeTo(v: unknown, fallback: number): number {
+	return typeof v === 'number' && Number.isFinite(v) ? Math.min(100, Math.max(10, Math.round(v / 10) * 10)) : fallback;
+}
 /** An edge of the view the toolbar can stand at */
 export type BarSide = 'left' | 'right' | 'top' | 'bottom';
 
@@ -95,7 +99,8 @@ export interface ToolState {
 	pen: PenId;
 	color: string;
 	pens: Record<PenId, PenState>;
-	highlighter: { size: number; color: string };
+	/** `erase`: the highlighter takes highlighting off where it goes, and leaves writing alone, until a colour is picked again */
+	highlighter: { size: number; color: string; erase: boolean };
 	/** Eraser radius, mm */
 	eraser: number;
 	/** `precise` removes only what is under the eraser; `stroke` removes whole strokes. */
@@ -170,7 +175,7 @@ export function defaultTools(): ToolState {
 		pen: 'fountain',
 		color: DEFAULT_INK,
 		pens,
-		highlighter: { size: HIGHLIGHTER.size, color: DEFAULT_HIGHLIGHT },
+		highlighter: { size: HIGHLIGHTER.size, color: DEFAULT_HIGHLIGHT, erase: false },
 		eraser: 3,
 		eraserMode: 'precise',
 		lead: 0,
@@ -226,6 +231,7 @@ export function normalizeTools(raw: unknown): ToolState {
 	if (isInk(r.color)) d.color = r.color;
 	d.highlighter.size = num(r.highlighter?.size, HIGHLIGHT_MIN, HIGHLIGHT_MAX, d.highlighter.size);
 	if (isInk(r.highlighter?.color)) d.highlighter.color = r.highlighter.color;
+	d.highlighter.erase = r.highlighter?.erase === true;
 	d.eraser = num(r.eraser, 0.5, 15, d.eraser);
 	if (r.eraserMode === 'precise' || r.eraserMode === 'stroke') d.eraserMode = r.eraserMode;
 	d.lead = num(r.lead, 0, 40, d.lead);
@@ -344,6 +350,8 @@ export function sameQuick(a: Quick, b: Quick): boolean {
 /** Which of those over the page is in hand, or -1: only while a pen or a highlighter is the tool. */
 export function quickAt(t: ToolState): number {
 	if (t.tool !== 'pen' && t.tool !== 'highlighter') return -1;
+	// A highlighter that is taking highlighting off is none of those kept: they are kept by their colour.
+	if (t.tool === 'highlighter' && t.highlighter.erase) return -1;
 	const hand = quickInHand(t);
 	return t.quick.findIndex((q) => sameQuick(q, hand));
 }
@@ -368,7 +376,7 @@ export function useQuick(t: ToolState, q: Quick): void {
 		useFavorite(t, q);
 		return;
 	}
-	t.highlighter = { size: q.size, color: q.color };
+	t.highlighter = { size: q.size, color: q.color, erase: false };
 	if (q.color.startsWith('#') && !t.customInks.includes(q.color)) t.customInks = [...t.customInks, q.color].slice(-MAX_CUSTOM_INKS);
 	selectTool(t, 'highlighter');
 }
@@ -428,8 +436,8 @@ export interface SurfaceHost {
 	dim?(): boolean;
 	/** Quick taps of a finger on the page that dim the screen: two, three, or never. Never unless the settings say so. */
 	tapDim?(): TapDim;
-	/** The toolbar at an edge of the page goes faint when it has been left alone a few seconds. */
-	fade?(): boolean;
+	/** How much of the toolbar at an edge of the page shows once it has been left alone a few seconds, from 0.1 to 1. At 1, or unsaid, it never goes faint. */
+	fade?(): number;
 	/**
 	 * How the page zooms. `pinch`: two fingers always zoom, with no button to allow it first.
 	 * `keep`: a pane made narrower keeps the writing its size and shows part of the page.

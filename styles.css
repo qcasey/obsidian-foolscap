@@ -171,7 +171,7 @@
 }
 
 .foolscap-dock.is-idle {
-	opacity: 0.32;
+	opacity: var(--foolscap-dock-faint, 1);
 	transition: opacity 0.8s;
 }
 
@@ -573,6 +573,19 @@ svg.foolscap-pen-icon {
 	height: 28px;
 	border-radius: 50%;
 	box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.35);
+}
+
+/* No colour: the highlighter that takes highlighting off. */
+.foolscap-ink.foolscap-ink-erase {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--text-muted);
+}
+
+.foolscap-ink-erase svg {
+	width: 16px;
+	height: 16px;
 }
 
 .foolscap-ink.is-active {

@@ -594,10 +594,19 @@ export function buildHighlighterPopover(node: HTMLElement, surface: Surface): ()
 	});
 
 	heading(node, 'Color');
-	swatches(node, HIGHLIGHTS, h.color, (id) => inkColor(id, false), (id) => {
+	const row = swatches(node, HIGHLIGHTS, h.erase ? '' : h.color, (id) => inkColor(id, false), (id) => {
 		h.color = id;
+		h.erase = false;
 		changed();
 	});
+	// After the colours, no colour: the highlighter takes highlighting off where it goes and leaves the writing.
+	const off = button(row, 'foolscap-ink foolscap-ink-erase', 'Take highlighting off', () => {
+		Array.from(row.children).forEach((c) => c.classList.toggle('is-active', c === off));
+		h.erase = true;
+		changed();
+	});
+	host.icon(off, 'eraser');
+	off.classList.toggle('is-active', h.erase);
 	return () => undefined;
 }
 

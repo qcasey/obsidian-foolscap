@@ -14,7 +14,7 @@ import {
 	type TapDim,
 } from './model/notebook';
 import { DEFAULT_CLAUDE_MODEL, DEFAULT_OLLAMA_MODEL, type ReaderSettings } from './ai/reader';
-import { defaultTools, FLOATING, normalizeTools, type ToolbarPlace, type ToolState } from './view/host';
+import { defaultTools, fadeTo, FLOATING, normalizeTools, type ToolbarPlace, type ToolState } from './view/host';
 import type FoolscapPlugin from './main';
 
 export interface FoolscapSettings extends ReaderSettings {
@@ -34,8 +34,8 @@ export interface FoolscapSettings extends ReaderSettings {
 	dimButton: boolean;
 	/** Quick taps of a finger on the page that dim the screen: two, three, or never. Each notebook kept its own until 0.4.36. */
 	tapDim: TapDim;
-	/** The toolbar at an edge of the page goes faint when it has not been touched for a few seconds */
-	fadeToolbar: boolean;
+	/** How much of the toolbar at an edge of the page shows once it has not been touched for a few seconds, percent: 10 to 100 in tens. At 100 it never goes faint. */
+	toolbarFade: number;
 	/** Two fingers always zoom the page, with no button to allow it first */
 	pinchAlways: boolean;
 	/** A pane made narrower keeps the writing its size and shows part of the page */
@@ -77,7 +77,8 @@ export function normalizeSettings(raw: unknown): FoolscapSettings {
 		// Until one is chosen, full screen keeps the bar at the edge it has already, or at the left if it lives in the title bar.
 		toolbarFull: FLOATING.includes(r.toolbarFull as ToolbarPlace) ? (r.toolbarFull as ToolbarPlace) : FLOATING.includes(r.toolbar as ToolbarPlace) ? (r.toolbar as ToolbarPlace) : 'left',
 		dimButton: r.dimButton === true,
-		fadeToolbar: r.fadeToolbar !== false,
+		// 0.4.36 had a switch, on unless switched off, that went to about 30%.
+		toolbarFade: fadeTo(r.toolbarFade, (r as { fadeToolbar?: unknown }).fadeToolbar === false ? 100 : 30),
 		// Until one is chosen here, what new notebooks were given counts; 0.4.26 kept a yes or no there, and yes was three taps.
 		tapDim: TAP_DIMS.includes(r.tapDim as TapDim) ? (r.tapDim as TapDim) : oldTaps === true ? 'triple' : TAP_DIMS.includes(oldTaps as TapDim) ? (oldTaps as TapDim) : 'off',
 		pinchAlways: r.pinchAlways !== false,
@@ -159,14 +160,17 @@ export class FoolscapSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName('Fade the toolbar when it is left alone')
-			.setDesc('At an edge of the page, the toolbar goes faint a few seconds after it was last touched, so more of the page shows through, and comes back at a touch or when the pencil or mouse is over it. It works as usual while faint. Not for a toolbar in the title bar.')
-			.addToggle((t) =>
-				t.setValue(s.fadeToolbar).onChange((v) => {
-					s.fadeToolbar = v;
-					save();
-					this.plugin.refreshViews();
-				}),
+			.setName('Toolbar when it is left alone')
+			.setDesc('How much of the toolbar at an edge of the page shows a few seconds after it was last touched, in percent. Less lets more of the page show through; at 100 it never goes faint. It comes back at a touch or when the pencil or mouse is over it, and works as usual while faint. Not for a toolbar in the title bar.')
+			.addSlider((t) =>
+				t
+					.setLimits(10, 100, 10)
+					.setValue(s.toolbarFade)
+					.onChange((v) => {
+						s.toolbarFade = fadeTo(v, 30);
+						save();
+						this.plugin.refreshViews();
+					}),
 			);
 
 		new Setting(containerEl)

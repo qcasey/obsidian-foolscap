@@ -111,15 +111,15 @@ for (const side of ['left', 'right', 'top', 'bottom']) {
 	o.buttonStillWorks = (await page.evaluate(() => window.foolscap.tools.tool)) === 'eraser';
 	await browser.close();
 }
-// Where the settings ask (`?fade=1`), a bar left alone goes faint, comes back at a touch, and stays in full while a popover is open from it.
+// Where the settings ask (`?fade=40`, percent), a bar left alone goes faint, comes back at a touch, and stays in full while a popover is open from it.
 {
-	const { browser, page } = await open('?toolbar=left&fade=1');
+	const { browser, page } = await open('?toolbar=left&fade=40');
 	const o = (out.fade = {});
 	const seen = () => page.evaluate(() => { const d = document.querySelector('.foolscap-dock'); return { idle: d.classList.contains('is-idle'), opacity: +(+getComputedStyle(d).opacity).toFixed(2) }; });
 	o.fullToBeginWith = (await seen()).idle === false;
 	await page.mouse.move(600, 400);
 	await page.waitForTimeout(5200);
-	o.leftAlone = await seen(); // want idle, opacity 0.32
+	o.leftAlone = await seen(); // want idle, opacity 0.4
 	await page.screenshot({ path: join(process.env.OUT || tmpdir(), 'docked-faint.png') });
 	// A press on a faint button does what the button does, and the bar is back.
 	await page.click('.foolscap-toolbar [aria-label="Eraser"]');
@@ -131,8 +131,8 @@ for (const side of ['left', 'right', 'top', 'bottom']) {
 	await page.waitForTimeout(4600);
 	o.staysWithPopoverOpen = (await seen()).idle === false && (await page.evaluate(() => !!document.querySelector('.foolscap-popover')));
 	await browser.close();
-	// Without the setting it never goes faint.
-	const plain = await open('?toolbar=left');
+	// At 100 it never goes faint.
+	const plain = await open('?toolbar=left&fade=100');
 	await plain.page.mouse.move(600, 400);
 	await plain.page.waitForTimeout(4600);
 	o.neverWithoutTheSetting = await plain.page.evaluate(() => !document.querySelector('.foolscap-dock').classList.contains('is-idle'));

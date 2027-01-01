@@ -72,6 +72,8 @@ export interface Clip {
 export type ToolbarPlace = 'left' | 'right' | 'top' | 'bottom' | 'header';
 /** The places a toolbar can float; in full screen there is no title bar to sit in */
 export const FLOATING: readonly ToolbarPlace[] = ['left', 'right', 'top', 'bottom'];
+/** An edge of the view the toolbar can stand at */
+export type BarSide = 'left' | 'right' | 'top' | 'bottom';
 
 /** The kinds of card the Insert button offers. */
 export type InsertKind = 'link' | 'embed' | 'image' | 'photo' | 'text';
@@ -129,6 +131,11 @@ export interface ToolState {
 	 * Null until it is moved, and then it sits at the middle of the top.
 	 */
 	paletteAt: PalettePlace | null;
+	/**
+	 * Where along each edge of the view the toolbar has been dragged to, from 0 (the top, or the left) to 1.
+	 * An edge it has not been moved along is not named, and there it stands in the middle.
+	 */
+	barAt: Partial<Record<BarSide, number>>;
 	/** How the floating favourites are laid out: a row (a column at a side of the view), or a ring round a dot that opens and shuts it */
 	paletteShape: 'row' | 'ring';
 	/** The ring is open: its pens stand round the dot. Shut, only the dot shows. */
@@ -180,6 +187,7 @@ export function defaultTools(): ToolState {
 		quick: [],
 		palette: false,
 		paletteAt: null,
+		barAt: {},
 		paletteShape: 'row',
 		ringOpen: true,
 		ringArc: 360,
@@ -256,6 +264,10 @@ export function normalizeTools(raw: unknown): ToolState {
 	d.palette = r.palette === true;
 	const at = r.paletteAt;
 	if (at && typeof at === 'object' && Number.isFinite(at.x) && Number.isFinite(at.y)) d.paletteAt = { x: num(at.x, 0, 1, 0.5), y: num(at.y, 0, 1, 0), col: at.col === true };
+	const bar = r.barAt as Partial<Record<BarSide, unknown>> | undefined;
+	if (bar && typeof bar === 'object') {
+		for (const side of FLOATING as readonly BarSide[]) if (Number.isFinite(bar[side])) d.barAt[side] = num(bar[side], 0, 1, 0.5);
+	}
 	if (r.paletteShape === 'ring') d.paletteShape = 'ring';
 	if (typeof r.ringOpen === 'boolean') d.ringOpen = r.ringOpen;
 	d.ringArc = Math.round(num(r.ringArc, RING_ARC_MIN, 360, 360) / RING_ARC_STEP) * RING_ARC_STEP;

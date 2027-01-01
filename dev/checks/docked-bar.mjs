@@ -1,0 +1,78 @@
+// The toolbar at each edge of the view: joined to the edge, with a curve running it in at each
+// end, and slid along the edge by a press held still. Leaves a picture of each edge to look at.
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { open } from './lib.mjs';
+
+const out = {};
+for (const side of ['left', 'right', 'top', 'bottom']) {
+	const { browser, page } = await open(`?toolbar=${side}`);
+	const o = (out[side] = {});
+	const rects = () => page.evaluate(() => {
+		const r = (q) => { const b = document.querySelector(q).getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; };
+		return { root: r('.foolscap-root'), dock: r('.foolscap-dock'), tool: document.querySelector('.foolscap-root').dataset.toolbar };
+	});
+	let g = await rects();
+	const upright = side === 'left' || side === 'right';
+	// Against its edge, with no gap, and in the middle of it to begin with.
+	o.atEdge = { left: g.dock.l === g.root.l, right: g.dock.r === g.root.r, top: g.dock.t === g.root.t, bottom: g.dock.b === g.root.b }[side];
+	const mid = (d, r) => (upright ? (d.t + d.b) / 2 - (r.t + r.b) / 2 : (d.l + d.r) / 2 - (r.l + r.r) / 2);
+	o.startsInMiddle = Math.abs(mid(g.dock, g.root)) <= 1;
+	await page.screenshot({ path: join(process.env.OUT || tmpdir(), `docked-${side}.png`) });
+
+	const cx = (g.dock.l + g.dock.r) / 2, cy = (g.dock.t + g.dock.b) / 2;
+	const tool = () => page.evaluate(() => window.foolscap.tools.tool);
+	const before = await tool();
+	// A quick drag is not a slide: the bar stays.
+	await page.mouse.move(cx, cy); await page.mouse.down();
+	await page.mouse.move(cx + (upright ? 0 : -120), cy + (upright ? -120 : 0), { steps: 6 });
+	await page.mouse.up();
+	o.quickDragLeavesIt = JSON.stringify((await rects()).dock) === JSON.stringify(g.dock);
+	// Held still, then dragged: it slides along the edge, stays against it, and no button is pressed by letting go.
+	await page.mouse.move(cx, cy); await page.mouse.down();
+	await page.waitForTimeout(450);
+	o.liftedWhenHeld = await page.evaluate(() => document.querySelector('.foolscap-dock').classList.contains('is-held'));
+	await page.mouse.move(cx + (upright ? 90 : -160), cy + (upright ? -110 : 70), { steps: 8 });
+	const held = await rects();
+	await page.mouse.up();
+	await page.waitForTimeout(50);
+	const after = await rects();
+	o.slidPx = upright ? after.dock.t - g.dock.t : after.dock.l - g.dock.l; // want -110 upright, -160 lying down
+	o.stayedAtEdge = upright ? after.dock.l === g.dock.l && after.dock.r === g.dock.r : after.dock.t === g.dock.t && after.dock.b === g.dock.b;
+	o.staysWhereLetGo = JSON.stringify(held.dock) === JSON.stringify(after.dock);
+	o.noButtonPressed = (await tool()) === before && !(await page.evaluate(() => !!document.querySelector('.foolscap-popover')));
+	o.kept = await page.evaluate((s) => window.foolscap.tools.barAt[s], side);
+	await page.screenshot({ path: join(process.env.OUT || tmpdir(), `docked-${side}-slid.png`) });
+	// Dragged far past the end of the edge, it stops with its curve still inside the view.
+	const c2x = (after.dock.l + after.dock.r) / 2, c2y = (after.dock.t + after.dock.b) / 2;
+	await page.mouse.move(c2x, c2y); await page.mouse.down(); await page.waitForTimeout(450);
+	await page.mouse.move(c2x + (upright ? 0 : -2000), c2y + (upright ? -2000 : 0), { steps: 5 });
+	await page.mouse.up(); await page.waitForTimeout(50);
+	g = await rects();
+	o.stopsShortOfTheEndPx = upright ? g.dock.t - g.root.t : g.dock.l - g.root.l; // want 12
+	// A button still works, and so does a tool's popover.
+	await page.click('.foolscap-toolbar [aria-label="Eraser"]');
+	o.buttonStillWorks = (await tool()) === 'eraser';
+	await page.click('.foolscap-toolbar [aria-label="Eraser"]');
+	o.popoverInView = await page.evaluate(() => {
+		const p = document.querySelector('.foolscap-popover')?.getBoundingClientRect(); const r = document.querySelector('.foolscap-root').getBoundingClientRect();
+		const d = document.querySelector('.foolscap-dock').getBoundingClientRect();
+		if (!p) return false;
+		const apart = p.right <= d.left || p.left >= d.right || p.bottom <= d.top || p.top >= d.bottom;
+		return apart && p.left >= r.left && p.right <= r.right && p.top >= r.top && p.bottom <= r.bottom;
+	});
+	await browser.close();
+}
+// With the overview open, a bar at the right stands against the overview, and one along the top keeps off it.
+{
+	const { browser, page } = await open('?toolbar=right');
+	out.withOverview = await page.evaluate(async () => {
+		window.foolscap.tools.overview = true; window.foolscap.host.toolsChanged();
+		await new Promise((r) => setTimeout(r, 300));
+		const d = document.querySelector('.foolscap-dock').getBoundingClientRect(); const v = document.querySelector('.foolscap-overview').getBoundingClientRect();
+		return { rightBarMeetsOverview: Math.abs(d.right - v.left) <= 1 };
+	});
+	await page.screenshot({ path: join(process.env.OUT || tmpdir(), 'docked-right-overview.png') });
+	await browser.close();
+}
+console.log(JSON.stringify(out, null, 1));

@@ -1614,7 +1614,7 @@ test('a variant of a favourite changes a few of its settings, stays inside the s
 	assert.equal(normalizeTools({}).paletteShape, 'row');
 });
 
-import { fitWidth, ZOOM_MAX, zoomForWidth } from '../src/view/layout';
+import { edgePlace, fitWidth, ZOOM_MAX, zoomForWidth } from '../src/view/layout';
 
 test('a narrower pane can keep the page its width: the zoom that does it, never under the whole page', () => {
 	// A page that stood whole in a pane of 1180 px, in a pane half as wide: twice the zoom, the same width.
@@ -1798,4 +1798,21 @@ test('the overview ends a little below the writing, and is wider in a wide pane'
 	// An 11-inch iPad on its side, upright, and a phone.
 	assert.deepEqual([1210, 834, 390].map(overviewWidth), [139, 96, 92]);
 	assert.equal(overviewWidth(2000), 140);
+});
+
+test('the toolbar is put along its edge by where it is dragged, and the place is kept', () => {
+	// A bar 500 long on an edge of 800, 12 kept clear at each end: 276 of room to slide in.
+	assert.equal(edgePlace(12, 500, 800, 12), 0);
+	assert.equal(edgePlace(-40, 500, 800, 12), 0);
+	assert.equal(edgePlace(288, 500, 800, 12), 1);
+	assert.equal(edgePlace(900, 500, 800, 12), 1);
+	assert.ok(Math.abs(edgePlace(81, 500, 800, 12) - 0.25) < 1e-9);
+	// Let go within a few pixels of the middle, it is the middle.
+	assert.equal(edgePlace(150 + 6, 500, 800, 12), 0.5);
+	assert.notEqual(edgePlace(150 + 14, 500, 800, 12), 0.5);
+	// A bar as long as its edge has nowhere to go.
+	assert.equal(edgePlace(40, 800, 800, 12), 0.5);
+	// Kept per edge with the tools; nonsense is dropped and a place off the edge is brought onto it.
+	assert.deepEqual(normalizeTools({ barAt: { left: 0.2, top: 7, bottom: 'x', elsewhere: 0.3 } } as never).barAt, { left: 0.2, top: 1 });
+	assert.deepEqual(normalizeTools({}).barAt, {});
 });

@@ -34,6 +34,18 @@ export function zoomForWidth(want: number, paneWidth: number, paged: boolean): n
 	return z < 1.04 ? 1 : Math.min(ZOOM_MAX, z);
 }
 
+/**
+ * Where along its edge of the view a bar stands, from 0 (the start of the edge) to 1 (its end),
+ * when its leading end is wanted `lead` css px along an edge `span` long. `keep` is kept clear at
+ * each end for the curve that runs the bar into the edge. Close to the middle it is the middle.
+ */
+export function edgePlace(lead: number, size: number, span: number, keep: number): number {
+	const room = span - size - keep * 2;
+	if (room <= 0) return 0.5;
+	const at = Math.min(1, Math.max(0, (lead - keep) / room));
+	return Math.abs(at - 0.5) * room < 10 ? 0.5 : at;
+}
+
 export class PageLayout {
 	paged = false;
 	zoom = 1;

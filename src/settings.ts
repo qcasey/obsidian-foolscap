@@ -67,7 +67,7 @@ export function normalizeSettings(raw: unknown): FoolscapSettings {
 		folder: typeof r.folder === 'string' ? r.folder : '',
 		diagnostics: r.diagnostics === true,
 		toolbar: r.toolbar === 'header' || FLOATING.includes(r.toolbar as ToolbarPlace) ? (r.toolbar as ToolbarPlace) : 'left',
-		// Until one is chosen, full screen keeps the bar where it floats already, or at the left if it lives in the title bar.
+		// Until one is chosen, full screen keeps the bar at the edge it has already, or at the left if it lives in the title bar.
 		toolbarFull: FLOATING.includes(r.toolbarFull as ToolbarPlace) ? (r.toolbarFull as ToolbarPlace) : FLOATING.includes(r.toolbar as ToolbarPlace) ? (r.toolbar as ToolbarPlace) : 'left',
 		dimButton: r.dimButton === true,
 		pinchAlways: r.pinchAlways !== false,
@@ -122,10 +122,10 @@ export class FoolscapSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Toolbar')
-			.setDesc('Floating at a side of the page or along its top or bottom, or in the title bar of the pane, which leaves the whole page free to write on.')
+			.setDesc('At an edge of the page, or in the title bar of the pane, which leaves the whole page free to write on. At an edge, hold a finger on the bar and slide it along the edge to move it.')
 			.addDropdown((d) =>
 				d
-					.addOptions({ left: 'Floating, left', right: 'Floating, right', top: 'Floating, top', bottom: 'Floating, bottom', header: 'In the title bar' })
+					.addOptions({ left: 'Left edge', right: 'Right edge', top: 'Top edge', bottom: 'Bottom edge', header: 'In the title bar' })
 					.setValue(s.toolbar)
 					.onChange((v) => {
 						s.toolbar = v === 'header' || FLOATING.includes(v as ToolbarPlace) ? (v as ToolbarPlace) : 'left';
@@ -136,10 +136,10 @@ export class FoolscapSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Toolbar in full screen')
-			.setDesc('Full screen hides the title bar, so the toolbar floats. It can float somewhere else than it does the rest of the time.')
+			.setDesc('Full screen hides the title bar, so the toolbar stands at an edge. It can be a different edge from the rest of the time.')
 			.addDropdown((d) =>
 				d
-					.addOptions({ left: 'Floating, left', right: 'Floating, right', top: 'Floating, top', bottom: 'Floating, bottom' })
+					.addOptions({ left: 'Left edge', right: 'Right edge', top: 'Top edge', bottom: 'Bottom edge' })
 					.setValue(s.toolbarFull)
 					.onChange((v) => {
 						s.toolbarFull = FLOATING.includes(v as ToolbarPlace) ? (v as ToolbarPlace) : 'left';

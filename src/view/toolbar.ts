@@ -1,9 +1,11 @@
-// The toolbar and the popovers that open from it. The bar floats at either side of the
-// page, or sits in the app's own title bar, out of the way of the margins.
+// The toolbar and the popovers that open from it. The bar stands at an edge of the view,
+// joined to it like the tab of a folder, or sits in the app's own title bar, out of the
+// way of the margins. At an edge, a press held still picks it up to be slid along that edge.
 
 import { button, el, setDisabled, svgIcon } from './dom';
 import { Palette, Ring } from './favorites';
-import type { Tool, ToolbarPlace } from './host';
+import type { BarSide, Tool, ToolbarPlace } from './host';
+import { edgePlace } from './layout';
 import { PEN_ICONS } from './icons';
 import {
 	buildEraserPopover,
@@ -18,6 +20,13 @@ import type { Surface } from './surface';
 
 type PopoverKind = Tool | 'page' | 'insert';
 
+/** How long a press on the bar must be held still before it picks the bar up, ms */
+const HOLD = 350;
+/** How far a press may wander and still count as held still, css px */
+const SLOP = 8;
+/** Kept clear at each end of the edge for the curve that runs the bar into it, css px (`--foolscap-flare` in styles.css) */
+const FLARE = 12;
+
 const BUILD: Record<PopoverKind, (node: HTMLElement, surface: Surface) => () => void> = {
 	pen: buildPenPopover,
 	highlighter: buildHighlighterPopover,
@@ -29,7 +38,15 @@ const BUILD: Record<PopoverKind, (node: HTMLElement, surface: Surface) => () => 
 };
 
 export class Toolbar {
+	/** What holds the bar to an edge of the view and draws the curves that run it into the edge */
+	private readonly dock: HTMLElement;
 	private readonly bar: HTMLElement;
+	/** A press on the bar that may become, or has become, a slide along the edge */
+	private press: { id: number; x: number; y: number; grab: number; timer: number; held: boolean; at: number } | null = null;
+	/** The press that has just ended had picked the bar up: the click that follows it is not a press of a button. */
+	private slid = false;
+	private readonly win: Window;
+	private readonly sizes: ResizeObserver;
 	private readonly toolBtns = {} as Record<Tool, HTMLElement>;
 	private readonly undoBtn: HTMLElement;
 	private readonly redoBtn: HTMLElement;
@@ -57,7 +74,20 @@ export class Toolbar {
 	) {
 		const host = surface.host;
 		const tools = () => host.tools;
-		this.bar = el(root, 'div', 'foolscap-toolbar');
+		this.win = root.ownerDocument.defaultView ?? window;
+		this.dock = el(root, 'div', 'foolscap-dock');
+		// The left is where the bar is until it is told otherwise.
+		this.dock.dataset.side = this.place;
+		this.bar = el(this.dock, 'div', 'foolscap-toolbar');
+		this.dock.addEventListener('pointerdown', this.onDown);
+		this.dock.addEventListener('pointermove', this.onMoved);
+		this.dock.addEventListener('pointerup', this.onUp);
+		this.dock.addEventListener('pointercancel', this.onUp);
+		this.dock.addEventListener('touchmove', this.onTouchMove, { passive: false });
+		this.dock.addEventListener('click', this.onClick, true);
+		this.dock.addEventListener('contextmenu', this.onMenu);
+		this.sizes = new ResizeObserver(() => this.fit());
+		this.sizes.observe(root);
 
 		// A tool's button selects it; pressed again, it opens that tool's settings.
 		const tool = (kind: Tool, label: string, icon?: string): void => {
@@ -141,17 +171,128 @@ export class Toolbar {
 	private settle(): void {
 		const want = this.surface.host.toolbar();
 		const place: ToolbarPlace = want.place === 'header' && !want.slot ? 'left' : want.place;
-		const home = place === 'header' && want.slot ? want.slot : this.root;
+		const home = place === 'header' && want.slot ? want.slot : this.dock;
+		if (place !== 'header' && !this.press?.held) this.dock.style.setProperty('--foolscap-dock-at', String(this.surface.host.tools.barAt[place] ?? 0.5));
 		if (place === this.place && this.bar.parentElement === home) return;
+		this.drop(false);
 		this.closePopover();
 		this.place = place;
 		home.appendChild(this.bar);
+		this.dock.hidden = place === 'header';
+		this.dock.dataset.side = place;
 		this.bar.classList.toggle('is-header', place === 'header');
 		this.bar.classList.toggle('is-right', place === 'right');
 		this.bar.classList.toggle('is-top', place === 'top');
 		this.bar.classList.toggle('is-bottom', place === 'bottom');
 		this.root.dataset.toolbar = place;
+		this.fit();
 	}
+
+	/** Does the whole bar fit along its edge? Then a finger on it has nothing to scroll, and is left to the bar. */
+	private fit(): void {
+		const b = this.bar;
+		this.dock.classList.toggle('is-whole', b.scrollHeight <= b.clientHeight + 1 && b.scrollWidth <= b.clientWidth + 1);
+	}
+
+	// ---------------------------------------------------------------- sliding the bar along its edge
+
+	private get upright(): boolean {
+		return this.place === 'left' || this.place === 'right';
+	}
+
+	/** How long the edge is that the bar stands at, and where it begins, window px */
+	private edge(): { from: number; span: number } {
+		const r = this.root.getBoundingClientRect();
+		if (this.upright) return { from: r.top, span: r.height };
+		// Along the top or bottom the overview, when it is there, has the right-hand end.
+		const over = this.root.querySelector('.foolscap-overview')?.getBoundingClientRect();
+		return { from: r.left, span: r.width - (over?.width ?? 0) };
+	}
+
+	private readonly onDown = (e: PointerEvent): void => {
+		if (this.press || this.place === 'header' || (e.pointerType === 'mouse' && e.button !== 0)) return;
+		const d = this.dock.getBoundingClientRect();
+		const at = this.surface.host.tools.barAt[this.place] ?? 0.5;
+		this.press = {
+			id: e.pointerId,
+			x: e.clientX,
+			y: e.clientY,
+			grab: this.upright ? e.clientY - d.top : e.clientX - d.left,
+			timer: this.win.setTimeout(this.lift, HOLD),
+			held: false,
+			at,
+		};
+	};
+
+	private readonly lift = (): void => {
+		const p = this.press;
+		if (!p) return;
+		p.held = true;
+		this.closePopover();
+		this.dock.classList.add('is-held');
+		try {
+			this.dock.setPointerCapture(p.id);
+		} catch {
+			// Not a live pointer; the slide still works while the pointer stays over the bar.
+		}
+	};
+
+	private readonly onMoved = (e: PointerEvent): void => {
+		const p = this.press;
+		if (!p || e.pointerId !== p.id) return;
+		if (!p.held) {
+			// It moved before it was picked up: a scroll of the bar or a slip, not a slide.
+			if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > SLOP) this.drop(false);
+			return;
+		}
+		e.preventDefault();
+		const d = this.dock.getBoundingClientRect();
+		const { from, span } = this.edge();
+		const lead = (this.upright ? e.clientY : e.clientX) - p.grab - from;
+		p.at = edgePlace(lead, this.upright ? d.height : d.width, span, FLARE);
+		this.dock.style.setProperty('--foolscap-dock-at', String(p.at));
+	};
+
+	private readonly onUp = (e: PointerEvent): void => {
+		if (this.press && e.pointerId === this.press.id) this.drop(e.type === 'pointerup');
+	};
+
+	/** The press is over. One that had picked the bar up leaves it where it was taken, or puts it back if it was called off. */
+	private drop(keep: boolean): void {
+		const p = this.press;
+		if (!p) return;
+		this.press = null;
+		this.win.clearTimeout(p.timer);
+		if (!p.held) return;
+		this.dock.classList.remove('is-held');
+		this.slid = true;
+		// The click, if one is coming, comes before this.
+		this.win.setTimeout(() => (this.slid = false), 0);
+		const tools = this.surface.host.tools;
+		const side = this.place as BarSide;
+		const was = tools.barAt[side] ?? 0.5;
+		if (keep && p.at !== was) {
+			tools.barAt = { ...tools.barAt, [side]: p.at };
+			this.surface.host.toolsChanged();
+		} else this.dock.style.setProperty('--foolscap-dock-at', String(was));
+	}
+
+	// A finger that has picked the bar up must not scroll it as well.
+	private readonly onTouchMove = (e: TouchEvent): void => {
+		if (this.press?.held && e.cancelable) e.preventDefault();
+	};
+
+	private readonly onClick = (e: MouseEvent): void => {
+		if (!this.slid) return;
+		this.slid = false;
+		e.stopPropagation();
+		e.preventDefault();
+	};
+
+	// A held finger asks the system for a menu; the hold is for picking the bar up.
+	private readonly onMenu = (e: Event): void => {
+		if (this.press) e.preventDefault();
+	};
 
 	/** Bring every control in line with the current tool state. */
 	refresh(): void {
@@ -240,7 +381,7 @@ export class Toolbar {
 		node.style.top = `${top}px`;
 	}
 
-	/** How far in from the left of the view the bar reaches, css px, when it floats there; 0 when it is anywhere else. */
+	/** How far in from the left of the view the bar reaches, css px, when it stands there; 0 when it is anywhere else. */
 	get leftReach(): number {
 		if (this.place !== 'left') return 0;
 		return this.bar.getBoundingClientRect().right - this.root.getBoundingClientRect().left;
@@ -255,9 +396,12 @@ export class Toolbar {
 
 	destroy(): void {
 		this.root.removeEventListener('pointerdown', this.onRootDown, true);
+		this.drop(false);
+		this.sizes.disconnect();
 		this.closePopover();
 		this.palette.destroy();
 		this.ring.destroy();
 		this.bar.remove();
+		this.dock.remove();
 	}
 }

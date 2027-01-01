@@ -10,6 +10,8 @@
 .foolscap-root {
 	--foolscap-paper: #fdfae9;
 	--foolscap-overview: 92px;
+	/* What the overview takes of the right-hand side: nothing, unless it is there. */
+	--foolscap-right-clear: 0px;
 	position: relative;
 	width: 100%;
 	height: 100%;
@@ -40,6 +42,10 @@
 	overscroll-behavior: contain;
 	touch-action: pan-y;
 	cursor: crosshair;
+}
+
+.foolscap-root.has-overview {
+	--foolscap-right-clear: var(--foolscap-overview);
 }
 
 .foolscap-root.has-overview .foolscap-scroller {
@@ -135,26 +141,148 @@
 
 /* ---- toolbar ---- */
 
-.foolscap-toolbar {
+/* The dock holds the bar to an edge of the view. The bar is joined to the edge like the tab
+   of a folder: square where it meets the edge, and run into it by a small curve at each end
+   (the dock's ::before and ::after). --foolscap-dock-at is where along the edge it stands,
+   0 to 1; toolbar.ts sets it. */
+.foolscap-dock {
+	--foolscap-flare: 12px;
+	--foolscap-dock-at: 0.5;
 	position: absolute;
-	left: 10px;
-	top: 50%;
-	transform: translateY(-50%);
 	z-index: 5;
+	display: flex;
+	flex-direction: column;
+	box-sizing: border-box;
+	/* One shadow round the whole shape, curves and all. */
+	filter: drop-shadow(0 3px 9px rgba(0, 0, 0, 0.16));
+	touch-action: manipulation;
+	transition: filter 0.12s;
+}
+
+.foolscap-dock[hidden] {
+	display: none;
+}
+
+/* A bar that fits along its edge has nothing to scroll: a finger on it is the bar's own, to press or to hold. */
+.foolscap-dock.is-whole {
+	touch-action: none;
+}
+
+/* Held still long enough, it is picked up: it lifts a little, and slides along its edge with the finger. */
+.foolscap-dock.is-held {
+	filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.34));
+	cursor: grabbing;
+}
+
+.foolscap-dock.is-held .foolscap-tool {
+	pointer-events: none;
+}
+
+.foolscap-dock[data-side='left'],
+.foolscap-dock[data-side='right'] {
+	top: calc(var(--foolscap-flare) + var(--foolscap-dock-at) * (100% - 2 * var(--foolscap-flare)));
+	left: 0;
+	max-height: calc(100% - 2 * var(--foolscap-flare));
+	transform: translateY(calc(var(--foolscap-dock-at) * -100%));
+}
+
+.foolscap-dock[data-side='right'] {
+	right: var(--foolscap-right-clear);
+	left: auto;
+}
+
+.foolscap-dock[data-side='top'],
+.foolscap-dock[data-side='bottom'] {
+	top: 0;
+	left: calc(var(--foolscap-flare) + var(--foolscap-dock-at) * (100% - var(--foolscap-right-clear) - 2 * var(--foolscap-flare)));
+	flex-direction: row;
+	max-width: calc(100% - var(--foolscap-right-clear) - 2 * var(--foolscap-flare));
+	transform: translateX(calc(var(--foolscap-dock-at) * -100%));
+}
+
+.foolscap-dock[data-side='bottom'] {
+	top: auto;
+	bottom: 0;
+}
+
+/* The curves: each a square at an end of the bar, against the edge, filled outside a quarter circle and lined along it.
+   They lie over the bar's own border by a pixel, so bar and curve are one shape. */
+.foolscap-dock::before,
+.foolscap-dock::after {
+	--cut: transparent calc(var(--foolscap-flare) - 1.5px), var(--background-modifier-border) calc(var(--foolscap-flare) - 1px),
+		var(--background-modifier-border) calc(var(--foolscap-flare) - 0.25px), var(--background-primary) calc(var(--foolscap-flare) + 0.25px);
+	position: absolute;
+	z-index: 1;
+	width: var(--foolscap-flare);
+	height: var(--foolscap-flare);
+	content: '';
+	pointer-events: none;
+}
+
+.foolscap-dock[data-side='left']::before {
+	top: calc(1px - var(--foolscap-flare));
+	left: 0;
+	background: radial-gradient(circle at 100% 0, var(--cut));
+}
+
+.foolscap-dock[data-side='left']::after {
+	bottom: calc(1px - var(--foolscap-flare));
+	left: 0;
+	background: radial-gradient(circle at 100% 100%, var(--cut));
+}
+
+.foolscap-dock[data-side='right']::before {
+	top: calc(1px - var(--foolscap-flare));
+	right: 0;
+	background: radial-gradient(circle at 0 0, var(--cut));
+}
+
+.foolscap-dock[data-side='right']::after {
+	right: 0;
+	bottom: calc(1px - var(--foolscap-flare));
+	background: radial-gradient(circle at 0 100%, var(--cut));
+}
+
+.foolscap-dock[data-side='top']::before {
+	top: 0;
+	left: calc(1px - var(--foolscap-flare));
+	background: radial-gradient(circle at 0 100%, var(--cut));
+}
+
+.foolscap-dock[data-side='top']::after {
+	top: 0;
+	right: calc(1px - var(--foolscap-flare));
+	background: radial-gradient(circle at 100% 100%, var(--cut));
+}
+
+.foolscap-dock[data-side='bottom']::before {
+	bottom: 0;
+	left: calc(1px - var(--foolscap-flare));
+	background: radial-gradient(circle at 0 0, var(--cut));
+}
+
+.foolscap-dock[data-side='bottom']::after {
+	right: calc(1px - var(--foolscap-flare));
+	bottom: 0;
+	background: radial-gradient(circle at 100% 0, var(--cut));
+}
+
+.foolscap-toolbar {
 	display: flex;
 	flex-direction: column;
 	align-items: center;
 	gap: 3px;
 	box-sizing: border-box;
-	max-height: calc(100% - 16px);
+	min-width: 0;
+	min-height: 0;
 	padding: 6px;
 	overflow-y: auto;
 	scrollbar-width: none;
 	border: 1px solid var(--background-modifier-border);
-	border-radius: 16px;
+	border-left: 0;
+	border-radius: 0 14px 14px 0;
 	background: var(--background-primary);
-	box-shadow: 0 4px 18px rgba(0, 0, 0, 0.16);
-	touch-action: manipulation;
+	touch-action: inherit;
 }
 
 .foolscap-tool {
@@ -677,36 +805,32 @@ svg.foolscap-pen-icon {
 /* ---- toolbar placement ---- */
 
 .foolscap-toolbar.is-right {
-	right: 10px;
-	left: auto;
+	border-right: 0;
+	border-left: 1px solid var(--background-modifier-border);
+	border-radius: 14px 0 0 14px;
 }
 
-.foolscap-root.has-overview .foolscap-toolbar.is-right {
-	right: calc(var(--foolscap-overview) + 10px);
-}
-
-/* Along the top or bottom of the page: the same card, lying down. */
+/* Along the top or bottom of the page: the same tab, lying down. */
 .foolscap-toolbar.is-top,
 .foolscap-toolbar.is-bottom {
-	top: 10px;
-	left: 50%;
 	flex-direction: row;
-	max-width: calc(100% - 16px);
-	max-height: none;
 	overflow-x: auto;
 	overflow-y: hidden;
-	transform: translateX(-50%);
+	border-top: 0;
+	border-left: 1px solid var(--background-modifier-border);
+	border-radius: 0 0 14px 14px;
 }
 
 .foolscap-toolbar.is-bottom {
-	top: auto;
-	bottom: 10px;
+	border-top: 1px solid var(--background-modifier-border);
+	border-bottom: 0;
+	border-radius: 14px 14px 0 0;
 }
 
-.foolscap-root.has-overview .foolscap-toolbar.is-top,
-.foolscap-root.has-overview .foolscap-toolbar.is-bottom {
-	left: calc(50% - var(--foolscap-overview) / 2);
-	max-width: calc(100% - var(--foolscap-overview) - 16px);
+/* The way out of full screen keeps clear of a bar at the right, which can be slid up into its corner. */
+.foolscap-root[data-toolbar='right'] .foolscap-leave-full {
+	right: auto;
+	left: 10px;
 }
 
 .foolscap-toolbar.is-top .foolscap-toolbar-sep,
@@ -746,9 +870,9 @@ svg.foolscap-pen-icon {
 	overflow-x: auto;
 	overflow-y: hidden;
 	border: 0;
+	border-radius: 0;
 	background: none;
-	box-shadow: none;
-	transform: none;
+	touch-action: manipulation;
 }
 
 .foolscap-toolbar.is-header .foolscap-tool {
@@ -2192,9 +2316,17 @@ body.foolscap-full .titlebar {
 
 /* ---------------------------------------------------------------- the quick switcher */
 
-/* A notebook's row in the app's quick switcher: its icon, quiet, at the right. */
-.suggestion-flair.foolscap-switcher-mark {
-	color: var(--text-faint);
+/* A notebook's row in a quick switcher: its icon, quiet, beside the name. */
+.foolscap-switcher-mark {
+	display: inline-flex;
+	vertical-align: -0.12em;
+	margin-left: 0.45em;
+	color: var(--text-muted);
+}
+
+.foolscap-switcher-mark .svg-icon {
+	width: 1em;
+	height: 1em;
 }
 
 /* ---------------------------------------------------------------- pens over the page: adding and taking away */

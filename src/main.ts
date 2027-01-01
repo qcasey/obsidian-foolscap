@@ -8,6 +8,7 @@ import {
 	MarkdownRenderer,
 	MarkdownView,
 	type Menu,
+	Modal,
 	moment,
 	normalizePath,
 	type OpenViewState,
@@ -15,6 +16,7 @@ import {
 	Platform,
 	Plugin,
 	setIcon,
+	SuggestModal,
 	TFile,
 	TFolder,
 	type ViewState,
@@ -312,49 +314,70 @@ export default class FoolscapPlugin extends Plugin {
 	}
 
 	/**
-	 * A notebook's row in the quick switcher carries the notebook's icon, so it can be told
-	 * from a note of the same name. The switcher is the app's own and gives a plugin no way
-	 * in, so its drawing of a row is wrapped; if the app changes underneath, the icon is
-	 * lost and nothing else.
+	 * A notebook's row in the quick switcher carries the notebook's icon beside its name, so
+	 * it can be told from a note. A plugin is given no way into the switcher, and other
+	 * switchers (Quick Switcher++) draw their rows themselves, so this goes in underneath all
+	 * of them: when any list of suggestions is opened, its drawing of a row is wrapped, and a
+	 * row that stands for a notebook is marked after it has been drawn. If the app changes
+	 * underneath, the icon is lost and nothing else.
 	 */
 	private markNotebooksInSwitcher(): void {
-		type Row = { type?: unknown; file?: unknown } | null;
-		type Drawn = (this: unknown, row: Row, el: HTMLElement) => unknown;
-		const isNotebook = (path: string): boolean => this.isNotebook(path);
-		const mark = (row: Row, el: HTMLElement): void => {
-			if (!row || (row.type !== 'file' && row.type !== 'alias') || !(row.file instanceof TFile)) return;
-			if (row.file.extension !== 'md' || !isNotebook(row.file.path)) return;
-			const aux = el.querySelector('.suggestion-aux');
-			if (!aux) return;
-			// A plain file's row has an empty place for a mark; an alias has used its own.
-			const empty = aux.querySelector('.suggestion-flair:empty');
-			const flair = empty instanceof HTMLElement ? empty : aux.createSpan({ cls: 'suggestion-flair' });
-			flair.addClass('foolscap-switcher-mark');
-			setIcon(flair, 'notebook-pen');
-			flair.setAttribute('aria-label', 'Notebook');
+		type Drawn = (this: unknown, row: unknown, el: HTMLElement) => unknown;
+		const seen = new WeakSet<object>();
+		let on = true;
+		this.register(() => (on = false));
+		// The note a row stands for: the row itself, its `file`, or its `item` (a list of files to pick from).
+		const fileOf = (row: unknown): TFile | null => {
+			if (row instanceof TFile) return row;
+			if (!row || typeof row !== 'object') return null;
+			const r = row as { file?: unknown; item?: unknown };
+			if (r.file instanceof TFile) return r.file;
+			if (r.item instanceof TFile) return r.item;
+			return null;
+		};
+		const mark = (row: unknown, el: HTMLElement): void => {
+			const file = fileOf(row);
+			if (!file || file.extension !== 'md' || !this.isNotebook(file.path)) return;
+			if (el.querySelector('.foolscap-switcher-mark')) return;
+			// Beside the name where the row has one; otherwise at the end of whatever it has.
+			const at = el.querySelector('.suggestion-title') ?? el.querySelector('.suggestion-content') ?? el;
+			const span = at.createSpan({ cls: 'foolscap-switcher-mark' });
+			setIcon(span, 'notebook-pen');
+			span.setAttribute('aria-label', 'Notebook');
+		};
+		const wrap = (modal: object): void => {
+			if (seen.has(modal)) return;
+			seen.add(modal);
+			const m = modal as { renderSuggestion?: unknown };
+			const draw = m.renderSuggestion;
+			if (typeof draw !== 'function') return;
+			m.renderSuggestion = function (this: unknown, row: unknown, el: HTMLElement) {
+				const out = (draw as Drawn).call(this, row, el);
+				try {
+					if (on) mark(row, el);
+				} catch {
+					// The row is drawn; it only goes without its mark.
+				}
+				return out;
+			};
 		};
 		try {
-			const plugins = (this.app as unknown as { internalPlugins?: { getPluginById?: (id: string) => unknown } }).internalPlugins;
-			const switcher = plugins?.getPluginById?.('switcher') as { instance?: { QuickSwitcherModal?: { prototype?: { renderSuggestion?: unknown } } } } | undefined;
-			const proto = switcher?.instance?.QuickSwitcherModal?.prototype;
-			if (!proto || typeof proto.renderSuggestion !== 'function') return;
 			this.register(
-				around(proto as { renderSuggestion: Drawn }, {
-					renderSuggestion(next) {
-						return function (this: unknown, row: Row, el: HTMLElement) {
-							const out = next.call(this, row, el);
+				around(Modal.prototype, {
+					open(next) {
+						return function (this: Modal) {
 							try {
-								mark(row, el);
+								if (this instanceof SuggestModal) wrap(this);
 							} catch {
-								// The row is drawn; it only goes without its mark.
+								// The list opens; its notebooks only go unmarked.
 							}
-							return out;
+							return next.call(this);
 						};
 					},
 				}),
 			);
 		} catch {
-			// No switcher to mark.
+			// No way in: nothing is marked.
 		}
 	}
 

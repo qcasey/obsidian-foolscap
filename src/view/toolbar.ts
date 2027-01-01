@@ -5,7 +5,7 @@
 import { button, el, setDisabled, svgIcon } from './dom';
 import { Palette, Ring } from './favorites';
 import type { BarSide, Tool, ToolbarPlace } from './host';
-import { edgePlace } from './layout';
+import { edgeFor, edgePlace } from './layout';
 import { PEN_ICONS } from './icons';
 import {
 	buildEraserPopover,
@@ -42,7 +42,7 @@ export class Toolbar {
 	private readonly dock: HTMLElement;
 	private readonly bar: HTMLElement;
 	/** A press on the bar that may become, or has become, a slide along the edge */
-	private press: { id: number; x: number; y: number; grab: number; timer: number; held: boolean; at: number } | null = null;
+	private press: { id: number; x: number; y: number; grab: number; timer: number; held: boolean; at: number; from: BarSide } | null = null;
 	/** The press that has just ended had picked the bar up: the click that follows it is not a press of a button. */
 	private slid = false;
 	private readonly win: Window;
@@ -172,12 +172,19 @@ export class Toolbar {
 		const want = this.surface.host.toolbar();
 		const place: ToolbarPlace = want.place === 'header' && !want.slot ? 'left' : want.place;
 		const home = place === 'header' && want.slot ? want.slot : this.dock;
-		if (place !== 'header' && !this.press?.held) this.dock.style.setProperty('--foolscap-dock-at', String(this.surface.host.tools.barAt[place] ?? 0.5));
+		// While it is held it is where the hand has it, whatever the settings say; they are told when it is let go.
+		if (this.press?.held) return;
+		if (place !== 'header') this.dock.style.setProperty('--foolscap-dock-at', String(this.surface.host.tools.barAt[place] ?? 0.5));
 		if (place === this.place && this.bar.parentElement === home) return;
 		this.drop(false);
 		this.closePopover();
-		this.place = place;
 		home.appendChild(this.bar);
+		this.stand(place);
+	}
+
+	/** Show the bar as standing at this place. */
+	private stand(place: ToolbarPlace): void {
+		this.place = place;
 		this.dock.hidden = place === 'header';
 		this.dock.dataset.side = place;
 		this.bar.classList.toggle('is-header', place === 'header');
@@ -221,6 +228,7 @@ export class Toolbar {
 			timer: this.win.setTimeout(this.lift, HOLD),
 			held: false,
 			at,
+			from: this.place,
 		};
 	};
 
@@ -246,6 +254,18 @@ export class Toolbar {
 			return;
 		}
 		e.preventDefault();
+		// Carried well clear of its edge and nearer another, it goes to stand at that one, if the host can keep it there.
+		if (this.surface.host.moveToolbar && this.place !== 'header') {
+			const r = this.root.getBoundingClientRect();
+			const over = this.root.querySelector('.foolscap-overview')?.getBoundingClientRect();
+			const side = edgeFor(e.clientX - r.left, e.clientY - r.top, r.width - (over?.width ?? 0), r.height, this.place);
+			if (side !== this.place) {
+				this.stand(side);
+				// It is held by its middle from here on: where it was taken hold of means nothing on an edge that runs the other way.
+				const now = this.dock.getBoundingClientRect();
+				p.grab = (this.upright ? now.height : now.width) / 2;
+			}
+		}
 		const d = this.dock.getBoundingClientRect();
 		const { from, span } = this.edge();
 		const lead = (this.upright ? e.clientY : e.clientX) - p.grab - from;
@@ -268,12 +288,16 @@ export class Toolbar {
 		this.slid = true;
 		// The click, if one is coming, comes before this.
 		this.win.setTimeout(() => (this.slid = false), 0);
-		const tools = this.surface.host.tools;
+		const host = this.surface.host;
+		const tools = host.tools;
+		// Called off, it goes back to the edge it was picked up from.
+		if (!keep && this.place !== p.from) this.stand(p.from);
 		const side = this.place as BarSide;
 		const was = tools.barAt[side] ?? 0.5;
-		if (keep && p.at !== was) {
+		if (keep && side !== p.from) host.moveToolbar?.(side);
+		if (keep && (p.at !== was || side !== p.from)) {
 			tools.barAt = { ...tools.barAt, [side]: p.at };
-			this.surface.host.toolsChanged();
+			host.toolsChanged();
 		} else this.dock.style.setProperty('--foolscap-dock-at', String(was));
 	}
 

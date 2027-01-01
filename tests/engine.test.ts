@@ -1614,7 +1614,7 @@ test('a variant of a favourite changes a few of its settings, stays inside the s
 	assert.equal(normalizeTools({}).paletteShape, 'row');
 });
 
-import { edgePlace, fitWidth, ZOOM_MAX, zoomForWidth } from '../src/view/layout';
+import { edgeFor, edgePlace, fitWidth, ZOOM_MAX, zoomForWidth } from '../src/view/layout';
 
 test('a narrower pane can keep the page its width: the zoom that does it, never under the whole page', () => {
 	// A page that stood whole in a pane of 1180 px, in a pane half as wide: twice the zoom, the same width.
@@ -1815,4 +1815,17 @@ test('the toolbar is put along its edge by where it is dragged, and the place is
 	// Kept per edge with the tools; nonsense is dropped and a place off the edge is brought onto it.
 	assert.deepEqual(normalizeTools({ barAt: { left: 0.2, top: 7, bottom: 'x', elsewhere: 0.3 } } as never).barAt, { left: 0.2, top: 1 });
 	assert.deepEqual(normalizeTools({}).barAt, {});
+});
+
+test('a toolbar that is held goes to another edge only when carried well clear of its own', () => {
+	// A view 1200 by 800. Slid along the left edge, right up into the corner, it is still the left's.
+	assert.equal(edgeFor(26, 400, 1200, 800, 'left'), 'left');
+	assert.equal(edgeFor(26, 4, 1200, 800, 'left'), 'left');
+	assert.equal(edgeFor(85, 10, 1200, 800, 'left'), 'left');
+	// Carried out into the page: the nearest edge has it.
+	assert.equal(edgeFor(300, 60, 1200, 800, 'left'), 'top');
+	assert.equal(edgeFor(1100, 400, 1200, 800, 'left'), 'right');
+	assert.equal(edgeFor(600, 700, 1200, 800, 'top'), 'bottom');
+	// Out in the page but still nearest its own edge, it stays.
+	assert.equal(edgeFor(150, 400, 1200, 800, 'left'), 'left');
 });

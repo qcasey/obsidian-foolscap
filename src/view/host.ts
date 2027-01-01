@@ -409,6 +409,8 @@ export interface SurfaceHost {
 	clip: Clip | null;
 	/** Where the toolbar goes. `slot` is the place in the app's title bar, where there is one. */
 	toolbar(): { place: ToolbarPlace; slot: HTMLElement | null };
+	/** The bar was dragged to another edge of the view: keep that as its place. Without this the bar keeps to the edge it was given. */
+	moveToolbar?(side: BarSide): void;
 	/** Something about this notebook the writer should know: shown as a warning sign in the toolbar, opened by pressing it. */
 	alert?(): { label: string; open(): void } | null;
 	/**

@@ -46,6 +46,19 @@ export function edgePlace(lead: number, size: number, span: number, keep: number
 	return Math.abs(at - 0.5) * room < 10 ? 0.5 : at;
 }
 
+/**
+ * Which edge of a view `w` by `h` a bar held at (x, y) belongs at, given the edge it is at now.
+ * It stays at its own edge until it has been carried well clear of it (`clear` css px) and is
+ * then nearer another, so sliding along an edge, even into a corner, never changes edges.
+ */
+export function edgeFor<S extends 'left' | 'right' | 'top' | 'bottom'>(x: number, y: number, w: number, h: number, now: S, clear = 90): S | 'left' | 'right' | 'top' | 'bottom' {
+	const far = { left: x, right: w - x, top: y, bottom: h - y };
+	if (far[now] <= clear) return now;
+	let best: 'left' | 'right' | 'top' | 'bottom' = now;
+	for (const side of ['left', 'right', 'top', 'bottom'] as const) if (far[side] < far[best]) best = side;
+	return best;
+}
+
 export class PageLayout {
 	paged = false;
 	zoom = 1;

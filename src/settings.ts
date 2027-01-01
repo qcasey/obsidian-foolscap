@@ -122,7 +122,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Toolbar')
-			.setDesc('At an edge of the page, or in the title bar of the pane, which leaves the whole page free to write on. At an edge, hold a finger on the bar and slide it along the edge to move it.')
+			.setDesc('At an edge of the page, or in the title bar of the pane, which leaves the whole page free to write on. At an edge, hold a finger on the bar and slide it along the edge, or carry it to another edge.')
 			.addDropdown((d) =>
 				d
 					.addOptions({ left: 'Left edge', right: 'Right edge', top: 'Top edge', bottom: 'Bottom edge', header: 'In the title bar' })

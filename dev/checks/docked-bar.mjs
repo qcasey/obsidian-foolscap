@@ -75,4 +75,40 @@ for (const side of ['left', 'right', 'top', 'bottom']) {
 	await page.screenshot({ path: join(process.env.OUT || tmpdir(), 'docked-right-overview.png') });
 	await browser.close();
 }
+// Held and carried to another edge, it stands there: left to top, top to right, and a drag called off goes back.
+{
+	const { browser, page } = await open('?toolbar=left');
+	const o = (out.edgeToEdge = {});
+	const state = () => page.evaluate(() => {
+		const d = document.querySelector('.foolscap-dock'); const b = d.getBoundingClientRect(); const r = document.querySelector('.foolscap-root').getBoundingClientRect();
+		return { side: d.dataset.side, setting: window.foolscap.host.toolbar().place, at: window.foolscap.tools.barAt[d.dataset.side], l: Math.round(b.left - r.left), t: Math.round(b.top - r.top), r: Math.round(r.right - b.right), b: Math.round(r.bottom - b.bottom), cx: (b.left + b.right) / 2, cy: (b.top + b.bottom) / 2 };
+	});
+	const carry = async (x, y, letGo = true) => {
+		const s = await state();
+		await page.mouse.move(s.cx, s.cy); await page.mouse.down(); await page.waitForTimeout(450);
+		await page.mouse.move(x, y, { steps: 10 });
+		const mid = await state();
+		if (letGo) await page.mouse.up();
+		else await page.evaluate(() => document.querySelector('.foolscap-dock').dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, bubbles: true })));
+		await page.waitForTimeout(80);
+		if (!letGo) await page.mouse.up();
+		return { mid, end: await state() };
+	};
+	// Along its own edge into the top corner: still the left's.
+	let c = await carry(30, 5);
+	o.cornerKeepsEdge = c.end.side === 'left' && c.end.setting === 'left';
+	// Out to the top, a third of the way across.
+	c = await carry(400, 40);
+	o.leftToTop = { whileHeld: c.mid.side, side: c.end.side, setting: c.end.setting, againstTop: c.end.t === 0, underThePointer: Math.abs(c.end.cx - 400) < 2, at: +c.end.at.toFixed(3) };
+	await page.screenshot({ path: join(process.env.OUT || tmpdir(), 'docked-left-to-top.png') });
+	c = await carry(1150, 500);
+	o.topToRight = { side: c.end.side, setting: c.end.setting, againstRight: c.end.r === 0, underThePointer: Math.abs(c.end.cy - 500) < 2 };
+	// Called off on its way to the bottom: back at the right, where it was.
+	const before = c.end;
+	c = await carry(600, 800, false);
+	o.calledOff = { whileHeld: c.mid.side, side: c.end.side, setting: c.end.setting, whereItWas: c.end.t === before.t && c.end.r === before.r };
+	await page.click('.foolscap-toolbar [aria-label="Eraser"]');
+	o.buttonStillWorks = (await page.evaluate(() => window.foolscap.tools.tool)) === 'eraser';
+	await browser.close();
+}
 console.log(JSON.stringify(out, null, 1));

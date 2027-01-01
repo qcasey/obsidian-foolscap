@@ -558,6 +558,13 @@ export default class FoolscapPlugin extends Plugin {
 				const place = this.full ? this.settings.toolbarFull : this.settings.toolbar;
 				return { place, slot: place === 'header' ? view.headerSlot() : null };
 			},
+			// Dragged to another edge: that is its place from now on, in full screen or out of it, whichever this is.
+			moveToolbar: (side) => {
+				if (this.full) this.settings.toolbarFull = side;
+				else this.settings.toolbar = side;
+				void this.saveSettings();
+				this.refreshViews();
+			},
 			full: { on: () => this.full, set: (on) => this.setFull(on) },
 			dim: () => this.settings.dimButton,
 			zoom: () => ({ pinch: this.settings.pinchAlways, keep: this.settings.keepSize }),

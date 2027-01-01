@@ -120,7 +120,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('New notebook folder')
-			.setDesc('Where new notebooks are created. Leave empty to use the default location for new notes.')
+			.setDesc('Empty uses the default location for new notes.')
 			.addText((t) =>
 				t
 					.setPlaceholder('Notebooks')
@@ -133,7 +133,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Toolbar')
-			.setDesc('At an edge of the page, or in the title bar of the pane, which leaves the whole page free to write on. At an edge, hold a finger on the bar and slide it along the edge, or carry it to another edge.')
+			.setDesc('At an edge, hold it to slide it along or carry it to another edge.')
 			.addDropdown((d) =>
 				d
 					.addOptions({ left: 'Left edge', right: 'Right edge', top: 'Top edge', bottom: 'Bottom edge', header: 'In the title bar' })
@@ -147,7 +147,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Toolbar in full screen')
-			.setDesc('Full screen hides the title bar, so the toolbar stands at an edge. It can be a different edge from the rest of the time.')
+			.setDesc('Full screen has no title bar.')
 			.addDropdown((d) =>
 				d
 					.addOptions({ left: 'Left edge', right: 'Right edge', top: 'Top edge', bottom: 'Bottom edge' })
@@ -160,8 +160,8 @@ export class FoolscapSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName('Toolbar when it is left alone')
-			.setDesc('How much of the toolbar at an edge of the page shows a few seconds after it was last touched, in percent. Less lets more of the page show through; at 100 it never goes faint. It comes back at a touch or when the pencil or mouse is over it, and works as usual while faint. Not for a toolbar in the title bar.')
+			.setName('Toolbar opacity when idle')
+			.setDesc('Percent. 100 never fades.')
 			.addSlider((t) =>
 				t
 					.setLimits(10, 100, 10)
@@ -175,7 +175,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Dim button')
-			.setDesc('Adds a button to the toolbar that darkens the whole window, so nothing on it can be read, until the screen is tapped again.')
+			.setDesc('A toolbar button that darkens the window until it is tapped.')
 			.addToggle((t) =>
 				t.setValue(s.dimButton).onChange((v) => {
 					s.dimButton = v;
@@ -186,7 +186,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('A finger dims the screen')
-			.setDesc('Two or three quick taps of a finger in one place on the page darken the whole window, until it is tapped again. The pencil never does this. For every notebook.')
+			.setDesc('Quick taps of a finger darken the window until it is tapped. Never the pencil.')
 			.addDropdown((d) =>
 				d
 					.addOptions({ off: 'Off', double: 'Double tap', triple: 'Triple tap' })
@@ -201,7 +201,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Two fingers always zoom')
-			.setDesc('Spread or pinch two fingers to zoom the page, and slide them together to move it. The zoom button in the toolbar brings back the whole width. Off: two fingers zoom only while that button is on.')
+			.setDesc('Off: two fingers zoom only while the zoom button is on.')
 			.addToggle((t) =>
 				t.setValue(s.pinchAlways).onChange((v) => {
 					s.pinchAlways = v;
@@ -212,7 +212,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Keep the size of the writing in a narrower pane')
-			.setDesc('When a notebook is given less room (another app beside it, a sidebar opened) the writing stays the size it was and part of the page is shown, to be slid across with a finger. Off: the whole width is always fitted to the pane. Turning the screen keeps the zoom, not the size, either way.')
+			.setDesc('A narrower pane shows part of the page. Off: the page always shrinks to fit.')
 			.addToggle((t) =>
 				t.setValue(s.keepSize).onChange((v) => {
 					s.keepSize = v;
@@ -225,7 +225,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Layout')
-			.setDesc('Endless scroll is one long sheet. Pages adds a new sheet as you reach the foot of the last.')
+			.setDesc('One long sheet, or separate pages.')
 			.addDropdown((d) =>
 				d
 					.addOptions({ scroll: 'Endless scroll', pages: 'Pages' })
@@ -238,7 +238,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Paper color')
-			.setDesc('Auto shows one paper on a light theme and another on a dark theme.')
+			.setDesc('Auto follows the light or dark theme.')
 			.addDropdown((d) =>
 				d
 					.addOptions({ dynamic: 'Auto (day and night)', white: 'White', yellow: 'Yellow', gray: 'Gray', black: 'Black' })
@@ -261,7 +261,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 			);
 			new Setting(containerEl)
 				.setName('Paper at night')
-				.setDesc('Black is true black, which switches those pixels off on screens that can.')
+				.setDesc('Black is true black.')
 				.addDropdown((d) =>
 					d
 						.addOptions({ black: 'Black', gray: 'Gray' })
@@ -285,7 +285,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Line height')
-			.setDesc('Distance between lines, in millimetres on a page 210 mm wide.')
+			.setDesc('Millimetres, on a page 210 mm wide.')
 			.addSlider((sl) =>
 				sl
 					.setLimits(SPACING_MIN, SPACING_MAX, 0.5)
@@ -316,11 +316,11 @@ export class FoolscapSettingTab extends PluginSettingTab {
 		new Setting(containerEl).setName('Handwriting text').setHeading();
 		const about = containerEl.createDiv({ cls: 'setting-item-description' });
 		about.createEl('p', {
-			text: 'A text copy of what you write can be kept inside each notebook, hidden, so search finds your handwriting. The ink itself is never changed or replaced. To make the copy, a picture of each page you have written on is sent to the reader chosen here; with no reader set up, nothing is sent anywhere.',
+			text: 'A hidden text copy of your handwriting, so search finds it. Ink is never changed. Pictures of written pages are sent to the reader chosen here; with none set up, nothing is sent.',
 		});
 		new Setting(containerEl)
 			.setName('Reader')
-			.setDesc('Ollama runs on your own server. Claude sends the page pictures to Anthropic. OpenAI-compatible is OpenAI itself or any server that speaks the same way, such as a LiteLLM or OpenRouter gateway or LM Studio; the pictures go wherever its address points.')
+			.setDesc('Ollama is your own server. Claude sends pictures to Anthropic. OpenAI-compatible sends them to the address you give.')
 			.addDropdown((d) =>
 				d
 					.addOption('ollama', 'Ollama (local)')
@@ -336,7 +336,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 		if (s.aiProvider === 'claude') {
 			new Setting(containerEl)
 				.setName('Anthropic API key')
-				.setDesc("From console.anthropic.com. Stored unencrypted in this plugin's data.json inside your vault, so it syncs wherever the vault does. Leave empty to turn reading off.")
+				.setDesc('Stored unencrypted in the vault, and synced with it. Empty turns reading off.')
 				.addText((t) => {
 					t.inputEl.type = 'password';
 					t.setPlaceholder('sk-ant-…')
@@ -348,7 +348,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 				});
 			new Setting(containerEl)
 				.setName('Model')
-				.setDesc(`Claude model ID. Default ${DEFAULT_CLAUDE_MODEL}; claude-haiku-5-5 is faster and much cheaper.`)
+				.setDesc(`Default ${DEFAULT_CLAUDE_MODEL}.`)
 				.addText((t) =>
 					t
 						.setPlaceholder(DEFAULT_CLAUDE_MODEL)
@@ -361,7 +361,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 		} else if (s.aiProvider === 'openai') {
 			new Setting(containerEl)
 				.setName('Server address')
-				.setDesc('The base URL, usually ending in /v1: https://api.openai.com/v1 for OpenAI, or the address of your own gateway. Page pictures are sent there. Leave empty to turn reading off.')
+				.setDesc('Base URL, usually ending in /v1. Pictures are sent there. Empty turns reading off.')
 				.addText((t) =>
 					t
 						.setPlaceholder('https://api.openai.com/v1')
@@ -373,7 +373,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 				);
 			new Setting(containerEl)
 				.setName('API key')
-				.setDesc("Leave empty if the server does not ask for one. Stored unencrypted in this plugin's data.json inside your vault, so it syncs wherever the vault does.")
+				.setDesc('Stored unencrypted in the vault, and synced with it. Empty if the server asks for none.')
 				.addText((t) => {
 					t.inputEl.type = 'password';
 					t.setValue(s.openaiApiKey).onChange((v) => {
@@ -383,7 +383,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 				});
 			new Setting(containerEl)
 				.setName('Model')
-				.setDesc('The name the server knows a model by; it must be one that can read images. There is no default. Reading stays off until this is filled in.')
+				.setDesc('Must read images. No default: reading is off until this is set.')
 				.addText((t) =>
 					t.setValue(s.openaiModel).onChange((v) => {
 						s.openaiModel = v.trim();
@@ -393,7 +393,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 		} else {
 			new Setting(containerEl)
 				.setName('Ollama URL')
-				.setDesc('Page pictures are sent to this server only. Leave empty to turn reading off.')
+				.setDesc('Pictures are sent here only. Empty turns reading off.')
 				.addText((t) =>
 					t
 						.setPlaceholder('http://host:11434')
@@ -405,7 +405,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 				);
 			new Setting(containerEl)
 				.setName('Vision model')
-				.setDesc('A model that can read images.')
+				.setDesc('Must read images.')
 				.addText((t) =>
 					t
 						.setPlaceholder(DEFAULT_OLLAMA_MODEL)
@@ -418,7 +418,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 		}
 		new Setting(containerEl)
 			.setName('Read as you go')
-			.setDesc('Read a page again about a minute after you stop writing on it. Unread pages are caught up the next time you write in that notebook. Off, pages are read only when you run the command to read handwriting now. Each read is one request per changed page.')
+			.setDesc('Reads a page about a minute after you stop writing on it. Off: only when you run the read command.')
 			.addToggle((t) =>
 				t.setValue(s.autoRead).onChange((v) => {
 					s.autoRead = v;
@@ -429,7 +429,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 		new Setting(containerEl).setName('Size').setHeading();
 		new Setting(containerEl)
 			.setName('Warn when a notebook gets large')
-			.setDesc('Show a warning sign in the toolbar of a notebook that has passed 4.5 MB. Obsidian Sync takes files up to 5 MB on its Standard plan; a notebook over that is not synced. Pressing the sign says what can be done, and can put it off for a week.')
+			.setDesc('A warning sign in the toolbar past 4.5 MB. Obsidian Sync Standard stops at 5 MB.')
 			.addToggle((t) =>
 				t.setValue(s.sizeWarning).onChange((v) => {
 					s.sizeWarning = v;
@@ -441,7 +441,7 @@ export class FoolscapSettingTab extends PluginSettingTab {
 		new Setting(containerEl).setName('Import').setHeading();
 		new Setting(containerEl)
 			.setName('Import from Noteful')
-			.setDesc('Choose notebooks exported from Noteful (its own .noteful format) and a notebook is made from each, with its pages in order down one sheet. Nothing is changed in Noteful.')
+			.setDesc('Makes a notebook from each .noteful export.')
 			.addButton((b) => b.setButtonText('Choose files').onClick(() => void this.plugin.importFromNoteful()));
 
 		new Setting(containerEl).setName('Pencil').setHeading();
@@ -455,13 +455,13 @@ export class FoolscapSettingTab extends PluginSettingTab {
 				}),
 			);
 		squeeze.descEl.appendText(
-			'iPadOS does not pass a squeeze to plugins. It can run a shortcut instead: make a shortcut with one "Open URLs" action for the link below, then choose it under Settings → Apple Pencil → Squeeze → Shortcut. ',
+			'Make a shortcut with one "Open URLs" action for this link, then pick it under Settings → Apple Pencil → Squeeze → Shortcut. ',
 		);
 		squeeze.descEl.createEl('code', { text: SQUEEZE_URL, cls: 'foolscap-squeeze-url' });
 
 		new Setting(containerEl)
 			.setName('Pen diagnostics')
-			.setDesc('Show a readout of pen samples, frame rate and time spent per stroke update in the corner of each notebook.')
+			.setDesc('A readout of pen samples and frame rate in the corner.')
 			.addToggle((t) =>
 				t.setValue(s.diagnostics).onChange((v) => {
 					s.diagnostics = v;

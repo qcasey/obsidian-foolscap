@@ -25,7 +25,6 @@ import {
 	type PaperColor,
 	type PaperMode,
 	type Ruling,
-	type TapDim,
 } from '../model/notebook';
 import { lookOf } from '../paper/paper';
 import { heading, segmented, slider, type SliderHandle } from './controls';
@@ -118,6 +117,8 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 	let shownFavs = tools.favorites.length;
 	let favRow: HTMLElement | null = null;
 	let tryRow: HTMLElement | null = null;
+	/** The dice beside the pens: puts a variant of the favourite in hand */
+	let rollBtn: HTMLElement | null = null;
 
 	let menu: HTMLElement | null = null;
 	const closeMenu = () => {
@@ -181,9 +182,10 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 	);
 
 	/**
-	 * Under the favourites, for a favourite in hand: a button that puts a variant of it in hand,
-	 * a few of its settings changed. With a variant in hand it says which, and offers another or
-	 * the way back. The favourite itself is not touched; the star keeps a variant that is liked.
+	 * For a favourite in hand: the dice beside the pens puts a variant of it in hand, a few of its
+	 * settings changed, and pressed again, another. With a variant in hand the row under the
+	 * favourites says which, and offers the way back. The favourite itself is not touched; the
+	 * star keeps a variant that is liked.
 	 */
 	const drawTry = () => {
 		const row = tryRow;
@@ -191,16 +193,14 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 		row.replaceChildren();
 		const trying = tryingNow(tools);
 		const base = variantBase(tools);
-		row.hidden = !base || !variantsOf(base, tools.favorites).length;
-		if (!base || row.hidden) return;
-		const roll = button(row, 'foolscap-try-roll', 'Try a variant of this favorite', () => {
-			if (!tryVariant(tools)) return;
-			changed();
-			render();
-		});
-		host.icon(roll, 'dices');
-		el(roll, 'span', undefined, trying ? 'Another' : 'Try a variant');
-		if (!trying) return;
+		const none = !base || !variantsOf(base, tools.favorites).length;
+		if (rollBtn) {
+			rollBtn.hidden = none;
+			rollBtn.setAttribute('aria-label', trying ? 'Try another variant' : 'Try a variant of this favorite');
+			rollBtn.classList.toggle('is-on', !!trying);
+		}
+		row.hidden = none || !trying;
+		if (!base || !trying) return;
 		el(row, 'span', 'foolscap-try-name', trying.name);
 		const back = button(row, 'foolscap-link foolscap-try-back', `Back to ${favoriteLabel(base)}`, () => {
 			useFavorite(tools, base);
@@ -284,7 +284,6 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 		if (tab === 'pen') {
 			favRow = el(node, 'div', 'foolscap-favs');
 			tryRow = el(node, 'div', 'foolscap-try');
-			drawFavs();
 			// Held and dragged, a favourite goes to another place in the row. Held and let go, it shows what can be done with it.
 			reorderable(
 				favRow,
@@ -306,6 +305,13 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 				b.classList.toggle('is-active', id === tools.pen);
 				svgIcon(b, PEN_ICONS[id], 'foolscap-pen-icon');
 			}
+			rollBtn = button(pens, 'foolscap-pen foolscap-try-roll', 'Try a variant of this favorite', () => {
+				if (!tryVariant(tools)) return;
+				changed();
+				render();
+			});
+			host.icon(rollBtn, 'dices');
+			drawFavs();
 
 			heading(node, 'Size');
 			let sizeSlider: SliderHandle | null = null;
@@ -460,7 +466,6 @@ export function buildPenPopover(node: HTMLElement, surface: Surface): () => void
 				},
 			});
 			if ('getPredictedEvents' in PointerEvent.prototype) {
-				el(node, 'div', 'foolscap-note', 'Whose guess leads the pen: the plugin works it out from the speed of the stroke; an iPad can supply its own, made for the pencil.');
 				segmented(
 					node,
 					[
@@ -593,7 +598,6 @@ export function buildHighlighterPopover(node: HTMLElement, surface: Surface): ()
 		h.color = id;
 		changed();
 	});
-	el(node, 'div', 'foolscap-note', 'Tints the page without covering what is written on it.');
 	return () => undefined;
 }
 
@@ -660,14 +664,14 @@ const INSERTS: readonly { kind: InsertKind; icon: string; label: string }[] = [
 
 export function buildInsertPopover(node: HTMLElement, surface: Surface): () => void {
 	el(node, 'div', 'foolscap-popover-title', 'Insert');
+	const mark = button(node, 'foolscap-row', null, () => surface.addBookmark());
+	surface.host.icon(mark, 'bookmark');
+	el(mark, 'span', undefined, 'Bookmark');
 	for (const item of INSERTS) {
 		const b = button(node, 'foolscap-row', null, () => void surface.insert(item.kind));
 		surface.host.icon(b, item.icon);
 		el(b, 'span', undefined, item.label);
 	}
-	const mark = button(node, 'foolscap-row', null, () => surface.addBookmark());
-	surface.host.icon(mark, 'bookmark');
-	el(mark, 'span', undefined, 'Bookmark');
 	return () => undefined;
 }
 
@@ -726,7 +730,6 @@ export function buildPagePopover(node: HTMLElement, surface: Surface): () => voi
 			};
 			row('By day', ['white', 'yellow'], page.day, (c) => surface.setPage({ day: c as 'white' | 'yellow' }));
 			row('At night', ['black', 'gray'], page.night, (c) => surface.setPage({ night: c as 'black' | 'gray' }));
-			el(auto, 'div', 'foolscap-note', 'Follows the light or dark theme.');
 		}
 
 		heading(node, 'Ruling');
@@ -790,17 +793,6 @@ export function buildPagePopover(node: HTMLElement, surface: Surface): () => voi
 			],
 			page.edge,
 			(edge) => surface.setPage({ edge }),
-		);
-		heading(node, 'A finger dims the screen');
-		segmented<TapDim>(
-			node,
-			[
-				{ id: 'off', label: 'Off' },
-				{ id: 'double', label: 'Double tap' },
-				{ id: 'triple', label: 'Triple tap' },
-			],
-			page.tapDim,
-			(tapDim) => surface.setPage({ tapDim }),
 		);
 	};
 

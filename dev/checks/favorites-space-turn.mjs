@@ -398,11 +398,11 @@ Object.assign(out, await page.evaluate(async () => {
 	o.lineIsBarColour = getComputedStyle(root, '::after').boxShadow.startsWith(getComputedStyle(probe).color); probe.remove();
 	o.edgeLetsThePenThrough = getComputedStyle(root, '::after').pointerEvents === 'none';
 	const seg = (label) => [...pop().querySelectorAll('.foolscap-segmented > *')].find((b) => b.textContent === label);
-	o.tapChoices = ['Off', 'Double tap', 'Triple tap'].every((l) => !!seg(l)) && !pop().querySelector('.foolscap-check input[type=checkbox]:not(:checked) ~ span')?.textContent.includes('taps');
-	seg('Triple tap').click(); await frame();
-	o.tapDimSet = S.notebook.page.tapDim; // triple
+	// the taps that dim the screen are the plugin's setting now, not in this popover or the notebook; here the check stands in for the setting
+	o.tapsNotInThePagePopover = !seg('Triple tap') && !seg('Double tap');
+	window.tapDim = 'triple';
 	o.noteGone = ![...pop().querySelectorAll('.foolscap-note')].some((n) => n.textContent.includes('every notebook'));
-	o.keptInTheFile = /"edge":\s*"line"/.test(F.serialize()) && /"tapDim":\s*"triple"/.test(F.serialize());
+	o.keptInTheFile = /"edge":\s*"line"/.test(F.serialize()) && !/tapDim/.test(F.serialize());
 	o.notInTheTools = !('edge' in T) && !('dimHold' in T);
 	document.querySelector('.foolscap-tool[aria-label="Page"]').click(); await frame();
 	await wait(450);
@@ -423,14 +423,14 @@ Object.assign(out, await page.evaluate(async () => {
 	o.scatteredTapsNoDim = !cover();
 	// set to two: two taps are enough
 	await wait(500);
-	S.setPage({ tapDim: 'double' }); await frame();
+	window.tapDim = 'double';
 	await tap();
 	o.doubleOneTapNoDim = !cover();
 	await tap();
 	o.doubleTwoTapsDim = !!cover();
 	await tap();
 	o.doubleTapBringsPageBack = !cover();
-	S.setPage({ tapDim: 'triple' }); await frame();
+	window.tapDim = 'triple';
 	// the pen tapping three times writes three dots and dims nothing
 	await wait(500);
 	for (let i = 0; i < 3; i++) { penAt('pointerdown', x, y, 300 + i); penAt('pointerup', x, y, 300 + i); await wait(60); }

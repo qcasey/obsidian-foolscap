@@ -17,7 +17,7 @@ import {
 } from '../ink/pens';
 import { normalizeTip, type TipShift } from '../ink/tip';
 import type { Trying } from './variants';
-import { DEFAULT_BOOKMARK, isBookmarkColor, type BookmarkColor, type Card, type Notebook, type PageSettings, type Stroke } from '../model/notebook';
+import { DEFAULT_BOOKMARK, isBookmarkColor, type BookmarkColor, type Card, type Notebook, type PageSettings, type Stroke, type TapDim } from '../model/notebook';
 
 /** The tools that write. */
 export type Marker = 'pen' | 'highlighter';
@@ -426,6 +426,10 @@ export interface SurfaceHost {
 	corner?(): number;
 	/** Is there a button in the toolbar that dims the screen? Off unless the settings say so. */
 	dim?(): boolean;
+	/** Quick taps of a finger on the page that dim the screen: two, three, or never. Never unless the settings say so. */
+	tapDim?(): TapDim;
+	/** The toolbar at an edge of the page goes faint when it has been left alone a few seconds. */
+	fade?(): boolean;
 	/**
 	 * How the page zooms. `pinch`: two fingers always zoom, with no button to allow it first.
 	 * `keep`: a pane made narrower keeps the writing its size and shows part of the page.

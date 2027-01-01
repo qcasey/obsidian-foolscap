@@ -24,6 +24,8 @@ type PopoverKind = Tool | 'page' | 'insert';
 const HOLD = 350;
 /** How far a press may wander and still count as held still, css px */
 const SLOP = 8;
+/** How long the bar is left alone before it goes faint, where the settings ask for that, ms */
+const IDLE = 4000;
 /** Kept clear at each end of the edge for the curve that runs the bar into it, css px (`--foolscap-flare` in styles.css) */
 const FLARE = 12;
 
@@ -47,6 +49,8 @@ export class Toolbar {
 	private slid = false;
 	private readonly win: Window;
 	private readonly sizes: ResizeObserver;
+	private idleTimer = 0;
+	private fades = false;
 	private readonly toolBtns = {} as Record<Tool, HTMLElement>;
 	private readonly undoBtn: HTMLElement;
 	private readonly redoBtn: HTMLElement;
@@ -86,6 +90,10 @@ export class Toolbar {
 		this.dock.addEventListener('touchmove', this.onTouchMove, { passive: false });
 		this.dock.addEventListener('click', this.onClick, true);
 		this.dock.addEventListener('contextmenu', this.onMenu);
+		// A touch on the bar, or the pencil or mouse coming over it, brings a faint bar back.
+		this.dock.addEventListener('pointerdown', this.wake, true);
+		this.dock.addEventListener('pointerenter', this.wake);
+		this.dock.addEventListener('pointermove', this.wake);
 		this.sizes = new ResizeObserver(() => this.fit());
 		this.sizes.observe(root);
 
@@ -136,7 +144,7 @@ export class Toolbar {
 			tools().palette = !tools().palette;
 			host.toolsChanged();
 		});
-		host.icon(this.favBtn, 'star');
+		host.icon(this.favBtn, 'palette');
 
 		// Only there when the settings ask for it.
 		this.dimBtn = this.button('Dim the screen', () => surface.dim());
@@ -194,6 +202,21 @@ export class Toolbar {
 		this.root.dataset.toolbar = place;
 		this.fit();
 	}
+
+	/**
+	 * The bar was touched, or is wanted: it shows in full, and goes faint again once it has been left
+	 * alone a while, where the settings ask for that. It stays in full while a popover is open from
+	 * it or it is held. Changing tools from elsewhere (a squeeze, a favourite) does not bring it back.
+	 */
+	private readonly wake = (): void => {
+		this.win.clearTimeout(this.idleTimer);
+		this.dock.classList.remove('is-idle');
+		if (!this.surface.host.fade?.()) return;
+		this.idleTimer = this.win.setTimeout(() => {
+			if (this.popover || this.press) this.wake();
+			else this.dock.classList.add('is-idle');
+		}, IDLE);
+	};
 
 	/** Does the whole bar fit along its edge? Then a finger on it has nothing to scroll, and is left to the bar. */
 	private fit(): void {
@@ -350,6 +373,12 @@ export class Toolbar {
 		setDisabled(this.redoBtn, !this.surface.canRedo);
 		this.favBtn.classList.toggle('is-on', t.palette);
 		this.dimBtn.hidden = !this.surface.host.dim?.();
+		// The setting may have changed: a bar that should not be faint is not, and one that may be starts its wait.
+		const fades = this.surface.host.fade?.() ?? false;
+		if (fades !== this.fades) {
+			this.fades = fades;
+			this.wake();
+		}
 		this.palette.refresh();
 		this.ring.refresh();
 		const alert = this.surface.host.alert?.() ?? null;
@@ -421,6 +450,7 @@ export class Toolbar {
 	destroy(): void {
 		this.root.removeEventListener('pointerdown', this.onRootDown, true);
 		this.drop(false);
+		this.win.clearTimeout(this.idleTimer);
 		this.sizes.disconnect();
 		this.closePopover();
 		this.palette.destroy();

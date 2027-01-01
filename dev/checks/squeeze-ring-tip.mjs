@@ -182,9 +182,9 @@ out.variants = await page.evaluate(async () => {
 	penBtn.click(); await frame();
 	const roll = () => document.querySelector('.foolscap-try-roll');
 	const row = () => document.querySelector('.foolscap-try');
-	o.notForAPenOfYourOwn = row().hidden; // want true: the pen in hand is not a favourite
+	o.notForAPenOfYourOwn = roll().hidden && row().hidden; // want true: the pen in hand is not a favourite
 	document.querySelector('.foolscap-fav-pen').click(); await frame();
-	o.offered = !row().hidden && roll().textContent; // 'Try a variant'
+	o.offered = !roll().hidden && row().hidden && roll().getAttribute("aria-label"); // Try a variant of this favorite, and no row under the favourites yet
 	const kept = JSON.stringify(t.favorites);
 	const names = [];
 	for (let i = 0; i < 4; i++) {
@@ -202,7 +202,7 @@ await shot('foolscap-variant.png');
 Object.assign(out.variants, await page.evaluate(async () => {
 	const F = window.foolscap; const o = {}; const t = F.tools; const { frame } = window;
 	document.querySelector('.foolscap-try-back').click(); await frame();
-	o.back = [t.pen, t.pens[t.pen].size, document.querySelector('.foolscap-try-roll').textContent]; // fountain, 0.5, 'Try a variant'
+	o.back = [t.pen, t.pens[t.pen].size, document.querySelector(".foolscap-try-roll").getAttribute("aria-label")]; // fountain, 0.5, Try a variant of this favorite
 	// moving a slider ends it: the pen is its owner's own again
 	document.querySelector('.foolscap-try-roll').click(); await frame();
 	t.pens[t.pen].minWidth = 0.33; F.host.toolsChanged(); await frame();

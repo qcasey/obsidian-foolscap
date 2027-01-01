@@ -46,6 +46,7 @@ const ICONS: Record<string, string[]> = {
 	'link-2': ['M9 17H7A5 5 0 0 1 7 7h2', 'M15 7h2a5 5 0 1 1 0 10h-2', 'M8 12h8'],
 	bookmark: ['m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z'],
 	'eye-off': ['M9.9 5.1A10.4 10.4 0 0 1 12 5c7 0 10 7 10 7a13.2 13.2 0 0 1-1.7 2.7', 'M6.6 6.6A13.5 13.5 0 0 0 2 12s3 7 10 7a9.7 9.7 0 0 0 5.4-1.6', 'm2 2 20 20', 'M14.1 14.1a3 3 0 0 1-4.2-4.2'],
+	palette: ['M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z', 'M13.5 6.5h.01', 'M17.5 10.5h.01', 'M6.5 12.5h.01', 'M8.5 7.5h.01'],
 	dices: ['M4 10h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z', 'm17.92 14 3.5-3.5a2.24 2.24 0 0 0 0-3l-5-4.92a2.24 2.24 0 0 0-3 0L10 6', 'M6 18h.01', 'M10 14h.01', 'M15 6h.01', 'M18 9h.01'],
 	'notepad-text': ['M8 2v4', 'M12 2v4', 'M16 2v4', 'M6 4h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', 'M8 10h6', 'M8 14h8', 'M8 18h5'],
 };
@@ -186,6 +187,9 @@ const host: SurfaceHost = {
 		clip = c;
 	},
 	toolbar: () => ({ place: (document.body.classList.contains('foolscap-full') ? (q.get('toolbarFull') ?? 'left') : (q.get('toolbar') ?? 'left')) as ToolbarPlace, slot: document.getElementById('slot') }),
+	fade: () => q.get('fade') === '1',
+	// A check sets `window.tapDim`.
+	tapDim: () => (window as { tapDim?: 'off' | 'double' | 'triple' }).tapDim ?? 'off',
 	moveToolbar: (side) => q.set(document.body.classList.contains('foolscap-full') ? 'toolbarFull' : 'toolbar', side),
 	alert: () => (alerting ? { label: 'This notebook is getting large', open: () => void alerts.push('opened') } : null),
 	extract: (nb) => {

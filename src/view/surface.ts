@@ -342,7 +342,7 @@ export class Surface {
 	private sel: Selection | null = null;
 	/** When the arm that turns a selection was last tapped, ms; long ago if the last thing done to it was not a tap */
 	private armTap = -1e9;
-	/** The quick taps of a finger so far: how many, and where and when the last one was. Two or three dim the screen, if this notebook asks. */
+	/** The quick taps of a finger so far: how many, and where and when the last one was. Two or three dim the screen, if the settings ask. */
 	private taps = { n: 0, x: 0, y: 0, t: -1e9 };
 	/** Strokes lifted off the page by the lasso: the tiles leave them out */
 	private readonly floating = new Set<Stroke>();
@@ -2734,13 +2734,13 @@ export class Surface {
 		else this.column.style.removeProperty('--foolscap-bookmark');
 	}
 
-	/** A finger has tapped the page. Is it the last of the two or three quick taps in one place that dim the screen in this notebook? */
+	/** A finger has tapped the page. Is it the last of the two or three quick taps in one place that dim the screen, where the settings ask for that? */
 	private thirdTap(x: number, y: number): boolean {
 		const now = performance.now();
 		const t = this.taps;
 		const next = now - t.t < TAP_GAP && Math.hypot(x - t.x, y - t.y) < TAP_REACH ? t.n + 1 : 1;
 		this.taps = { n: next, x, y, t: now };
-		const want = this.notebook.page.tapDim;
+		const want = this.host.tapDim?.() ?? 'off';
 		if (want === 'off' || next < (want === 'double' ? 2 : 3)) return false;
 		this.taps.n = 0;
 		return true;

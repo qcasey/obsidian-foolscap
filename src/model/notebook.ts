@@ -41,7 +41,6 @@ export interface PageSettings {
 	/** What marks the edge of the view, if anything */
 	edge: Edge;
 	/** Quick taps of a finger on the page that dim the screen: two, three, or never */
-	tapDim: TapDim;
 }
 
 export const DEFAULT_PAGE: PageSettings = {
@@ -54,7 +53,6 @@ export const DEFAULT_PAGE: PageSettings = {
 	lineWidth: 0.15,
 	margin: true,
 	edge: 'off',
-	tapDim: 'off',
 };
 
 export const SPACING_MIN = 4;
@@ -254,8 +252,6 @@ export function normalizePage(raw: unknown, fallback: PageSettings = DEFAULT_PAG
 		lineWidth: num(r.lineWidth, LINE_WIDTH_MIN, LINE_WIDTH_MAX, fallback.lineWidth),
 		margin: typeof r.margin === 'boolean' ? r.margin : fallback.margin,
 		edge: pick(r.edge, EDGES, fallback.edge),
-		// 0.4.26 kept a yes or no, and yes was three taps.
-		tapDim: r.tapDim === true ? 'triple' : r.tapDim === false ? 'off' : pick(r.tapDim, TAP_DIMS, fallback.tapDim),
 	};
 }
 

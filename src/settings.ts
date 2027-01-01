@@ -10,6 +10,8 @@ import {
 	SPACING_MAX,
 	SPACING_MIN,
 	type PageSettings,
+	TAP_DIMS,
+	type TapDim,
 } from './model/notebook';
 import { DEFAULT_CLAUDE_MODEL, DEFAULT_OLLAMA_MODEL, type ReaderSettings } from './ai/reader';
 import { defaultTools, FLOATING, normalizeTools, type ToolbarPlace, type ToolState } from './view/host';
@@ -30,6 +32,10 @@ export interface FoolscapSettings extends ReaderSettings {
 	toolbarFull: ToolbarPlace;
 	/** Put a button in the toolbar that dims the screen */
 	dimButton: boolean;
+	/** Quick taps of a finger on the page that dim the screen: two, three, or never. Each notebook kept its own until 0.4.36. */
+	tapDim: TapDim;
+	/** The toolbar at an edge of the page goes faint when it has not been touched for a few seconds */
+	fadeToolbar: boolean;
 	/** Two fingers always zoom the page, with no button to allow it first */
 	pinchAlways: boolean;
 	/** A pane made narrower keeps the writing its size and shows part of the page */
@@ -61,6 +67,7 @@ export function normalizeSettings(raw: unknown): FoolscapSettings {
 	// The edge of the page was a setting of its own in 0.4.24 and one of the tools in 0.4.25. It is each notebook's own now;
 	// what was chosen then becomes the choice for new notebooks, and for old ones that do not say.
 	const edge = (r.tools as { edge?: unknown } | undefined)?.edge ?? (r as { edge?: unknown }).edge;
+	const oldTaps = (r.page as { tapDim?: unknown } | undefined)?.tapDim;
 	return {
 		tools,
 		page: normalizePage({ edge, ...r.page }, DEFAULT_PAGE),
@@ -70,6 +77,9 @@ export function normalizeSettings(raw: unknown): FoolscapSettings {
 		// Until one is chosen, full screen keeps the bar at the edge it has already, or at the left if it lives in the title bar.
 		toolbarFull: FLOATING.includes(r.toolbarFull as ToolbarPlace) ? (r.toolbarFull as ToolbarPlace) : FLOATING.includes(r.toolbar as ToolbarPlace) ? (r.toolbar as ToolbarPlace) : 'left',
 		dimButton: r.dimButton === true,
+		fadeToolbar: r.fadeToolbar !== false,
+		// Until one is chosen here, what new notebooks were given counts; 0.4.26 kept a yes or no there, and yes was three taps.
+		tapDim: TAP_DIMS.includes(r.tapDim as TapDim) ? (r.tapDim as TapDim) : oldTaps === true ? 'triple' : TAP_DIMS.includes(oldTaps as TapDim) ? (oldTaps as TapDim) : 'off',
 		pinchAlways: r.pinchAlways !== false,
 		keepSize: r.keepSize !== false,
 		autoRead: r.autoRead !== false,
@@ -149,6 +159,17 @@ export class FoolscapSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
+			.setName('Fade the toolbar when it is left alone')
+			.setDesc('At an edge of the page, the toolbar goes faint a few seconds after it was last touched, so more of the page shows through, and comes back at a touch or when the pencil or mouse is over it. It works as usual while faint. Not for a toolbar in the title bar.')
+			.addToggle((t) =>
+				t.setValue(s.fadeToolbar).onChange((v) => {
+					s.fadeToolbar = v;
+					save();
+					this.plugin.refreshViews();
+				}),
+			);
+
+		new Setting(containerEl)
 			.setName('Dim button')
 			.setDesc('Adds a button to the toolbar that darkens the whole window, so nothing on it can be read, until the screen is tapped again.')
 			.addToggle((t) =>
@@ -157,6 +178,19 @@ export class FoolscapSettingTab extends PluginSettingTab {
 					save();
 					this.plugin.refreshViews();
 				}),
+			);
+
+		new Setting(containerEl)
+			.setName('A finger dims the screen')
+			.setDesc('Two or three quick taps of a finger in one place on the page darken the whole window, until it is tapped again. The pencil never does this. For every notebook.')
+			.addDropdown((d) =>
+				d
+					.addOptions({ off: 'Off', double: 'Double tap', triple: 'Triple tap' })
+					.setValue(s.tapDim)
+					.onChange((v) => {
+						s.tapDim = TAP_DIMS.includes(v as TapDim) ? (v as TapDim) : 'off';
+						save();
+					}),
 			);
 
 		new Setting(containerEl).setName('Zoom').setHeading();

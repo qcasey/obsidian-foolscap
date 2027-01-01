@@ -567,6 +567,8 @@ export default class FoolscapPlugin extends Plugin {
 			},
 			full: { on: () => this.full, set: (on) => this.setFull(on) },
 			dim: () => this.settings.dimButton,
+			fade: () => this.settings.fadeToolbar,
+			tapDim: () => this.settings.tapDim,
 			zoom: () => ({ pinch: this.settings.pinchAlways, keep: this.settings.keepSize }),
 			wholeWidth: { get: (turn) => this.wholeWidth(turn), set: (turn, px) => this.setWholeWidth(turn, px) },
 			// Every iPad without a home button has corners of about this radius; the app cannot ask. One with a button has square corners and gets a slightly rounded mark.

@@ -1466,19 +1466,14 @@ test('the floating favourites are off until asked for and keep their place; the 
 	assert.deepEqual(normalizeTools({ paletteAt: { x: 1, y: 0.5, col: true } }).paletteAt, { x: 1, y: 0.5, col: true });
 	assert.equal(normalizeTools({ paletteAt: { x: 'left' } }).paletteAt, null);
 	assert.equal(DEFAULT_PAGE.edge, 'off');
-	assert.equal(DEFAULT_PAGE.tapDim, 'off');
-	const nb = emptyNotebook({ ...DEFAULT_PAGE, edge: 'shadow', tapDim: 'double' });
+	const nb = emptyNotebook({ ...DEFAULT_PAGE, edge: 'shadow' });
 	const back = parse(serialize(nb), DEFAULT_PAGE);
 	assert.equal(back.page.edge, 'shadow');
-	assert.equal(back.page.tapDim, 'double');
-	// 0.4.26 kept a yes or no, and yes was three taps.
-	assert.equal(normalizePage({ tapDim: true }).tapDim, 'triple');
-	assert.equal(normalizePage({ tapDim: false }, { ...DEFAULT_PAGE, tapDim: 'double' }).tapDim, 'off');
-	assert.equal(normalizePage({ tapDim: 'often' }).tapDim, 'off');
-	// A notebook written before these were kept takes them from the page for new notebooks.
+	// The taps that dim the screen were each notebook's own until 0.4.36; a notebook that still says is read and the word dropped.
+	assert.equal('tapDim' in normalizePage({ tapDim: 'double' }), false);
+	// A notebook written before the edge was kept takes it from the page for new notebooks.
 	const old = JSON.parse(JSON.stringify(nb.page)) as Record<string, unknown>;
 	delete old.edge;
-	delete old.tapDim;
 	assert.equal(normalizePage(old, { ...DEFAULT_PAGE, edge: 'line' }).edge, 'line');
 	assert.equal(normalizePage({ ...old, edge: 'neon' }).edge, 'off');
 });

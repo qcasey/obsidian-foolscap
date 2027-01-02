@@ -2366,6 +2366,20 @@ body.foolscap-full .titlebar {
 	height: 1em;
 }
 
+/* A notebook in the file list, where the row had no icon of its own to take the place of. */
+.foolscap-file-mark.is-added {
+	display: inline-flex;
+	flex: none;
+	vertical-align: -0.12em;
+	margin-right: 0.35em;
+	color: var(--text-muted);
+}
+
+.foolscap-file-mark.is-added .svg-icon {
+	width: 1em;
+	height: 1em;
+}
+
 /* ---------------------------------------------------------------- pens over the page: adding and taking away */
 
 /* The plus at the end of the row and of the ring: faint, so that it is there without being looked at. */

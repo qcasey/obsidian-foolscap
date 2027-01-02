@@ -107,6 +107,7 @@ export default class FoolscapPlugin extends Plugin {
 		this.registerExtensions([FILE_EXT], VIEW_TYPE);
 		this.openNotesAsNotebooks();
 		this.markNotebooksInSwitcher();
+		this.markNotebooksInFiles();
 		this.registerMarkdownCodeBlockProcessor(PROPERTY, (source, el, ctx) => {
 			ctx.addChild(new Embed(el, this, source, ctx.sourcePath));
 		});
@@ -384,6 +385,90 @@ export default class FoolscapPlugin extends Plugin {
 		} catch {
 			// No way in: nothing is marked.
 		}
+	}
+
+	/**
+	 * A notebook's row in the file list carries the notebook icon: in place of the row's own
+	 * file icon where it has one, and before the name where it has none. The list is not ours
+	 * and says nothing about how it is built, so the rows are found by their `data-path` and
+	 * gone over again whenever the list or the notes change. If the app changes underneath,
+	 * the icon is lost and nothing else.
+	 */
+	private markNotebooksInFiles(): void {
+		const MARK = 'foolscap-file-mark';
+		// What a row's own icon held before ours went in, to put back.
+		const was = new WeakMap<Element, Node[]>();
+		const unmark = (el: Element): void => {
+			const old = was.get(el);
+			if (old) {
+				el.replaceChildren(...old);
+				was.delete(el);
+				el.classList.remove(MARK);
+			} else el.remove();
+		};
+		const row = (title: HTMLElement): void => {
+			const path = title.dataset.path;
+			if (!path) return;
+			const file = this.app.vault.getAbstractFileByPath(path);
+			const is = file instanceof TFile && (file.extension === FILE_EXT || (file.extension === 'md' && this.isNotebook(path)));
+			const have = title.querySelector(`.${MARK}`);
+			if (is === !!have) return;
+			if (have) {
+				unmark(have);
+				return;
+			}
+			// The row's own icon: something with a drawing in it that stands before the name.
+			const name = title.querySelector('.nav-file-title-content, .tree-item-inner');
+			const own = Array.from(title.children).find((c) => c !== name && !!c.querySelector('svg') && (!name || !!(c.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING)));
+			if (own instanceof HTMLElement) {
+				was.set(own, Array.from(own.childNodes));
+				own.classList.add(MARK);
+				setIcon(own, 'notebook-pen');
+			} else {
+				const span = createSpan({ cls: `${MARK} is-added` });
+				setIcon(span, 'notebook-pen');
+				title.insertBefore(span, name ?? title.firstChild);
+			}
+		};
+		const lists = (): HTMLElement[] => this.app.workspace.getLeavesOfType('file-explorer').map((l) => l.view.containerEl);
+		let due = 0;
+		const go = (): void => {
+			due = 0;
+			try {
+				// A list that is put away costs nothing: it is gone over when it comes back into sight.
+				for (const list of lists()) if (list.isShown()) list.querySelectorAll<HTMLElement>('.nav-file-title[data-path]').forEach(row);
+			} catch {
+				// The list is as the app drew it.
+			}
+		};
+		const soon = (): void => {
+			if (!due) due = window.setTimeout(go, 150);
+		};
+		// Rows are drawn as they scroll into sight and as folders open.
+		const watch = new MutationObserver(soon);
+		const sight = new IntersectionObserver((seen) => {
+			if (seen.some((s) => s.isIntersecting)) soon();
+		});
+		const watched = new WeakSet<HTMLElement>();
+		const look = (): void => {
+			for (const list of lists()) {
+				if (watched.has(list)) continue;
+				watched.add(list);
+				watch.observe(list, { childList: true, subtree: true });
+				sight.observe(list);
+			}
+			soon();
+		};
+		this.app.workspace.onLayoutReady(look);
+		this.registerEvent(this.app.workspace.on('layout-change', look));
+		this.registerEvent(this.app.metadataCache.on('changed', soon));
+		this.registerEvent(this.app.vault.on('rename', soon));
+		this.register(() => {
+			watch.disconnect();
+			sight.disconnect();
+			window.clearTimeout(due);
+			for (const list of lists()) list.querySelectorAll(`.${MARK}`).forEach(unmark);
+		});
 	}
 
 	private openAsNotebook(leaf: WorkspaceLeaf, file: TFile): void {

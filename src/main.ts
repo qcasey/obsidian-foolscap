@@ -396,6 +396,7 @@ export default class FoolscapPlugin extends Plugin {
 	 */
 	private markNotebooksInFiles(): void {
 		const MARK = 'foolscap-file-mark';
+		const TAG = 'foolscap-file-tag';
 		// What a row's own icon held before ours went in, to put back.
 		const was = new WeakMap<Element, Node[]>();
 		const unmark = (el: Element): void => {
@@ -411,6 +412,10 @@ export default class FoolscapPlugin extends Plugin {
 			if (!path) return;
 			const file = this.app.vault.getAbstractFileByPath(path);
 			const is = file instanceof TFile && (file.extension === FILE_EXT || (file.extension === 'md' && this.isNotebook(path)));
+			// The word the list puts after a canvas or a base, for a notebook: only where the row has no such word already.
+			const word = title.querySelector(`.${TAG}`);
+			if (is && !word && !title.querySelector('.nav-file-tag')) title.createDiv({ cls: `nav-file-tag ${TAG}`, text: 'notebook' });
+			else if (!is && word) word.remove();
 			const have = title.querySelector(`.${MARK}`);
 			if (is === !!have) return;
 			if (have) {
@@ -467,7 +472,10 @@ export default class FoolscapPlugin extends Plugin {
 			watch.disconnect();
 			sight.disconnect();
 			window.clearTimeout(due);
-			for (const list of lists()) list.querySelectorAll(`.${MARK}`).forEach(unmark);
+			for (const list of lists()) {
+				list.querySelectorAll(`.${MARK}`).forEach(unmark);
+				list.querySelectorAll(`.${TAG}`).forEach((el) => el.remove());
+			}
 		});
 	}
 
